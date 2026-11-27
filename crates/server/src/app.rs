@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions, TryLockError};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,7 +24,7 @@ use crate::datasets::{
 use crate::handlers::{
     ModelDownload, ModelVerify, SpeechSynthesis, SynthesisParams, VerificationPlan,
 };
-use crate::library::{AudioImport, BookImport, ImportParams, within};
+use crate::library::{AudioImport, BookImport, ImportParams, display_path, within};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -97,6 +97,7 @@ impl VramProbe for Probe {
 
 pub struct App {
     pub config: AppConfig,
+    queueing: tokio::sync::Mutex<()>,
     pub db: Db,
     pub events: EventBus,
     pub hardware: Arc<GpuMonitor>,
@@ -226,6 +227,7 @@ impl App {
 
         let app = Arc::new(Self {
             config,
+            queueing: Default::default(),
             db,
             events,
             hardware,
@@ -377,8 +379,9 @@ impl App {
         let missing = || AppError::Invalid("that path does not exist or is not allowed".into());
         if restricted {
             // One message for both cases, so the API cannot be used to probe the filesystem.
-            params.path = within(&params.path, &self.config.library_roots).ok_or_else(missing)?;
-            params.allowed_roots = Some(self.config.library_roots.clone());
+            let roots = self.library_roots().await?;
+            params.path = within(&params.path, &roots).ok_or_else(missing)?;
+            params.allowed_roots = Some(roots);
         } else {
             params.path = std::fs::canonicalize(&params.path).map_err(|_| missing())?;
             params.allowed_roots = None;
@@ -393,6 +396,49 @@ impl App {
             .filter(|n| !n.is_empty());
         let params = serde_json::to_value(params).map_err(|e| AppError::Invalid(e.to_string()))?;
         Ok(self.scheduler.submit(NewJob::new(kind, params)).await?)
+    }
+
+    /// The folders the API may browse and import from: configured ones, then those added in
+    /// the app. Added folders are ignored while the server is open to more than this machine.
+    pub async fn library_roots(&self) -> Result<Vec<PathBuf>, AppError> {
+        let mut roots = self.config.library_roots.clone();
+        if self.config.folders_editable() {
+            let added = self.db.added_library_roots().await?;
+            roots.extend(added.into_iter().map(PathBuf::from));
+        }
+        Ok(roots)
+    }
+
+    /// Adds a folder chosen in the app. A whole drive is refused.
+    pub async fn add_library_root(&self, path: &Path) -> Result<(), AppError> {
+        let invalid = |message: &str| AppError::Invalid(message.into());
+        let real = std::fs::canonicalize(path)
+            .ok()
+            .filter(|p| p.is_dir())
+            .ok_or_else(|| invalid("that folder does not exist"))?;
+        if real.parent().is_none() {
+            return Err(invalid("choose a folder rather than a whole drive"));
+        }
+        let shown = display_path(&real);
+        let mut added = self.db.added_library_roots().await?;
+        let known = self
+            .config
+            .library_roots
+            .iter()
+            .filter_map(|r| std::fs::canonicalize(r).ok())
+            .any(|r| r == real);
+        if !known && !added.contains(&shown) {
+            added.push(shown);
+            self.db.save_added_library_roots(&added).await?;
+        }
+        Ok(())
+    }
+
+    /// Stops offering a folder added in the app. Nothing on disk or in the library changes.
+    pub async fn remove_library_root(&self, path: &str) -> Result<(), AppError> {
+        let mut added = self.db.added_library_roots().await?;
+        added.retain(|r| r != path);
+        Ok(self.db.save_added_library_roots(&added).await?)
     }
 
     /// Removes an item from the library. Managed copies are deleted; originals never are.
@@ -427,6 +473,15 @@ impl App {
             .await?
             .ok_or_else(|| AppError::Invalid("no such recording".into()))?;
         self.transcription_ready().map_err(AppError::Invalid)?;
+        // Held across the check and the insert, so two requests cannot both queue it.
+        let _queueing = self.queueing.lock().await;
+        let waiting = self
+            .db
+            .unfinished_job_for_recording(JobKind::RecordingTranscribe, recording_id)
+            .await?;
+        if let Some(job) = waiting {
+            return Ok(job);
+        }
         let params = serde_json::to_value(TranscribeParams { recording_id })
             .map_err(|e| AppError::Invalid(e.to_string()))?;
         // Finished chapters are kept, so a retry continues rather than starts over.

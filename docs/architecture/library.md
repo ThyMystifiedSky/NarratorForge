@@ -26,8 +26,9 @@ cover art extraction are not implemented yet.
 
 ## Where imports may come from
 
-Over HTTP, only the folders in `library_roots` (config.toml) or `--library-root`. Paths are
-canonicalized, so links and `..` cannot escape, and the roots cannot be changed over HTTP.
+Over HTTP, only library folders: those in `library_roots` (config.toml) or `--library-root`,
+and those added in the app on a local server ([security](security.md)). Paths are
+canonicalized, so links and `..` cannot escape.
 `narratorforge import` on the command line accepts any path.
 
 ## Not yet handled

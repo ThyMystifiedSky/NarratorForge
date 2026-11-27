@@ -3,6 +3,8 @@
 A local-first studio for learning narration from audiobooks you are authorized to use, and
 producing new audiobooks with it. Rust application core, Python only for machine learning.
 
+On Windows, double-click **Start NarratorForge.cmd** ([getting started](docs/user/getting-started.md)).
+
 **Status: early foundation.** NarratorForge can generate speech with VoxCPM2 on an NVIDIA GPU
 and build training datasets from audiobooks and ebooks. It cannot yet train on them or produce a
 book. See [what works](#what-works-today).

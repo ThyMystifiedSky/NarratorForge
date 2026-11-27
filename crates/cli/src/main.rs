@@ -49,6 +49,9 @@ enum Command {
         /// Default 127.0.0.1:7878. Any other address requires NARRATORFORGE_API_TOKEN.
         #[arg(long, env = "NARRATORFORGE_BIND")]
         bind: Option<SocketAddr>,
+        /// Open the web UI in the browser once it is listening.
+        #[arg(long)]
+        open: bool,
     },
     /// Report GPU, tools, storage, model and worker status. Changes nothing.
     Doctor,
@@ -198,7 +201,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     match cli.command {
-        Command::Serve { bind } => serve(AppConfig::load(overrides(bind))?).await,
+        Command::Serve { bind, open } => serve(AppConfig::load(overrides(bind))?, open).await,
         Command::Doctor => doctor(AppConfig::load(overrides(None))?).await,
         Command::Models(command) => models(AppConfig::load(overrides(None))?, command).await,
         Command::Import(command) => import(AppConfig::load(overrides(None))?, command).await,
@@ -247,7 +250,28 @@ async fn start(config: AppConfig) -> anyhow::Result<Arc<App>> {
     )
 }
 
-async fn serve(config: AppConfig) -> anyhow::Result<()> {
+/// Asks the operating system to show `url`. The address is built here, never taken as input.
+fn open_browser(url: &str) {
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", "", url]);
+        command
+    } else {
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let mut command = std::process::Command::new(opener);
+        command.arg(url);
+        command
+    };
+    if let Err(error) = command.spawn() {
+        tracing::warn!(%error, "could not open the browser; visit {url}");
+    }
+}
+
+async fn serve(config: AppConfig, open: bool) -> anyhow::Result<()> {
     let bind = config.bind;
     let token = config.api_token.is_some();
     let listener = tokio::net::TcpListener::bind(bind)
@@ -261,6 +285,11 @@ async fn serve(config: AppConfig) -> anyhow::Result<()> {
     }
     if token {
         tracing::info!("API token authentication is enabled");
+    }
+    if open {
+        // The socket is already bound, so the browser's first request waits rather than fails.
+        let port = listener.local_addr()?.port();
+        open_browser(&format!("http://127.0.0.1:{port}"));
     }
     nf_server::serve(app, listener, async {
         if let Err(error) = tokio::signal::ctrl_c().await {

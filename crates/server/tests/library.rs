@@ -175,6 +175,125 @@ async fn imports_stay_inside_the_library_folders() {
 }
 
 #[tokio::test]
+async fn folders_can_be_chosen_in_the_app_on_a_local_server() {
+    let server = server().await;
+    let more = server.dir.path().join("shelf");
+    std::fs::create_dir_all(more.join("inner")).unwrap();
+    std::fs::write(more.join("story.txt"), "A short story.").unwrap();
+
+    // The folder picker lists folders only, never files.
+    let list = format!("/api/library/folders?path={}", encoded(&more));
+    let (status, reply) = call(&server, "GET", &list, None).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let names: Vec<&str> = reply["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["inner"]);
+    let (_, start) = call(&server, "GET", "/api/library/folders", None).await;
+    assert!(!start["folders"].as_array().unwrap().is_empty(), "{start}");
+
+    // A whole drive and a file are refused.
+    let top = server.dir.path().ancestors().last().unwrap().to_path_buf();
+    for path in [top, more.join("story.txt"), more.join("missing")] {
+        let body = json!({ "path": path });
+        let (status, reply) = call(&server, "POST", "/api/library/roots", Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path:?} {reply}");
+    }
+
+    let browse = format!("/api/library/browse?path={}", encoded(&more));
+    assert_eq!(
+        call(&server, "GET", &browse, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let body = json!({ "path": more });
+    let (status, roots) = call(&server, "POST", "/api/library/roots", Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{roots}");
+    assert_eq!(roots["can_edit"], true);
+    assert_eq!(roots["roots"].as_array().unwrap().len(), 2);
+    assert_eq!(roots["removable"].as_array().unwrap().len(), 1);
+    let added = roots["removable"][0].as_str().unwrap().to_string();
+
+    // What was imported is marked, so it is not offered again.
+    let (_, listing) = call(&server, "GET", &browse, None).await;
+    let story = |listing: &Value| {
+        listing["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == "story.txt")
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(story(&listing)["imported"], false);
+    let job = import(
+        &server,
+        json!({ "kind": "book", "path": more.join("story.txt") }),
+    )
+    .await;
+    assert_eq!(job["status"], "succeeded", "{job}");
+    let (_, listing) = call(&server, "GET", &browse, None).await;
+    assert_eq!(story(&listing)["imported"], true);
+
+    let remove = format!("/api/library/roots?path={}", encoded(Path::new(&added)));
+    let (status, roots) = call(&server, "DELETE", &remove, None).await;
+    assert_eq!(status, StatusCode::OK, "{roots}");
+    assert_eq!(roots["roots"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        call(&server, "GET", &browse, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    server.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn folders_cannot_be_changed_when_the_server_is_open_to_the_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let token = "t".repeat(32);
+    let config = AppConfig::load(ConfigOverrides {
+        data_dir: Some(dir.path().join("data")),
+        workers_dir: Some(dir.path().join("no-workers")),
+        web_dir: Some(dir.path().join("no-web")),
+        bind: Some("0.0.0.0:7878".parse().unwrap()),
+        api_token: Some(token.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    let options = AppOptions {
+        hf_hub_dir: Some(None),
+        ignore_gpu: true,
+        ..Default::default()
+    };
+    let app = App::start_with(config, options).await.unwrap();
+    let router = nf_server::router(app.clone());
+    let body = json!({ "path": dir.path() }).to_string();
+    for (method, uri, body, expected) in [
+        ("POST", "/api/library/roots", body, StatusCode::FORBIDDEN),
+        (
+            "GET",
+            "/api/library/folders",
+            String::new(),
+            StatusCode::FORBIDDEN,
+        ),
+        ("GET", "/api/library/roots", String::new(), StatusCode::OK),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::HOST, "127.0.0.1:7878")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected, "{method} {uri}");
+    }
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_folder_of_tracks_becomes_one_recording_without_touching_originals() {
     let Some(ffmpeg) = ffmpeg() else { return };
     let server = server().await;
@@ -417,11 +536,13 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
     );
 
     let transcribe = format!("/api/library/recordings/{recording}/transcribe");
-    let first = finish(
-        &server,
-        call(&server, "POST", &transcribe, Some(json!({}))).await,
-    )
-    .await;
+    // Asking twice before the work is done queues it once.
+    let (queued, duplicate) = tokio::join!(
+        call(&server, "POST", &transcribe, Some(json!({}))),
+        call(&server, "POST", &transcribe, Some(json!({}))),
+    );
+    assert_eq!(queued.1["id"], duplicate.1["id"]);
+    let first = finish(&server, queued).await;
     assert_eq!(
         (&first["chapters"], &first["already_done"]),
         (&json!(2), &json!(0))
@@ -437,6 +558,7 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
     );
     let (_, listing) = call(&server, "GET", "/api/library/recordings", None).await;
     assert_eq!(listing["transcribed_chapters"][&recording], 2);
+    assert_eq!(listing["chapter_counts"][&recording], 2);
 
     let built = finish(
         &server,

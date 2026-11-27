@@ -10,6 +10,8 @@ import { formatDuration, formatMib } from "@/lib/utils";
 export default function DashboardPage() {
   const dashboard = useQuery({ queryKey: ["dashboard"], queryFn: api.dashboard });
   const system = useQuery({ queryKey: ["system"], queryFn: api.system });
+  const datasets = useQuery({ queryKey: ["datasets"], queryFn: api.datasets });
+  const trainingSecs = datasets.data?.reduce((total, d) => total + d.included_secs, 0) ?? 0;
   const data = dashboard.data;
   const model = data?.models[0];
   const host = system.data?.host;
@@ -28,6 +30,11 @@ export default function DashboardPage() {
               detail={`${formatDuration(data.library.total_duration_secs)} of narration`}
             />
             <Stat label="Ebooks" value={String(data.library.books)} />
+            <Stat
+              label="Datasets"
+              value={datasets.data ? String(datasets.data.length) : "–"}
+              detail={`${formatDuration(trainingSecs)} of training audio`}
+            />
             <Stat
               label="Generated clips"
               value={String(data.generations.count)}

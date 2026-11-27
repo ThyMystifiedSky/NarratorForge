@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Play, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import { JobList } from "@/components/job-list";
 import { Button } from "@/components/ui/button";
@@ -22,9 +22,13 @@ const rejectionLabels: Record<string, string> = {
 function NewDataset() {
   const client = useQueryClient();
   const recordings = useQuery({ queryKey: ["library", "recordings"], queryFn: api.recordings });
+  // The library links here with a book already chosen.
+  const [params] = useSearchParams();
   const [name, setName] = useState("");
-  const [chosen, setChosen] = useState<string[]>([]);
-  const [source, setSource] = useState<TextSource>("ebook");
+  const [chosen, setChosen] = useState<string[]>(params.getAll("recording"));
+  const [source, setSource] = useState<TextSource>(
+    params.get("source") === "transcript" ? "transcript" : "ebook",
+  );
   const transcribed = recordings.data?.filter((r) => r.transcribed && r.narrator) ?? [];
   const usable = source === "ebook" ? transcribed.filter((r) => r.book_id) : transcribed;
   const selected = chosen.filter((id) => usable.some((r) => r.id === id));

@@ -70,7 +70,13 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/generations/{id}/audio", get(generation_audio))
         .route("/settings", get(get_settings).put(put_settings))
         .route("/events", get(events))
-        .route("/library/roots", get(library_roots))
+        .route(
+            "/library/roots",
+            get(library_roots)
+                .merge(post(add_library_root))
+                .merge(delete(remove_library_root)),
+        )
+        .route("/library/folders", get(library_folders))
         .route("/library/browse", get(library_browse))
         .route("/library/import", post(library_import))
         .route("/library/recordings", get(list_recordings))
@@ -325,17 +331,80 @@ async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<SseEvent, I
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
-async fn library_roots(State(app): Shared) -> Json<Value> {
+async fn library_roots(State(app): Shared) -> ApiResult<Value> {
+    let configured = app.config.library_roots.len();
     let roots: Vec<String> = app
-        .config
-        .library_roots
+        .library_roots()
+        .await?
         .iter()
         .map(|r| library::display_path(r))
         .collect();
-    Json(json!({
+    Ok(Json(json!({
+        "removable": roots.get(configured..).unwrap_or_default(),
         "roots": roots,
+        "can_edit": app.config.folders_editable(),
         "config_file": app.config.data_dir.join("config.toml"),
-    }))
+    })))
+}
+
+/// Choosing folders reveals folder names anywhere on this machine, so it is refused unless
+/// only this machine can reach the server.
+fn require_local(app: &App) -> Result<(), ApiError> {
+    if app.config.folders_editable() {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "library folders can only be changed in config.toml while network access is on",
+        ))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RootRequest {
+    path: String,
+}
+
+async fn add_library_root(
+    State(app): Shared,
+    Body(request): Body<RootRequest>,
+) -> ApiResult<Value> {
+    require_local(&app)?;
+    app.add_library_root(FsPath::new(&request.path)).await?;
+    library_roots(State(app)).await
+}
+
+#[derive(Deserialize)]
+struct FolderQuery {
+    #[serde(default)]
+    path: String,
+}
+
+async fn remove_library_root(
+    State(app): Shared,
+    Query(query): Query<FolderQuery>,
+) -> ApiResult<Value> {
+    require_local(&app)?;
+    app.remove_library_root(&query.path).await?;
+    library_roots(State(app)).await
+}
+
+async fn library_folders(State(app): Shared, Query(query): Query<FolderQuery>) -> ApiResult<Value> {
+    require_local(&app)?;
+    if query.path.is_empty() {
+        return Ok(Json(json!({ "folders": library::places() })));
+    }
+    let directory = std::path::PathBuf::from(query.path);
+    if !directory.is_absolute() {
+        return Err(ApiError::not_found());
+    }
+    let folders = tokio::task::spawn_blocking(move || library::folders(&directory))
+        .await
+        .map_err(|_| ApiError::not_found())?
+        .map_err(|_| ApiError::not_found())?;
+    Ok(Json(json!({ "folders": folders })))
 }
 
 #[derive(Deserialize)]
@@ -345,13 +414,20 @@ struct BrowseQuery {
 
 async fn library_browse(State(app): Shared, Query(query): Query<BrowseQuery>) -> ApiResult<Value> {
     let not_found = || ApiError::not_found();
-    let directory = library::within(FsPath::new(&query.path), &app.config.library_roots)
+    let roots = app.library_roots().await?;
+    let directory = library::within(FsPath::new(&query.path), &roots)
         .filter(|p| p.is_dir())
         .ok_or_else(not_found)?;
     let entries = tokio::task::spawn_blocking(move || library::browse(&directory))
         .await
         .map_err(|_| not_found())?
         .map_err(|_| not_found())?;
+    let mut entries = entries;
+    let known: std::collections::HashSet<String> =
+        app.db.library_paths().await?.into_iter().collect();
+    for entry in &mut entries {
+        entry.imported = known.contains(&entry.path);
+    }
     Ok(Json(json!({ "entries": entries })))
 }
 
@@ -399,6 +475,12 @@ async fn list_recordings(State(app): Shared) -> ApiResult<Value> {
     Ok(Json(json!({
         "recordings": app.db.recordings().await?,
         "transcribed_chapters": transcribed,
+        "chapter_counts": app
+            .db
+            .chapter_counts()
+            .await?
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>(),
     })))
 }
 

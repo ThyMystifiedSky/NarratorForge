@@ -70,7 +70,7 @@ const responses: Record<string, unknown> = {
   },
   "/api/models": { models: [model] },
   "/api/jobs?limit=100": { jobs: [] },
-  "/api/library/roots": { roots: ["D:\\Audio"], config_file: "config.toml" },
+  "/api/library/roots": { roots: ["D:\\Audio"], removable: [], can_edit: true, config_file: "config.toml" },
   "/api/library/recordings": { recordings: [] },
   "/api/library/books": { books: [] },
   "/api/datasets": { datasets: [] },
@@ -156,35 +156,107 @@ describe("application", () => {
 });
 
 describe("library", () => {
-  it("browses a library folder and imports a file", async () => {
+  const entry = (name: string, imported: boolean) => ({
+    name,
+    path: `D:\\Audio\\${name}`,
+    kind: "audio",
+    size_bytes: 2048,
+    imported,
+  });
+
+  it("imports every new file in a folder and skips those already there", async () => {
     const fetchMock = mockApi((url, init) => {
       if (url.startsWith("/api/library/browse")) {
-        return Response.json({
-          entries: [{ name: "a.m4b", path: "D:\\Audio\\a.m4b", kind: "audio", size_bytes: 2048 }],
-        });
+        return Response.json({ entries: [entry("a.m4b", false), entry("b.m4b", false), entry("c.m4b", true)] });
       }
       return init?.method === "POST" ? Response.json({ id: "1" }, { status: 202 }) : undefined;
     });
     const { container } = renderAt("/library");
     fireEvent.click(await screen.findByRole("button", { name: /Audio/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Import: a.m4b" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select all new files (2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import 2 selected" }));
     await waitFor(() => {
-      const call = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
-      expect(JSON.parse(String(call?.[1]?.body))).toEqual({
-        kind: "audio",
-        path: "D:\\Audio\\a.m4b",
-        copy: false,
-      });
+      const sent = fetchMock.mock.calls
+        .filter(([, init]) => init?.method === "POST")
+        .map(([, init]) => JSON.parse(String(init?.body)));
+      expect(sent).toEqual([
+        { kind: "audio", path: "D:\\Audio\\a.m4b", copy: false },
+        { kind: "audio", path: "D:\\Audio\\b.m4b", copy: false },
+      ]);
     });
     expect(await violations(container)).toEqual([]);
   });
 
-  it("explains how to add folders when there are none", async () => {
+  it("adds a folder chosen in the app", async () => {
+    const roots = { roots: [], removable: [], can_edit: true, config_file: "config.toml" };
+    const fetchMock = mockApi((url, init) => {
+      if (url === "/api/library/roots") {
+        return Response.json(init?.method === "POST" ? { ...roots, roots: ["D:\\"] } : roots);
+      }
+      if (url === "/api/library/folders?path=") {
+        return Response.json({ folders: [{ name: "Books", path: "D:\\Books" }] });
+      }
+      if (url.startsWith("/api/library/folders")) return Response.json({ folders: [] });
+      return undefined;
+    });
+    const { container } = renderAt("/library");
+    fireEvent.click(await screen.findByRole("button", { name: "Add folder" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Books" }));
+    expect(await violations(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Use this folder" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ path: "D:\\Books" });
+    });
+  });
+
+  it("offers no folder picker when the server is open to the network", async () => {
     mockApi((url) =>
-      url === "/api/library/roots" ? Response.json({ roots: [], config_file: "C:/x/config.toml" }) : undefined,
+      url === "/api/library/roots"
+        ? Response.json({ roots: [], removable: [], can_edit: false, config_file: "C:/x/config.toml" })
+        : undefined,
     );
     renderAt("/library");
     expect(await screen.findByText("C:/x/config.toml")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add folder" })).toBeNull();
+  });
+
+  it("shows each book's next step and links matching ebooks", async () => {
+    const book = { id: "b2", title: "Shore 2", authors: [], language: "en", words: 5, chapter_count: 1 };
+    const recording = {
+      id: "r2",
+      title: "Shore 2",
+      author: null,
+      narrator: "A. Reader",
+      duration_secs: 3600,
+      size_bytes: 1,
+      managed: false,
+      book_id: null,
+      imported_at: 0,
+    };
+    const fetchMock = mockApi((url, init) => {
+      if (url === "/api/library/recordings") {
+        return Response.json({
+          recordings: [recording],
+          transcribed_chapters: { r2: 1 },
+          chapter_counts: { r2: 4 },
+        });
+      }
+      if (url === "/api/library/books") return Response.json({ books: [book] });
+      return init?.method === "PUT" ? Response.json({ ok: true }) : undefined;
+    });
+    const { container } = renderAt("/library");
+    expect(await screen.findByText("Transcribed 1 of 4 chapters")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Transcribe Shore 2" }).textContent).toBe("Continue");
+    expect(await violations(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Link it" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+      expect([call?.[0], JSON.parse(String(call?.[1]?.body))]).toEqual([
+        "/api/library/recordings/r2/book",
+        { book_id: "b2" },
+      ]);
+    });
   });
 });
 
@@ -194,6 +266,7 @@ describe("datasets", () => {
     name: "Series",
     narrator: "A Reader",
     text_source: "ebook",
+    sources: [],
     created_at: 0,
     exported_at: null,
     samples: 1,

@@ -20,5 +20,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 - Datasets belong to a narrator and are stored under that name; narrator and author can be
   corrected; `library list` and `library set` commands.
 - Optional transcript-only datasets for narration without an ebook.
+- Library folders can be added in the app on a local server; batch import, bulk narrator,
+  ebook match suggestions, transcribe-all and a next step shown for each audiobook.
+- `Start NarratorForge.cmd` launcher and `serve --open`.
+- Fixed: a partly transcribed audiobook was shown as transcribed with no way to continue, and
+  the same transcription could be queued twice.
 - Generated speech is checked by transcription and regenerated, within a limit, when words
   were added or lost.

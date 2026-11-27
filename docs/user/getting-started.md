@@ -3,8 +3,10 @@
 NarratorForge can turn a short passage into speech, and turn your audiobooks and ebooks into a
 training dataset. It cannot yet train on that dataset or produce a book.
 
-1. Install ([setup](../development/setup.md)) and start the server:
-   `narratorforge serve`, then open <http://127.0.0.1:7878>.
+1. Install the tools ([setup](../development/setup.md)), then on Windows double-click
+   **Start NarratorForge.cmd**. It builds what changed, installs the model environments the
+   first time, and opens <http://127.0.0.1:7878>. Closing its window stops NarratorForge.
+   (By hand: `narratorforge serve`.)
 2. **Model manager**: download VoxCPM2 (about 5 GB), and Whisper large-v3 (about 3 GB) so that
    NarratorForge can check what was actually said.
 3. **Speech lab**: enter text and generate. Optionally describe a voice, or set a seed. If you
@@ -25,20 +27,25 @@ A checked clip can still sound wrong: tone, pacing and pronunciation are not jud
 
 Only add recordings and books you have the rights to use.
 
-1. Either list your folders under `library_roots` in `config.toml` and use **Audiobook
-   library** in the web UI, or run `narratorforge import audio <file or folder>` and
-   `narratorforge import book <file.epub>` with the server stopped.
-2. Link each audiobook to its ebook in the library.
+In **Audiobook library**:
+
+1. **Add folder** and pick where your audiobooks and ebooks are.
+2. Open the folder, select the files and import them. A folder of tracks that make up one book
+   has its own **As one book** button.
+3. If books have no narrator in their tags, set it for all of them at once.
+4. Link ebooks. Ones whose titles plainly match are offered together; check the list first.
+
+Each audiobook shows what it needs next.
 
 ## Building a training dataset
 
-1. In the library, press **Transcribe** on an audiobook. It uses the GPU and takes a while for
-   a long book; you can stop and resume.
-2. Check the narrator (open the audiobook's row) and link it to its ebook.
-3. In **Datasets**, name it, choose audiobooks read by one narrator and build. Without an ebook,
-   choose **The transcript** as the text source; it is less accurate.
-4. Look through what was held back. Listen, correct text, include or exclude.
-5. **Export** writes the clips and manifests to the data directory.
+1. Press **Transcribe**, or **Transcribe all**. It uses the GPU: roughly one hour for every
+   twenty hours of narration on an RTX 5090. Books are done one after another, and finished
+   chapters are kept if you cancel.
+2. Follow **Build dataset** on a book, name the dataset and choose books read by one narrator.
+   Without an ebook, choose **The transcript** as the text source; it is less accurate.
+3. Look through what was held back. Listen, correct text, include or exclude.
+4. **Export** writes the clips and manifests to the data directory.
 
 Training on a dataset is not built yet.
 

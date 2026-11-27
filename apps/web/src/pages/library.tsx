@@ -1,135 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, ChevronDown, ChevronRight, CornerLeftUp, FileAudio, Folder, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router";
 
 import { JobList } from "@/components/job-list";
+import { BulkActions } from "@/components/library/bulk-actions";
+import { Importer } from "@/components/library/importer";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import { Badge, Card, Empty, ErrorNote, Loading, PageHeader } from "@/components/ui/layout";
-import { api, type BrowseEntry, type LibraryBook, type Recording } from "@/lib/api";
+import { api, type Dataset, type Job, type LibraryBook, type Recording } from "@/lib/api";
+import { nextStep } from "@/lib/library";
 import { formatBytes, formatDuration } from "@/lib/utils";
-
-const icons = { directory: Folder, audio: FileAudio, book: BookOpen };
-
-function parentOf(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, "");
-  return trimmed.slice(0, Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/")));
-}
-
-function Importer() {
-  const client = useQueryClient();
-  const roots = useQuery({ queryKey: ["library", "roots"], queryFn: api.libraryRoots });
-  const [path, setPath] = useState<string | null>(null);
-  const [copy, setCopy] = useState(false);
-  const listing = useQuery({
-    queryKey: ["library", "browse", path],
-    queryFn: () => api.browse(path ?? ""),
-    enabled: path !== null,
-  });
-  const submit = useMutation({
-    mutationFn: (item: { kind: "audio" | "book"; path: string }) => api.importItem({ ...item, copy }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["jobs"] }),
-  });
-  const isRoot = path !== null && roots.data?.roots.includes(path);
-
-  if (roots.data && roots.data.roots.length === 0) {
-    return (
-      <div className="space-y-2 text-sm text-muted-foreground">
-        <p>No library folders are set up yet, so there is nothing to browse.</p>
-        <p>
-          Add the folders that hold your audiobooks and ebooks to{" "}
-          <code className="break-all">{roots.data.config_file}</code>, then restart:
-        </p>
-        <pre className="overflow-x-auto rounded-lg bg-muted p-3">
-          {"library_roots = [\"D:/Audiobooks\", \"D:/Ebooks\"]"}
-        </pre>
-        <p>
-          You can also import any file from the command line:{" "}
-          <code>narratorforge import audio &lt;path&gt;</code>
-        </p>
-      </div>
-    );
-  }
-
-  const importButton = (entry: BrowseEntry) => {
-    const kind = entry.kind === "book" ? "book" : "audio";
-    const label = entry.kind === "directory" ? "Import folder as one audiobook" : "Import";
-    return (
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={submit.isPending}
-        aria-label={`${label}: ${entry.name}`}
-        onClick={() => submit.mutate({ kind, path: entry.path })}
-      >
-        {entry.kind === "directory" ? "Import folder" : "Import"}
-      </Button>
-    );
-  };
-
-  return (
-    <div className="space-y-3">
-      <ErrorNote error={roots.error ?? listing.error ?? submit.error} />
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={copy} onChange={(e) => setCopy(e.target.checked)} />
-        Copy files into the NarratorForge library (otherwise they are referenced where they are)
-      </label>
-      {path === null ? (
-        <ul className="min-w-0 space-y-1">
-          {roots.data?.roots.map((root) => (
-            <li key={root}>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="max-w-full justify-start"
-                title={root}
-                onClick={() => setPath(root)}
-              >
-                <Folder />
-                <span className="truncate">{root}</span>
-              </Button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => setPath(isRoot ? null : parentOf(path))}>
-              <CornerLeftUp /> Up
-            </Button>
-            <span className="min-w-0 truncate text-xs text-muted-foreground">{path}</span>
-          </div>
-          {listing.data?.length === 0 && <Empty>No audiobooks or ebooks here.</Empty>}
-          <ul className="max-h-96 divide-y divide-border overflow-y-auto">
-            {listing.data?.map((entry) => {
-              const Icon = icons[entry.kind];
-              return (
-                <li key={entry.path} className="flex items-center gap-3 py-1.5 text-sm">
-                  <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  {entry.kind === "directory" ? (
-                    <button
-                      type="button"
-                      className="min-w-0 flex-1 cursor-pointer truncate text-left hover:underline"
-                      onClick={() => setPath(entry.path)}
-                    >
-                      {entry.name}
-                    </button>
-                  ) : (
-                    <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-                  )}
-                  {entry.size_bytes !== null && (
-                    <span className="text-xs text-muted-foreground">{formatBytes(entry.size_bytes)}</span>
-                  )}
-                  {importButton(entry)}
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
-    </div>
-  );
-}
 
 function NarratorForm({ recording }: { recording: Recording }) {
   const client = useQueryClient();
@@ -168,7 +50,18 @@ function NarratorForm({ recording }: { recording: Recording }) {
   );
 }
 
-function RecordingRow({ recording, books }: { recording: Recording; books: LibraryBook[] }) {
+function RecordingRow({
+  recording,
+  books,
+  jobs,
+  datasets,
+}: {
+  recording: Recording;
+  books: LibraryBook[];
+  jobs: Job[];
+  datasets: Dataset[];
+}) {
+  const step = nextStep(recording, jobs, datasets);
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const refresh = () => client.invalidateQueries({ queryKey: ["library"] });
@@ -189,7 +82,7 @@ function RecordingRow({ recording, books }: { recording: Recording; books: Libra
 
   return (
     <li className="space-y-2 py-3">
-      <div className="flex items-start gap-2">
+      <div className="flex flex-wrap items-start gap-2">
         <Button
           variant="ghost"
           size="icon"
@@ -199,7 +92,7 @@ function RecordingRow({ recording, books }: { recording: Recording; books: Libra
         >
           {open ? <ChevronDown /> : <ChevronRight />}
         </Button>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-48">
           <p className="truncate text-sm font-medium">{recording.title}</p>
           <p className="text-xs text-muted-foreground">
             {[recording.author, recording.narrator && `read by ${recording.narrator}`]
@@ -211,19 +104,6 @@ function RecordingRow({ recording, books }: { recording: Recording; books: Libra
             {!recording.narrator && " · narrator not set"}
           </p>
         </div>
-        {recording.transcribed ? (
-          <Badge tone="success">transcribed</Badge>
-        ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={transcribe.isPending}
-            aria-label={`Transcribe ${recording.title}`}
-            onClick={() => transcribe.mutate()}
-          >
-            Transcribe
-          </Button>
-        )}
         <Select
           className="w-48"
           aria-label={`Ebook for ${recording.title}`}
@@ -250,6 +130,41 @@ function RecordingRow({ recording, books }: { recording: Recording; books: Libra
           <Trash2 />
         </Button>
       </div>
+      <div className="ml-11 flex flex-wrap items-center gap-2 text-sm">
+        <Badge tone={step.kind === "done" ? "success" : step.kind === "transcribing" ? "primary" : "neutral"}>
+          {step.label}
+        </Badge>
+        {recording.transcribed && <span className="text-xs text-muted-foreground">transcribed</span>}
+        {step.kind === "narrator" && !open && (
+          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+            Set narrator
+          </Button>
+        )}
+        {step.kind === "transcribe" && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={transcribe.isPending}
+            aria-label={`Transcribe ${recording.title}`}
+            onClick={() => transcribe.mutate()}
+          >
+            {recording.transcribed_chapters ? "Continue" : "Transcribe"}
+          </Button>
+        )}
+        {(step.kind === "ebook" || step.kind === "dataset") && (
+          <Link
+            className="text-xs text-primary underline"
+            to={`/datasets?recording=${recording.id}${step.kind === "ebook" ? "&source=transcript" : ""}`}
+          >
+            {step.kind === "ebook" ? "or build from the transcript" : "Build dataset"}
+          </Link>
+        )}
+        {step.kind === "done" && (
+          <Link className="text-xs text-primary underline" to="/datasets">
+            View
+          </Link>
+        )}
+      </div>
       <ErrorNote error={link.error ?? remove.error ?? detail.error ?? transcribe.error} />
       {open && <NarratorForm key={recording.narrator} recording={recording} />}
       {open && (
@@ -271,6 +186,7 @@ export default function LibraryPage() {
   const recordings = useQuery({ queryKey: ["library", "recordings"], queryFn: api.recordings });
   const books = useQuery({ queryKey: ["library", "books"], queryFn: api.books });
   const jobs = useQuery({ queryKey: ["jobs"], queryFn: api.jobs });
+  const datasets = useQuery({ queryKey: ["datasets"], queryFn: api.datasets });
   const removeBook = useMutation({
     mutationFn: api.deleteBook,
     onSettled: () => client.invalidateQueries({ queryKey: ["library"] }),
@@ -288,7 +204,7 @@ export default function LibraryPage() {
         description="Audiobooks and ebooks you are authorized to use. Originals are never changed."
       />
       <div className="grid gap-4 xl:grid-cols-5">
-        <div className="space-y-4 xl:col-span-2">
+        <div className="min-w-0 space-y-4 xl:col-span-2">
           <Card title="Import">
             <Importer />
           </Card>
@@ -296,14 +212,26 @@ export default function LibraryPage() {
             <JobList jobs={imports.slice(0, 5)} empty="Nothing is waiting." />
           </Card>
         </div>
-        <div className="space-y-4 xl:col-span-3">
+        <div className="min-w-0 space-y-4 xl:col-span-3">
           <Card title="Audiobooks">
             <ErrorNote error={recordings.error} />
             {!recordings.data && !recordings.error && <Loading />}
             {recordings.data?.length === 0 && <Empty>No audiobooks yet.</Empty>}
+            <BulkActions
+              recordings={recordings.data ?? []}
+              books={books.data ?? []}
+              jobs={jobs.data ?? []}
+              datasets={datasets.data ?? []}
+            />
             <ul className="divide-y divide-border">
               {recordings.data?.map((recording) => (
-                <RecordingRow key={recording.id} recording={recording} books={books.data ?? []} />
+                <RecordingRow
+                  key={recording.id}
+                  recording={recording}
+                  books={books.data ?? []}
+                  jobs={jobs.data ?? []}
+                  datasets={datasets.data ?? []}
+                />
               ))}
             </ul>
           </Card>

@@ -31,6 +31,8 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `DELETE /library/recordings/{id}` | Remove from the library; originals stay |
 | `GET /library/books`, `GET /library/books/{id}` | Ebooks and their sections |
 | `GET /library/books/{id}/chapters/{n}` | One section's text |
+| `POST /library/roots` `{path}`, `DELETE /library/roots?path=` | Add or stop listing a folder (local servers only) |
+| `GET /library/folders?path=` | Folder names for the picker (local servers only) |
 | `PATCH /library/recordings/{id}` `{narrator?, author?}` | Correct the credits; empty clears one |
 | `POST /library/recordings/{id}/transcribe` | Queue transcription (202) |
 | `GET /datasets`, `POST /datasets` `{name, recording_ids, text_source?, min_secs?, max_secs?, min_confidence?}` | List; queue a build |

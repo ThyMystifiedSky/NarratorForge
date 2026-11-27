@@ -17,8 +17,14 @@ the network, malformed or malicious input, and untrusted model files.
 - Workers are started with a fixed program and arguments, never through a shell, with tokens
   removed from their environment.
 - Worker output is size-limited and stripped of control characters.
-- The only client-supplied paths are for browsing and importing, and they must resolve inside
-  a configured library folder. One message covers "missing" and "not allowed".
+- Client-supplied paths for browsing and importing must resolve inside a library folder. One
+  message covers "missing" and "not allowed".
+- Library folders come from `config.toml` or are added in the app. Adding them, and the folder
+  picker that lists folder names anywhere on the machine, work only when the server listens on
+  loopback with no extra `allowed_hosts`; otherwise they answer 403 and added folders are
+  ignored. A whole drive cannot be added. Anyone who can use the local UI can therefore import
+  from any folder your user can read. A reverse proxy that rewrites `Host` to a local name and
+  forwards to loopback would not be detected: set `allowed_hosts` or a token behind a proxy.
 - Audio is served only from recorded artifact paths.
 - FFmpeg is limited to local files (`-protocol_whitelist file`) and known containers, so a
   crafted file cannot make it fetch a URL. Ebooks are read in memory with size limits; XML

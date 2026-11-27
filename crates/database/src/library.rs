@@ -223,6 +223,30 @@ impl Db {
             .collect()
     }
 
+    /// How many chapters each recording has.
+    pub async fn chapter_counts(&self) -> Result<Vec<(Uuid, i64)>> {
+        let rows = sqlx::query(
+            "SELECT recording_id, COUNT(*) AS n FROM recording_chapters GROUP BY recording_id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|r| {
+                let id: String = r.try_get("recording_id")?;
+                Ok((parse_uuid(&id)?, r.try_get("n")?))
+            })
+            .collect()
+    }
+
+    /// Every audio and ebook file the library already holds.
+    pub async fn library_paths(&self) -> Result<Vec<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT path FROM recording_files UNION SELECT path FROM books")
+                .fetch_all(&self.pool)
+                .await?,
+        )
+    }
+
     pub async fn recording_chapters(&self, id: Uuid) -> Result<Vec<RecordingChapter>> {
         let rows = sqlx::query(
             "SELECT * FROM recording_chapters WHERE recording_id = ? ORDER BY position",

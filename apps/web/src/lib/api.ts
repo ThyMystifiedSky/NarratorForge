@@ -129,6 +129,20 @@ export interface Recording {
   /** Set by the client when every chapter has a transcript. */
   transcribed?: boolean;
   transcribed_chapters?: number;
+  chapter_count: number;
+}
+
+export interface LibraryRoots {
+  roots: string[];
+  /** The ones added in the app, which can be removed here. */
+  removable: string[];
+  can_edit: boolean;
+  config_file: string;
+}
+
+export interface Folder {
+  name: string;
+  path: string;
 }
 
 export interface RecordingChapter {
@@ -153,6 +167,7 @@ export interface BrowseEntry {
   path: string;
   kind: "directory" | "audio" | "book";
   size_bytes: number | null;
+  imported: boolean;
 }
 
 export type TextSource = "ebook" | "transcript";
@@ -162,6 +177,7 @@ export interface Dataset {
   name: string;
   narrator: string | null;
   text_source: TextSource;
+  sources: { recording_id: string }[];
   created_at: number;
   exported_at: number | null;
   samples: number;
@@ -308,7 +324,14 @@ export const api = {
   settings: () => request<RuntimeSettings>("/settings"),
   saveSettings: (settings: RuntimeSettings) =>
     request<RuntimeSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),
-  libraryRoots: () => request<{ roots: string[]; config_file: string }>("/library/roots"),
+  libraryRoots: () => request<LibraryRoots>("/library/roots"),
+  addRoot: (path: string) => post<LibraryRoots>("/library/roots", { path }),
+  removeRoot: (path: string) =>
+    request<LibraryRoots>(`/library/roots?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
+  folders: (path: string) =>
+    request<{ folders: Folder[] }>(`/library/folders?path=${encodeURIComponent(path)}`).then(
+      (r) => r.folders,
+    ),
   browse: (path: string) =>
     request<{ entries: BrowseEntry[] }>(`/library/browse?path=${encodeURIComponent(path)}`).then(
       (r) => r.entries,
@@ -316,12 +339,20 @@ export const api = {
   importItem: (item: { kind: "audio" | "book"; path: string; copy: boolean }) =>
     post<Job>("/library/import", item),
   recordings: () =>
-    request<{ recordings: Recording[]; transcribed_chapters?: Record<string, number> }>(
-      "/library/recordings",
-    ).then((r) =>
+    request<{
+      recordings: Recording[];
+      transcribed_chapters?: Record<string, number>;
+      chapter_counts?: Record<string, number>;
+    }>("/library/recordings").then((r) =>
       r.recordings.map((recording) => {
-        const chapters = r.transcribed_chapters?.[recording.id] ?? 0;
-        return { ...recording, transcribed_chapters: chapters, transcribed: chapters > 0 };
+        const done = r.transcribed_chapters?.[recording.id] ?? 0;
+        const total = r.chapter_counts?.[recording.id] ?? 0;
+        return {
+          ...recording,
+          chapter_count: total,
+          transcribed_chapters: done,
+          transcribed: total > 0 && done >= total,
+        };
       }),
     ),
   transcribe: (id: string) => post<Job>(`/library/recordings/${id}/transcribe`),

@@ -64,7 +64,8 @@ pub struct AppConfig {
     pub bind: SocketAddr,
     /// Extra `Host` header names accepted besides loopback names and the bind address.
     pub allowed_hosts: Vec<String>,
-    /// The only folders the HTTP API may browse and import from. Not changeable over HTTP.
+    /// Folders from `config.toml` and flags that the HTTP API may browse and import from.
+    /// More can be added in the app when `folders_editable` allows it.
     pub library_roots: Vec<PathBuf>,
     /// Never serialized or logged.
     pub api_token: Option<String>,
@@ -140,6 +141,12 @@ impl AppConfig {
         } else {
             Err(ConfigError::TokenRequired(self.bind))
         }
+    }
+
+    /// Whether the app may add library folders over HTTP: only when nothing but this machine
+    /// can be expected to reach the server. A proxy or network address turns it off.
+    pub fn folders_editable(&self) -> bool {
+        self.bind.ip().is_loopback() && self.allowed_hosts.is_empty()
     }
 
     pub fn database_path(&self) -> PathBuf {

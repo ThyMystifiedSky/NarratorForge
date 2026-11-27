@@ -53,6 +53,8 @@ pub struct BrowseEntry {
     /// `directory`, `audio` or `book`.
     pub kind: &'static str,
     pub size_bytes: Option<u64>,
+    /// This file is already in the library.
+    pub imported: bool,
 }
 
 /// Windows canonical paths carry a `\\?\` prefix that means nothing to a reader.
@@ -90,6 +92,7 @@ pub fn browse(directory: &Path) -> std::io::Result<Vec<BrowseEntry>> {
             path: display_path(&path),
             kind,
             size_bytes: metadata.is_file().then_some(metadata.len()),
+            imported: false,
         });
     }
     entries.sort_by(|a, b| {
@@ -97,6 +100,58 @@ pub fn browse(directory: &Path) -> std::io::Result<Vec<BrowseEntry>> {
             .cmp(&(b.kind != "directory", natural_key(&b.name)))
     });
     Ok(entries)
+}
+
+#[derive(Debug, Serialize)]
+pub struct FolderEntry {
+    pub name: String,
+    pub path: String,
+}
+
+/// Where the folder picker starts: the user's own folder, then drives or `/`.
+pub fn places() -> Vec<FolderEntry> {
+    let mut found = Vec::new();
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    if let Some(home) = home.map(PathBuf::from).filter(|p| p.is_dir()) {
+        found.push(FolderEntry {
+            name: "Home".into(),
+            path: display_path(&home),
+        });
+    }
+    let drives: Vec<String> = if cfg!(windows) {
+        ('A'..='Z').map(|letter| format!("{letter}:\\")).collect()
+    } else {
+        vec!["/".into()]
+    };
+    found.extend(
+        drives
+            .into_iter()
+            .filter(|d| Path::new(d).is_dir())
+            .map(|d| FolderEntry {
+                name: d.clone(),
+                path: d,
+            }),
+    );
+    found
+}
+
+/// The folders directly inside `directory`, for choosing one. Files are never listed.
+pub fn folders(directory: &Path) -> std::io::Result<Vec<FolderEntry>> {
+    let mut found: Vec<FolderEntry> = std::fs::read_dir(directory)?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // Hidden and system folders such as "$Recycle.Bin" are noise here.
+            (!name.starts_with(['.', '$'])).then(|| FolderEntry {
+                path: display_path(&entry.path()),
+                name,
+            })
+        })
+        .take(MAX_FILES)
+        .collect();
+    found.sort_by_cached_key(|f| natural_key(&f.name));
+    Ok(found)
 }
 
 /// Orders "part 2" before "part 10".
