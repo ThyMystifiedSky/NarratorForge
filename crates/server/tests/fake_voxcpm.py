@@ -58,8 +58,27 @@ def synthesize(params: dict, context: Context) -> dict:
     }
 
 
+# What the fake hears in recordings: one story for clips over 10 s, another for shorter ones.
+LONG = "The ferry left the quay at dawn. Nobody on board had slept at all."
+SHORT = "By noon the fog had lifted. The captain lit his pipe."
+
+
+def narrate(path: str) -> dict:
+    with wave.open(path, "rb") as audio:
+        seconds = audio.getnframes() / audio.getframerate()
+    story = (LONG if seconds > 10 else SHORT).split()
+    words = [
+        {"text": w, "start_secs": 0.2 + i * 0.5, "end_secs": 0.6 + i * 0.5, "confidence": 0.9}
+        for i, w in enumerate(story)
+    ]
+    text = " ".join(story)
+    return {"text": text, "language": "en", "duration_secs": seconds, "words": words, "transcribe_seconds": 0.0}
+
+
 def transcribe(params: dict, _context: Context) -> dict:
     sidecar = params["audio_path"] + ".said"
+    if not os.path.exists(sidecar):
+        return narrate(params["audio_path"])
     with open(sidecar, encoding="utf-8") as said:
         text = said.read()
     os.remove(sidecar)

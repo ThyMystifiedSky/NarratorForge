@@ -1,5 +1,6 @@
 //! SQLite persistence. Rust is the only writer of this database; workers never open it.
 
+mod datasets;
 mod generations;
 mod jobs;
 mod library;
@@ -11,6 +12,7 @@ use std::time::Duration;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
+pub use datasets::{Dataset, SampleFilter, SampleRow};
 pub use generations::{Generation, GenerationStats};
 pub use jobs::{JobTransition, NewJob, TransitionData};
 pub use library::{

@@ -30,6 +30,14 @@ pub struct Transcription {
     pub transcribe_seconds: f64,
 }
 
+/// English only for now.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TranscribeOptions {
+    /// Drop long silences before recognition. Off when checking generated speech, where
+    /// everything that was said must be seen.
+    pub skip_silence: bool,
+}
+
 #[async_trait]
 pub trait Transcriber: Send + Sync {
     /// `Err` explains what is missing, such as an uninstalled Python environment.
@@ -43,6 +51,7 @@ pub trait Transcriber: Send + Sync {
         &self,
         audio: &Path,
         model_dir: &Path,
+        options: TranscribeOptions,
         job_id: uuid::Uuid,
         cancel: &CancellationToken,
         on_update: &mut (dyn FnMut(Update) + Send),
@@ -103,6 +112,7 @@ impl Transcriber for WhisperWorker {
         &self,
         audio: &Path,
         model_dir: &Path,
+        options: TranscribeOptions,
         job_id: uuid::Uuid,
         cancel: &CancellationToken,
         on_update: &mut (dyn FnMut(Update) + Send),
@@ -117,7 +127,11 @@ impl Transcriber for WhisperWorker {
         let call = Call {
             load_params: json!({ "model_dir": model_dir }),
             method: "transcribe",
-            params: json!({ "audio_path": audio }),
+            params: json!({
+                "audio_path": audio,
+                "language": "en",
+                "skip_silence": options.skip_silence,
+            }),
             job_id,
             cancel,
             on_update,

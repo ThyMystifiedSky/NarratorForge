@@ -17,6 +17,9 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::datasets::{
+    BuildParams, DatasetBuild, DatasetExport, ExportParams, RecordingTranscribe, TranscribeParams,
+};
 use crate::handlers::{
     ModelDownload, ModelVerify, SpeechSynthesis, SynthesisParams, VerificationPlan,
 };
@@ -130,6 +133,8 @@ impl App {
 
         // Holding the lock means no writer is active, so partial files are leftovers.
         remove_partial_audio(&config.artifacts_dir().join("audio"))?;
+        let _ = std::fs::remove_dir_all(config.temp_dir());
+        std::fs::create_dir_all(config.datasets_dir())?;
 
         let db = Db::open(&config.database_path()).await?;
         let events = EventBus::default();
@@ -174,6 +179,21 @@ impl App {
             Arc::new(probe),
             vec![
                 Arc::new(synthesis),
+                Arc::new(RecordingTranscribe {
+                    db: db.clone(),
+                    models: models.clone(),
+                    model: transcription_model,
+                    transcriber: transcriber.clone(),
+                    temp_dir: config.temp_dir(),
+                }),
+                Arc::new(DatasetBuild {
+                    db: db.clone(),
+                    model: transcription_model,
+                }),
+                Arc::new(DatasetExport {
+                    db: db.clone(),
+                    datasets_dir: config.datasets_dir(),
+                }),
                 Arc::new(AudioImport {
                     db: db.clone(),
                     library_dir: config.library_dir(),
@@ -376,6 +396,96 @@ impl App {
         {
             tracing::warn!(%error, "could not delete a managed copy");
         }
+    }
+
+    pub async fn submit_transcription(&self, recording_id: Uuid) -> Result<Job, AppError> {
+        self.db
+            .recording(recording_id)
+            .await?
+            .ok_or_else(|| AppError::Invalid("no such recording".into()))?;
+        self.transcription_ready().map_err(AppError::Invalid)?;
+        let params = serde_json::to_value(TranscribeParams { recording_id })
+            .map_err(|e| AppError::Invalid(e.to_string()))?;
+        // Finished chapters are kept, so a retry continues rather than starts over.
+        let job = NewJob {
+            max_attempts: 2,
+            ..NewJob::new(JobKind::RecordingTranscribe, params)
+        };
+        Ok(self.scheduler.submit(job).await?)
+    }
+
+    pub async fn submit_dataset(&self, mut build: BuildParams) -> Result<Job, AppError> {
+        let invalid = |message: &str| AppError::Invalid(message.into());
+        build.name = build
+            .name
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(200)
+            .collect();
+        if build.name.is_empty() {
+            return Err(invalid("give the dataset a name"));
+        }
+        build.recording_ids.dedup();
+        if build.recording_ids.is_empty() || build.recording_ids.len() > 500 {
+            return Err(invalid("choose between 1 and 500 recordings"));
+        }
+        let o = build.options;
+        let sane = o.min_secs >= 0.5
+            && o.max_secs <= 30.0
+            && o.min_secs < o.max_secs
+            && (0.5..=1.0).contains(&o.min_confidence)
+            && (0.0..=10.0).contains(&o.max_gap_secs);
+        if !sane {
+            return Err(invalid(
+                "sample lengths must be 0.5 to 30 s and confidence 0.5 to 1",
+            ));
+        }
+        for &id in &build.recording_ids {
+            let recording = self
+                .db
+                .recording(id)
+                .await?
+                .ok_or_else(|| invalid("no such recording"))?;
+            if recording.book_id.is_none() {
+                return Err(AppError::Invalid(format!(
+                    "link an ebook to \"{}\" first",
+                    recording.title
+                )));
+            }
+        }
+        let params = serde_json::to_value(build).map_err(|e| AppError::Invalid(e.to_string()))?;
+        Ok(self
+            .scheduler
+            .submit(NewJob::new(JobKind::DatasetBuild, params))
+            .await?)
+    }
+
+    pub async fn submit_export(&self, dataset_id: Uuid) -> Result<Job, AppError> {
+        self.db
+            .dataset(dataset_id)
+            .await?
+            .ok_or_else(|| AppError::Invalid("no such dataset".into()))?;
+        let params = serde_json::to_value(ExportParams { dataset_id })
+            .map_err(|e| AppError::Invalid(e.to_string()))?;
+        Ok(self
+            .scheduler
+            .submit(NewJob::new(JobKind::DatasetExport, params))
+            .await?)
+    }
+
+    /// Deletes a dataset's records and its export. Source recordings are not involved.
+    pub async fn delete_dataset(&self, id: Uuid) -> Result<bool, AppError> {
+        if !self.db.delete_dataset(id).await? {
+            return Ok(false);
+        }
+        let export = self.config.datasets_dir().join(id.to_string());
+        if export.is_dir()
+            && let Err(error) = tokio::fs::remove_dir_all(&export).await
+        {
+            tracing::warn!(%error, "could not delete a dataset export");
+        }
+        Ok(true)
     }
 
     pub async fn submit_model_job(&self, kind: JobKind, model_id: &str) -> Result<Job, AppError> {

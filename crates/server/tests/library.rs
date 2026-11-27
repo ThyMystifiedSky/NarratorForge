@@ -9,6 +9,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use nf_core::{AppConfig, ConfigOverrides};
+use nf_models::{ModelFile, ModelSpec};
 use nf_server::{App, AppOptions};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -45,6 +46,20 @@ struct Server {
     router: Router,
 }
 
+static TINY_ASR: ModelSpec = ModelSpec {
+    id: "whisper-large-v3",
+    display_name: "Test transcriber",
+    repo: "test/asr",
+    revision: "rev1",
+    weights_license: "none",
+    sample_rate: 16_000,
+    files: &[ModelFile {
+        name: "w.bin",
+        size: 5,
+        sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    }],
+};
+
 /// A server whose only library root is `<dir>/media`.
 async fn server() -> Server {
     let dir = tempfile::tempdir().unwrap();
@@ -58,9 +73,22 @@ async fn server() -> Server {
     })
     .unwrap();
     std::fs::create_dir_all(dir.path().join("data")).unwrap();
+    let model = dir.path().join("data/models/test--asr/rev1");
+    std::fs::create_dir_all(&model).unwrap();
+    std::fs::write(model.join("w.bin"), "hello").unwrap();
+    let python = std::env::var_os("NF_TEST_PYTHON").unwrap_or_else(|| {
+        if cfg!(windows) {
+            "python".into()
+        } else {
+            "python3".into()
+        }
+    });
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_voxcpm.py");
     let options = AppOptions {
         hf_hub_dir: Some(None),
         ignore_gpu: true,
+        transcription_model: Some(&TINY_ASR),
+        transcription_command: Some((PathBuf::from(python), vec!["-u".into(), script.into()])),
         ..Default::default()
     };
     let app = App::start_with(config, options).await.unwrap();
@@ -285,5 +313,209 @@ async fn books_are_imported_by_chapter_and_can_be_linked_to_audio() {
     .await;
     assert_eq!(detail["recording"]["book_id"], Value::Null);
     assert!(book.is_file(), "a referenced original is never deleted");
+    server.app.shutdown().await;
+}
+
+/// A 20 s recording with a 12 s and an 8 s chapter.
+fn two_chapter_book(ffmpeg: &Path, directory: &Path) -> PathBuf {
+    let metadata = directory.join("chapters.txt");
+    std::fs::write(
+        &metadata,
+        ";FFMETADATA1\ntitle=The Crossing\n\
+         [CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=12000\ntitle=One\n\
+         [CHAPTER]\nTIMEBASE=1/1000\nSTART=12000\nEND=20000\ntitle=Two\n",
+    )
+    .unwrap();
+    let target = directory.join("crossing.m4b");
+    let status = std::process::Command::new(ffmpeg)
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        // Sound only while the scripted transcriber says a word is spoken, so there are
+        // pauses to cut in.
+        .arg("aevalsrc='if(lt(mod(t+0.3,0.5),0.4),0.3*sin(2*PI*220*t),0)':d=20:s=22050")
+        .arg("-i")
+        .arg(&metadata)
+        .args([
+            "-map_metadata",
+            "1",
+            "-map_chapters",
+            "1",
+            "-c:a",
+            "aac",
+            "-f",
+            "mp4",
+        ])
+        .arg(&target)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::remove_file(metadata).unwrap();
+    target
+}
+
+async fn finish(server: &Server, reply: (StatusCode, Value)) -> Value {
+    let (status, job) = reply;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let id = job["id"].as_str().unwrap().to_string();
+    for _ in 0..1500 {
+        let (_, reply) = call(server, "GET", &format!("/api/jobs/{id}"), None).await;
+        let job = reply["job"].clone();
+        if job["status"] == "succeeded" || job["status"] == "failed" {
+            assert_eq!(job["status"], "succeeded", "{job}");
+            return job["result"].clone();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("job did not finish");
+}
+
+#[tokio::test]
+async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    let server = server().await;
+    let media = server.dir.path().join("media");
+    let audio = two_chapter_book(&ffmpeg, &media);
+    let text = media.join("crossing.txt");
+    std::fs::write(
+        &text,
+        "All rights reserved by A. Writer.\n\n\
+         The ferry left the quay at dawn. Nobody on board had slept at all.\n\n\
+         By noon the fog had lifted. The captain lit his pipe.",
+    )
+    .unwrap();
+
+    let book =
+        import(&server, json!({ "kind": "book", "path": text })).await["result"]["book_id"].clone();
+    let recording =
+        import(&server, json!({ "kind": "audio", "path": audio })).await["result"]["recording_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+    // A dataset needs a linked book and a transcript.
+    let request = json!({ "name": "Crossing", "recording_ids": [recording] });
+    let (status, reply) = call(&server, "POST", "/api/datasets", Some(request.clone())).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+    let link = format!("/api/library/recordings/{recording}/book");
+    call(&server, "PUT", &link, Some(json!({ "book_id": book }))).await;
+
+    let transcribe = format!("/api/library/recordings/{recording}/transcribe");
+    let first = finish(
+        &server,
+        call(&server, "POST", &transcribe, Some(json!({}))).await,
+    )
+    .await;
+    assert_eq!(
+        (&first["chapters"], &first["already_done"]),
+        (&json!(2), &json!(0))
+    );
+    let again = finish(
+        &server,
+        call(&server, "POST", &transcribe, Some(json!({}))).await,
+    )
+    .await;
+    assert_eq!(
+        (&again["already_done"], &again["new_words"]),
+        (&json!(2), &json!(0))
+    );
+    let (_, listing) = call(&server, "GET", "/api/library/recordings", None).await;
+    assert_eq!(listing["transcribed_chapters"][&recording], 2);
+
+    let built = finish(
+        &server,
+        call(&server, "POST", "/api/datasets", Some(request)).await,
+    )
+    .await;
+    let dataset = built["dataset_id"].as_str().unwrap().to_string();
+    let samples_url = format!("/api/datasets/{dataset}/samples");
+    let (_, reply) = call(&server, "GET", &samples_url, None).await;
+    let samples = reply["samples"].as_array().unwrap();
+    let included: Vec<&Value> = samples.iter().filter(|s| s["included"] == true).collect();
+    assert!(included.len() >= 3, "{reply}");
+    assert!(
+        samples
+            .iter()
+            .all(|s| !s["text"].as_str().unwrap().contains("rights reserved"))
+    );
+    // The whole second chapter is held out; no chapter is split between the two.
+    for sample in samples {
+        let expected = if sample["chapter"] == 1 {
+            "validation"
+        } else {
+            "train"
+        };
+        assert_eq!(sample["split"], expected, "{sample}");
+    }
+    // Times are positions in the file, so chapter two starts after twelve seconds.
+    assert!(
+        samples
+            .iter()
+            .all(|s| (s["chapter"] == 1) == (s["start_secs"].as_f64().unwrap() >= 11.9))
+    );
+
+    let listen = format!("/api/samples/{}/audio", samples[0]["id"].as_str().unwrap());
+    let request = Request::builder()
+        .uri(&listen)
+        .header(header::HOST, "127.0.0.1:7878")
+        .body(Body::empty())
+        .unwrap();
+    let response = server.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        &to_bytes(response.into_body(), 4 << 20).await.unwrap()[..4],
+        b"fLaC"
+    );
+
+    // Review: drop one sample and correct another.
+    let first_id = included[0]["id"].as_str().unwrap();
+    let second_id = included[1]["id"].as_str().unwrap();
+    let patch = |id: &str| format!("/api/samples/{id}");
+    call(
+        &server,
+        "PATCH",
+        &patch(first_id),
+        Some(json!({ "included": false })),
+    )
+    .await;
+    let (_, corrected) = call(
+        &server,
+        "PATCH",
+        &patch(second_id),
+        Some(json!({ "corrected": "Fixed words." })),
+    )
+    .await;
+    assert_eq!(corrected["corrected"], "Fixed words.");
+
+    let export = format!("/api/datasets/{dataset}/export");
+    let exported = finish(
+        &server,
+        call(&server, "POST", &export, Some(json!({}))).await,
+    )
+    .await;
+    let folder = PathBuf::from(exported["path"].as_str().unwrap());
+    let manifest = |name: &str| -> Vec<Value> {
+        std::fs::read_to_string(folder.join(name))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    };
+    let train = manifest("train.jsonl");
+    let validation = manifest("validation.jsonl");
+    assert_eq!(train.len() + validation.len(), included.len() - 1);
+    assert!(
+        train
+            .iter()
+            .chain(&validation)
+            .any(|l| l["text"] == "Fixed words.")
+    );
+    for line in train.iter().chain(&validation) {
+        assert!(folder.join(line["audio"].as_str().unwrap()).is_file());
+        assert!(line["duration"].as_f64().unwrap() > 0.0);
+    }
+    assert!(folder.join("dataset.json").is_file());
+
+    call(&server, "DELETE", &format!("/api/datasets/{dataset}"), None).await;
+    assert!(!folder.exists());
+    assert!(audio.is_file());
     server.app.shutdown().await;
 }

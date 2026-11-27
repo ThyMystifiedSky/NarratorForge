@@ -146,6 +146,16 @@ impl AppConfig {
         self.data_dir.join("narratorforge.db")
     }
 
+    /// Exported training datasets.
+    pub fn datasets_dir(&self) -> PathBuf {
+        self.data_dir.join("datasets")
+    }
+
+    /// Scratch space, emptied at startup.
+    pub fn temp_dir(&self) -> PathBuf {
+        self.data_dir.join("tmp")
+    }
+
     /// Managed copies of imported files.
     pub fn library_dir(&self) -> PathBuf {
         self.data_dir.join("library")

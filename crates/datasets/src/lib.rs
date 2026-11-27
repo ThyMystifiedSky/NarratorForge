@@ -8,7 +8,9 @@ mod sentences;
 use serde::{Deserialize, Serialize};
 
 pub use align::align;
-pub use segment::{Difference, Rejection, Sample, SegmentOptions, SentenceMatch, segment};
+pub use segment::{
+    Difference, Rejection, Sample, SegmentOptions, SentenceMatch, Silence, segment, snap_to_silence,
+};
 pub use sentences::{Sentence, sentences};
 
 /// One transcribed word, timed within its audio file.

@@ -9,10 +9,11 @@ use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use futures_util::{Stream, StreamExt};
 use nf_core::{JobKind, JobStatus, RuntimeSettings};
+use nf_database::SampleFilter;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -23,6 +24,7 @@ use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
 use crate::app::{App, SpeechInput};
+use crate::datasets::BuildParams;
 use crate::error::ApiError;
 use crate::library::{self, ImportParams};
 use crate::security::{Guard, check_origin, create_session, require_auth};
@@ -77,6 +79,19 @@ pub fn router(app: Arc<App>) -> Router {
             get(get_recording).merge(delete(delete_recording)),
         )
         .route("/library/recordings/{id}/book", put(link_book))
+        .route(
+            "/library/recordings/{id}/transcribe",
+            post(transcribe_recording),
+        )
+        .route("/datasets", get(list_datasets).post(create_dataset))
+        .route(
+            "/datasets/{id}",
+            get(get_dataset).merge(delete(delete_dataset)),
+        )
+        .route("/datasets/{id}/samples", get(list_samples))
+        .route("/datasets/{id}/export", post(export_dataset))
+        .route("/samples/{id}", patch(review_sample))
+        .route("/samples/{id}/audio", get(sample_audio))
         .route("/library/books", get(list_books))
         .route(
             "/library/books/{id}",
@@ -375,7 +390,12 @@ async fn library_import(
 }
 
 async fn list_recordings(State(app): Shared) -> ApiResult<Value> {
-    Ok(Json(json!({ "recordings": app.db.recordings().await? })))
+    let transcribed: std::collections::HashMap<Uuid, i64> =
+        app.db.transcript_counts().await?.into_iter().collect();
+    Ok(Json(json!({
+        "recordings": app.db.recordings().await?,
+        "transcribed_chapters": transcribed,
+    })))
 }
 
 async fn get_recording(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
@@ -446,4 +466,161 @@ async fn delete_book(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Valu
     }
     app.remove_managed_copy(id).await;
     Ok(Json(json!({ "ok": true })))
+}
+
+async fn transcribe_recording(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(app.submit_transcription(id).await?),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DatasetRequest {
+    name: String,
+    recording_ids: Vec<Uuid>,
+    #[serde(default)]
+    min_secs: Option<f64>,
+    #[serde(default)]
+    max_secs: Option<f64>,
+    #[serde(default)]
+    min_confidence: Option<f64>,
+}
+
+async fn create_dataset(
+    State(app): Shared,
+    Body(request): Body<DatasetRequest>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    let mut options = nf_datasets::SegmentOptions::default();
+    options.min_secs = request.min_secs.unwrap_or(options.min_secs);
+    options.max_secs = request.max_secs.unwrap_or(options.max_secs);
+    options.min_confidence = request.min_confidence.unwrap_or(options.min_confidence);
+    let build = BuildParams {
+        name: request.name,
+        recording_ids: request.recording_ids,
+        options,
+    };
+    Ok((StatusCode::ACCEPTED, Json(app.submit_dataset(build).await?)))
+}
+
+async fn list_datasets(State(app): Shared) -> ApiResult<Value> {
+    Ok(Json(json!({ "datasets": app.db.datasets().await? })))
+}
+
+async fn get_dataset(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<nf_database::Dataset> {
+    Ok(Json(
+        app.db.dataset(id).await?.ok_or_else(ApiError::not_found)?,
+    ))
+}
+
+async fn delete_dataset(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
+    if !app.delete_dataset(id).await? {
+        return Err(ApiError::not_found());
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct SampleQuery {
+    filter: Option<String>,
+    offset: Option<u32>,
+    limit: Option<u32>,
+}
+
+async fn list_samples(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Query(query): Query<SampleQuery>,
+) -> ApiResult<Value> {
+    let filter = match query.filter.as_deref() {
+        Some("included") => SampleFilter::Included,
+        Some("excluded") => SampleFilter::Excluded,
+        _ => SampleFilter::All,
+    };
+    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    let samples = app
+        .db
+        .samples(id, filter, query.offset.unwrap_or(0), limit)
+        .await?;
+    Ok(Json(json!({ "samples": samples })))
+}
+
+async fn export_dataset(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    Ok((StatusCode::ACCEPTED, Json(app.submit_export(id).await?)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Review {
+    included: Option<bool>,
+    /// Replacement text; an empty string removes an earlier correction.
+    corrected: Option<String>,
+}
+
+async fn review_sample(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(review): Body<Review>,
+) -> ApiResult<nf_database::SampleRow> {
+    if review
+        .corrected
+        .as_ref()
+        .is_some_and(|t| t.chars().count() > 2_000)
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "the corrected text is too long",
+        ));
+    }
+    let corrected = review.corrected.as_deref().map(str::trim);
+    if !app.db.review_sample(id, review.included, corrected).await? {
+        return Err(ApiError::not_found());
+    }
+    Ok(Json(
+        app.db.sample(id).await?.ok_or_else(ApiError::not_found)?,
+    ))
+}
+
+/// The sample's audio, cut from its source on demand for listening.
+async fn sample_audio(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let sample = app.db.sample(id).await?.ok_or_else(ApiError::not_found)?;
+    let files = app.db.recording_files(sample.recording_id).await?;
+    let file = files
+        .iter()
+        .find(|f| f.position == sample.file_position)
+        .ok_or_else(ApiError::not_found)?;
+    let gone = |_| ApiError::not_found();
+    let tools = nf_audio::Ffmpeg::locate().map_err(gone)?;
+    let temp = app.config.temp_dir();
+    tokio::fs::create_dir_all(&temp)
+        .await
+        .map_err(|_| ApiError::not_found())?;
+    let clip = temp.join(format!("listen-{}.flac", Uuid::now_v7()));
+    tools
+        .extract_clip(
+            FsPath::new(&file.path),
+            sample.start_secs,
+            sample.end_secs,
+            &clip,
+            &app.stop_token(),
+        )
+        .await
+        .map_err(gone)?;
+    let bytes = tokio::fs::read(&clip).await;
+    let _ = tokio::fs::remove_file(&clip).await;
+    let bytes = bytes.map_err(|_| ApiError::not_found())?;
+    drop(request);
+    Ok(([(axum::http::header::CONTENT_TYPE, "audio/flac")], bytes).into_response())
 }

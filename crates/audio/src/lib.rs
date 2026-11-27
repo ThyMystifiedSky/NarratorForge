@@ -132,6 +132,34 @@ impl Ffmpeg {
         &self.ffmpeg
     }
 
+    /// Stretches of at least `min_secs` quieter than `threshold_db`, in order. Decodes the
+    /// whole file once; trailing silence ends at infinity.
+    pub async fn silences(
+        &self,
+        source: &Path,
+        threshold_db: f64,
+        min_secs: f64,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<(f64, f64)>, AudioError> {
+        let filter = format!("silencedetect=noise={threshold_db}dB:d={min_secs}");
+        let mut arguments: Vec<&OsStr> = [
+            "-hide_banner",
+            "-nostdin",
+            "-nostats",
+            "-v",
+            "info",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ]
+        .map(OsStr::new)
+        .to_vec();
+        arguments.push(source.as_os_str());
+        arguments.extend(["-map", "0:a:0", "-af", &filter, "-f", "null", "-"].map(OsStr::new));
+        let (_, log) = Self::run_logged(&self.ffmpeg, &arguments, source, cancel).await?;
+        Ok(parse_silences(&String::from_utf8_lossy(&log)))
+    }
+
     /// Runs a tool with fixed arguments (never through a shell), killing it on cancellation.
     async fn run(
         program: &Path,
@@ -139,6 +167,18 @@ impl Ffmpeg {
         source: &Path,
         cancel: &CancellationToken,
     ) -> Result<Vec<u8>, AudioError> {
+        Self::run_logged(program, arguments, source, cancel)
+            .await
+            .map(|(output, _)| output)
+    }
+
+    /// Like `run`, also returning what the tool wrote to stderr.
+    async fn run_logged(
+        program: &Path,
+        arguments: &[&OsStr],
+        source: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<(Vec<u8>, Vec<u8>), AudioError> {
         let mut child = Command::new(program)
             .args(arguments)
             .stdin(Stdio::null())
@@ -166,7 +206,7 @@ impl Ffmpeg {
             status = finished => status?,
         };
         if status.success() {
-            Ok(output)
+            Ok((output, errors))
         } else {
             let text = String::from_utf8_lossy(&errors);
             let last = text.lines().rev().find(|l| !l.trim().is_empty());
@@ -208,12 +248,47 @@ impl Ffmpeg {
         parse_probe(&output, path)
     }
 
+    /// Writes `start..end` as a lossless mono FLAC at the source's own sample rate: a
+    /// training clip. No filtering or level changes.
+    pub async fn extract_clip(
+        &self,
+        source: &Path,
+        start_secs: f64,
+        end_secs: f64,
+        target: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<(), AudioError> {
+        self.extract(
+            source,
+            start_secs,
+            end_secs,
+            &["-ac", "1", "-c:a", "flac", "-f", "flac"],
+            target,
+            cancel,
+        )
+        .await
+    }
+
     /// Writes `start..end` of the source as 16 kHz mono 16-bit WAV, the transcription input.
     pub async fn extract_speech_input(
         &self,
         source: &Path,
         start_secs: f64,
         end_secs: f64,
+        target: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<(), AudioError> {
+        let format = ["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav"];
+        self.extract(source, start_secs, end_secs, &format, target, cancel)
+            .await
+    }
+
+    async fn extract(
+        &self,
+        source: &Path,
+        start_secs: f64,
+        end_secs: f64,
+        format: &[&str],
         target: &Path,
         cancel: &CancellationToken,
     ) -> Result<(), AudioError> {
@@ -235,26 +310,35 @@ impl Ffmpeg {
         .map(OsStr::new)
         .to_vec();
         arguments.push(source.as_os_str());
-        arguments.extend(
-            [
-                "-map",
-                "0:a:0",
-                "-ac",
-                "1",
-                "-ar",
-                "16000",
-                "-c:a",
-                "pcm_s16le",
-                "-f",
-                "wav",
-            ]
-            .map(OsStr::new),
-        );
+        arguments.extend(["-map", "0:a:0"].map(OsStr::new));
+        arguments.extend(format.iter().map(OsStr::new));
         arguments.push(target.as_os_str());
         Self::run(&self.ffmpeg, &arguments, source, cancel)
             .await
             .map(|_| ())
     }
+}
+
+fn parse_silences(log: &str) -> Vec<(f64, f64)> {
+    let value = |line: &str, key: &str| {
+        let rest = &line[line.find(key)? + key.len()..];
+        rest.split_whitespace().next()?.parse::<f64>().ok()
+    };
+    let mut silences = Vec::new();
+    let mut open = None;
+    for line in log.lines() {
+        if let Some(start) = value(line, "silence_start:") {
+            open = Some(start.max(0.0));
+        } else if let Some(end) = value(line, "silence_end:")
+            && let Some(start) = open.take()
+        {
+            silences.push((start, end));
+        }
+    }
+    if let Some(start) = open {
+        silences.push((start, f64::INFINITY));
+    }
+    silences
 }
 
 #[derive(Deserialize)]
@@ -487,6 +571,31 @@ mod tests {
             tools.probe(&book, &cancel).await,
             Err(AudioError::Cancelled)
         ));
+    }
+
+    #[tokio::test]
+    async fn finds_silences_between_sounds() {
+        let Some(tools) = ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gaps.wav");
+        // 1 s tone, 0.5 s silence, 1 s tone, 1 s silence.
+        let status = std::process::Command::new(&tools.ffmpeg)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("aevalsrc='if(lt(t,1)+between(t,1.5,2.5),0.3*sin(2*PI*220*t),0)':d=3.5:s=16000")
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let found = tools
+            .silences(&path, -40.0, 0.1, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            (found[0].0 - 1.0).abs() < 0.05 && (found[0].1 - 1.5).abs() < 0.05,
+            "{found:?}"
+        );
+        assert!((found[1].0 - 2.5).abs() < 0.05, "{found:?}");
     }
 
     #[test]

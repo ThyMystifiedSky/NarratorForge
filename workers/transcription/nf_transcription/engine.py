@@ -70,9 +70,9 @@ class Engine:
             language=params.get("language"),
             beam_size=5,
             word_timestamps=True,
-            # Verification must see everything that was said, including repeats, so no
-            # voice activity filter and no conditioning that could smooth them away.
-            vad_filter=False,
+            # Off when checking generated speech, which must be heard in full, repeats and
+            # all. On for long recordings, where silence invites invented words.
+            vad_filter=bool(params.get("skip_silence", False)),
             condition_on_previous_text=False,
         )
         words = []

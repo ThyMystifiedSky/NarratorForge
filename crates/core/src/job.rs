@@ -48,6 +48,9 @@ string_enum!(
         ModelVerify => "model_verify",
         AudioImport => "audio_import",
         BookImport => "book_import",
+        RecordingTranscribe => "recording_transcribe",
+        DatasetBuild => "dataset_build",
+        DatasetExport => "dataset_export",
     }
 );
 

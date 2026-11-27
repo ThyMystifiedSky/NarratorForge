@@ -11,7 +11,9 @@ use nf_core::{Event, Job, JobKind, ResourceRequirements, now_ms};
 use nf_database::{Db, Generation};
 use nf_hardware::GpuMonitor;
 use nf_models::{ModelError, ModelSpec, ModelStore};
-use nf_providers::{ProviderError, SpeechProvider, SynthesisOutcome, Transcriber, Transcription};
+use nf_providers::{
+    ProviderError, SpeechProvider, SynthesisOutcome, TranscribeOptions, Transcriber, Transcription,
+};
 use nf_scheduler::{JobContext, JobError, JobHandler, ProgressSender};
 use nf_workers::Update;
 use serde::{Deserialize, Serialize};
@@ -188,6 +190,7 @@ impl SpeechSynthesis {
             .transcribe(
                 audio,
                 model_dir,
+                TranscribeOptions::default(),
                 context.job.id,
                 &context.cancel,
                 &mut on_update,

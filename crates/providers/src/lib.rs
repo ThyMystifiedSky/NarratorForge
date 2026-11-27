@@ -15,7 +15,7 @@ use nf_workers::{Update, WorkerError};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-pub use transcribe::{TimedWord, Transcriber, Transcription, WhisperWorker};
+pub use transcribe::{TimedWord, TranscribeOptions, Transcriber, Transcription, WhisperWorker};
 pub use voxcpm::{NANOVLLM_ID, NATIVE_ID, VoxCpm2Worker};
 
 /// What a provider can do *through NarratorForge*, not what its model could do in principle.

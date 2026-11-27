@@ -58,6 +58,11 @@ enum Command {
     /// Add an audiobook (a file or a folder of tracks) or an ebook to the library.
     #[command(subcommand)]
     Import(ImportCommand),
+    /// Transcribe a library recording (resumes where it stopped).
+    Transcribe { recording: uuid::Uuid },
+    /// Build and export training datasets.
+    #[command(subcommand)]
+    Dataset(DatasetCommand),
     /// Generate speech with VoxCPM2.
     Synth(SynthArgs),
     /// Measure load time, memory and generation speed.
@@ -78,6 +83,20 @@ struct ImportArgs {
     copy: bool,
     #[arg(long)]
     title: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum DatasetCommand {
+    /// Align recordings with their linked ebooks and cut samples.
+    Build {
+        #[arg(long)]
+        name: String,
+        /// Recording ids; see `library`.
+        #[arg(required = true)]
+        recordings: Vec<uuid::Uuid>,
+    },
+    /// Write the included samples as FLAC clips with training manifests.
+    Export { dataset: uuid::Uuid },
 }
 
 #[derive(Subcommand)]
@@ -156,6 +175,30 @@ async fn main() -> anyhow::Result<()> {
         Command::Doctor => doctor(AppConfig::load(overrides(None))?).await,
         Command::Models(command) => models(AppConfig::load(overrides(None))?, command).await,
         Command::Import(command) => import(AppConfig::load(overrides(None))?, command).await,
+        Command::Transcribe { recording } => {
+            let config = AppConfig::load(overrides(None))?;
+            run_job(config, |app| async move {
+                app.submit_transcription(recording).await
+            })
+            .await
+        }
+        Command::Dataset(DatasetCommand::Build { name, recordings }) => {
+            let config = AppConfig::load(overrides(None))?;
+            let build = nf_server::BuildParams {
+                name,
+                recording_ids: recordings,
+                options: Default::default(),
+            };
+            run_job(config, |app| async move { app.submit_dataset(build).await }).await
+        }
+        Command::Dataset(DatasetCommand::Export { dataset }) => {
+            let config = AppConfig::load(overrides(None))?;
+            run_job(
+                config,
+                |app| async move { app.submit_export(dataset).await },
+            )
+            .await
+        }
         Command::Synth(args) => synth(AppConfig::load(overrides(None))?, args).await,
         Command::Bench(args) => bench::run(AppConfig::load(overrides(None))?, args).await,
     }
@@ -313,6 +356,23 @@ async fn import(config: AppConfig, command: ImportCommand) -> anyhow::Result<()>
     let app = start(config).await?;
     let outcome = async {
         let job = app.submit_import(kind, params, false).await?;
+        require_success(wait_for_job(&app, job.id).await?)
+    }
+    .await;
+    app.shutdown().await;
+    println!("{}", serde_json::to_string_pretty(&outcome?.result)?);
+    Ok(())
+}
+
+/// Submits one job, follows it, and prints its result.
+async fn run_job<F, Fut>(config: AppConfig, submit: F) -> anyhow::Result<()>
+where
+    F: FnOnce(Arc<App>) -> Fut,
+    Fut: Future<Output = Result<Job, nf_server::AppError>>,
+{
+    let app = start(config).await?;
+    let outcome = async {
+        let job = submit(app.clone()).await?;
         require_success(wait_for_job(&app, job.id).await?)
     }
     .await;

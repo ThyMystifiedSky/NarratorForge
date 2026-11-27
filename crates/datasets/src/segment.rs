@@ -66,8 +66,16 @@ pub struct Sample {
     pub section: u32,
     pub file: u32,
     pub chapter: u32,
+    /// Where to cut.
     pub start_secs: f64,
     pub end_secs: f64,
+    /// The recognizer's estimate of where the words are; only approximate.
+    pub speech_start_secs: f64,
+    pub speech_end_secs: f64,
+    /// A recognizer may stretch a word across the pause beside it, so the true onset can be
+    /// as late as the first word's end, and the true end as early as the last word's start.
+    pub first_word_end_secs: f64,
+    pub last_word_start_secs: f64,
     pub text: String,
     pub heard: String,
     pub differences: Vec<Difference>,
@@ -157,7 +165,8 @@ fn match_sentences(
             };
             let heard_range = first..last + 1;
             let heard_words = heard_range.len();
-            let confidence = hits.len() as f64 / tokens.len().max(heard_words) as f64;
+            // Written and heard words that a recognizer merely divided differently.
+            let (mut regrouped_written, mut regrouped_heard) = (0, 0);
 
             // Runs between consecutive matches that differ on either side.
             let mut differences = Vec::new();
@@ -166,7 +175,15 @@ fn match_sentences(
             for &(b, s) in hits.iter().chain(std::iter::once(&end)) {
                 let written_from = previous.0.wrapping_add(1);
                 let heard_from = previous.1.wrapping_add(1);
-                if b > written_from || s > heard_from {
+                let squash = |words: &mut dyn Iterator<Item = &str>| words.collect::<String>();
+                let same_letters = b > written_from
+                    && s > heard_from
+                    && squash(&mut book[written_from..b].iter().map(|t| t.text.as_str()))
+                        == squash(&mut spoken_tokens[heard_from..s].iter().map(String::as_str));
+                if same_letters {
+                    regrouped_written += b - written_from;
+                    regrouped_heard += s - heard_from;
+                } else if b > written_from || s > heard_from {
                     let written = book[written_from..b]
                         .iter()
                         .map(|t| &sections[t.section as usize][t.span.clone()])
@@ -179,6 +196,11 @@ fn match_sentences(
                 }
                 previous = (b, s);
             }
+
+            // "sandbar" heard as "sand bar" counts as the words that were written.
+            let heard_as_written = heard_words - regrouped_heard + regrouped_written;
+            let confidence =
+                (hits.len() + regrouped_written) as f64 / tokens.len().max(heard_as_written) as f64;
 
             let start_word = &spoken[owner[first]];
             let end_word = &spoken[owner[last]];
@@ -219,6 +241,50 @@ fn padded(spoken: &[SpokenWord], words: &Range<usize>, start: f64, end: f64) -> 
         (start - LEAD_SECS).max(before).min(start).max(0.0),
         (end + TAIL_SECS).min(after).max(end),
     )
+}
+
+/// A stretch of silence measured in an audio file.
+pub type Silence = (f64, f64);
+
+/// Moves every cut into a measured silence, because recognizer timestamps can be off by a
+/// few tenths of a second either way. `silences[file]` must be sorted. A sample with an edge
+/// that has no silence near it is held back: it would be cut through speech.
+pub fn snap_to_silence(samples: &mut [Sample], silences: &[Vec<Silence>]) {
+    // Whisper's word times are only approximate: measured on this project's test audio they
+    // run early by up to 0.6 s, and a word can swallow the whole pause beside it.
+    const SLACK: f64 = 0.3;
+    for sample in samples {
+        let Some(here) = silences.get(sample.file as usize) else {
+            continue;
+        };
+        // The longest pause in range: sentence pauses outlast the gaps inside words.
+        let pause = |from: f64, to: f64, edge: fn(&Silence) -> f64| {
+            here.iter()
+                .filter(|s| (from..=to).contains(&edge(s)))
+                .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
+        };
+        let start = sample.speech_start_secs;
+        let end = sample.speech_end_secs;
+        // Speech begins where the pause before it ends, and ends where the next one begins.
+        let before = pause(
+            start - SLACK,
+            sample.first_word_end_secs + SLACK / 2.0,
+            |s| s.1,
+        );
+        let after = pause(sample.last_word_start_secs, end + 0.8, |s| s.0);
+
+        // The very beginning of a file needs no silence before it.
+        let file_start = start < LEAD_SECS;
+        if let Some(&(from, to)) = before {
+            sample.start_secs = (to - LEAD_SECS).max(from).max(0.0);
+        }
+        if let Some(&(from, to)) = after {
+            sample.end_secs = (from + TAIL_SECS).min(to);
+        }
+        if (before.is_none() && !file_start) || after.is_none() {
+            sample.rejection.get_or_insert(Rejection::UncertainBoundary);
+        }
+    }
 }
 
 /// Returns every sentence's match and the samples built from them. Rejected samples are
@@ -288,6 +354,10 @@ pub fn segment(
             chapter,
             start_secs,
             end_secs,
+            speech_start_secs: start,
+            speech_end_secs: end,
+            first_word_end_secs: spoken[words.start].end_secs,
+            last_word_start_secs: spoken[words.end - 1].start_secs,
             text: join(&|m| &m.text),
             heard: join(&|m| &m.heard),
             differences: group.iter().flat_map(|m| m.differences.clone()).collect(),
@@ -377,6 +447,64 @@ mod tests {
         );
         assert_eq!(sentences[0].text, book[0]);
         assert_eq!(samples[0].rejection, Some(Rejection::LowConfidence));
+    }
+
+    #[test]
+    fn compound_words_split_by_the_recognizer_are_not_differences() {
+        let book = sections(&["They rowed out to the sandbar today before anyone else."]);
+        let spoken = narration("They rowed out to the sand -bar to day before anyone else.");
+        let (sentences, samples) = segment(&book, &spoken, SegmentOptions::default());
+        assert!(
+            sentences[0].differences.is_empty(),
+            "{:?}",
+            sentences[0].differences
+        );
+        assert!(
+            (sentences[0].confidence - 1.0).abs() < 1e-9,
+            "{}",
+            sentences[0].confidence
+        );
+        assert!(samples[0].rejection.is_none());
+    }
+
+    #[test]
+    fn cuts_move_into_measured_silence() {
+        let book = sections(&["Nobody on the quay answered her at all."]);
+        // Estimated speech runs from 0.0 to 4.7; shift it so there is room on both sides.
+        let mut spoken = narration("Nobody on the quay answered her at all.");
+        for word in &mut spoken {
+            word.start_secs += 10.0;
+            word.end_secs += 10.0;
+        }
+        let (_, samples) = segment(&book, &spoken, SegmentOptions::default());
+        let (start, end) = (samples[0].speech_start_secs, samples[0].speech_end_secs);
+
+        // The real speech starts 0.55 s later and ends 0.4 s later than estimated, and a short
+        // gap inside a word must not be preferred over the sentence pause.
+        let mut fixed = samples.clone();
+        // The first word (0.5 s long) is taken to have swallowed most of the pause before it.
+        let pauses = vec![
+            (start - 0.5, start + 0.55),
+            (start + 0.6, start + 0.62),
+            (end - 0.2, end - 0.12),
+            (end + 0.4, end + 2.0),
+        ];
+        snap_to_silence(&mut fixed, &[pauses]);
+        assert!(
+            (fixed[0].start_secs - (start + 0.45)).abs() < 1e-9,
+            "{}",
+            fixed[0].start_secs
+        );
+        assert!(
+            (fixed[0].end_secs - (end + 0.6)).abs() < 1e-9,
+            "{}",
+            fixed[0].end_secs
+        );
+        assert!(fixed[0].rejection.is_none());
+
+        let mut unbroken = samples.clone();
+        snap_to_silence(&mut unbroken, &[vec![(start - 1.0, start)]]);
+        assert_eq!(unbroken[0].rejection, Some(Rejection::UncertainBoundary));
     }
 
     #[test]

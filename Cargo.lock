@@ -1494,6 +1494,7 @@ dependencies = [
  "nf-books",
  "nf-core",
  "nf-database",
+ "nf-datasets",
  "nf-hardware",
  "nf-models",
  "nf-providers",

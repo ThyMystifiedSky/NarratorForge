@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 nf-core.workspace = true
+nf-datasets.workspace = true
 nf-audio.workspace = true
 nf-books.workspace = true
 sha2.workspace = true
