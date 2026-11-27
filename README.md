@@ -21,7 +21,7 @@ book. See [what works](#what-works-today).
 | REST API, live events, web UI, CLI | Working |
 | Nano-vLLM engine, about twice as fast (opt-in, built from source) | Working on Windows with an RTX 5090 |
 | Audiobook and EPUB import with chapters, metadata, duplicate detection | Tested with generated fixtures; not yet with a real library |
-| Transcription, ebook alignment, training datasets with review and export | Verified on a synthetic audiobook only ([details](docs/architecture/datasets.md)) |
+| Transcription, ebook alignment, training datasets with review and export | Ebook alignment verified on synthetic audio; transcript-only path run on one real 32 h audiobook ([details](docs/architecture/datasets.md)) |
 | Training, characters, production | **Not built** |
 | Desktop app, Docker | **Not built** |
 

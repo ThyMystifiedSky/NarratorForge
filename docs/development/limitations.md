@@ -7,14 +7,14 @@ Docker, Unraid, remote and multi-GPU workers.
 
 ## Datasets
 See [datasets: limits](../architecture/datasets.md#limits). The pipeline has only seen
-synthetic audio.
+synthetic audio and one real audiobook without its ebook.
 Transcript-only text is unchecked by anything but the recognizer's own probabilities. A
 recording's narrator is a plain name, not yet a profile, and trained models do not exist yet.
 
 ## Library
-- Tested with generated tones and small books, **not with a real audiobook collection**.
-- No full decode check, no cover art, no VTT/SRT, no front-matter detection, no editing of
-  metadata after import.
+- Import has been tried with generated files and one real audiobook, **not a whole collection**.
+- No full decode check, no cover art, no VTT/SRT, no front-matter detection, only narrator and author
+  can be edited after import.
 
 ## Speech
 - **Both engines sometimes repeat or invent words.** The word check catches phrases that were

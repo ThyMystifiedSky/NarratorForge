@@ -70,9 +70,19 @@ was skipped, one deliberately altered sentence was flagged, and all 12 included 
 transcribed back to their text with clean first and last words. One synthetic voice in clean
 conditions says little about real recordings.
 
+**One real audiobook, transcript-only** (31.8 h, RTX 5090): transcription 92 min, build 45 s,
+export of 10,918 clips 13 min, 3.2 GB. 18.7 h was included; held back were 5.3 h with a
+doubtful word, 3.8 h too long, 1.5 h without a clean cut, 0.2 h too short. Of 120 clips
+spread across the book and transcribed again on their own, 92 matched word for word and none
+showed a clearly clipped first or last word; the five edge mismatches involved invented
+names. The same recognizer made both texts, so this does **not** show the text is correct.
+One invented character name appears under many spellings. The ebook path has not been tried
+on real material.
+
 ## Limits
 
-- Not tried on a real audiobook; no music or noise detection, so clips can contain either.
+- Ebook alignment not tried on a real audiobook; no music or noise detection, so clips can
+  contain either.
 - No duplicate detection between samples, no speaker or character labels, no emotion labels.
 - Sample lengths are measured before cuts move, so a clip can be somewhat under 3 s.
 - A recognizer homophone ("rowed" heard as "rode") counts as a difference.
