@@ -49,3 +49,6 @@ config.toml
 .vscode/
 Thumbs.db
 .DS_Store
+
+# The owner's audiobooks; never committed
+/TrainingAudioBooks/
