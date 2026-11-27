@@ -60,6 +60,20 @@ static TINY_ASR: ModelSpec = ModelSpec {
     }],
 };
 
+static TINY_TTS: ModelSpec = ModelSpec {
+    id: "voxcpm2",
+    display_name: "Test speech model",
+    repo: "test/tts",
+    revision: "rev1",
+    weights_license: "none",
+    sample_rate: 48_000,
+    files: &[ModelFile {
+        name: "w.bin",
+        size: 5,
+        sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    }],
+};
+
 /// A server whose only library root is `<dir>/media`.
 async fn server() -> Server {
     let dir = tempfile::tempdir().unwrap();
@@ -76,6 +90,9 @@ async fn server() -> Server {
     let model = dir.path().join("data/models/test--asr/rev1");
     std::fs::create_dir_all(&model).unwrap();
     std::fs::write(model.join("w.bin"), "hello").unwrap();
+    let speech = dir.path().join("data/models/test--tts/rev1");
+    std::fs::create_dir_all(&speech).unwrap();
+    std::fs::write(speech.join("w.bin"), "hello").unwrap();
     let python = std::env::var_os("NF_TEST_PYTHON").unwrap_or_else(|| {
         if cfg!(windows) {
             "python".into()
@@ -87,7 +104,12 @@ async fn server() -> Server {
     let options = AppOptions {
         hf_hub_dir: Some(None),
         ignore_gpu: true,
+        speech_model: Some(&TINY_TTS),
         transcription_model: Some(&TINY_ASR),
+        training_command: Some((
+            PathBuf::from(&python),
+            vec!["-u".into(), script.clone().into()],
+        )),
         transcription_command: Some((PathBuf::from(python), vec!["-u".into(), script.into()])),
         ..Default::default()
     };
@@ -487,6 +509,101 @@ async fn finish(server: &Server, reply: (StatusCode, Value)) -> Value {
     panic!("job did not finish");
 }
 
+async fn wait_for(server: &Server, job: &str, wanted: &[&str]) -> Value {
+    for _ in 0..1500 {
+        let (_, reply) = call(server, "GET", &format!("/api/jobs/{job}"), None).await;
+        let status = reply["job"]["status"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        if wanted.contains(&status.as_str()) {
+            return reply["job"].clone();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("job never became {wanted:?}");
+}
+
+async fn training_runs_are_recorded_cancelled_resumed_and_removed(server: &Server, dataset: &str) {
+    let (_, listing) = call(server, "GET", "/api/training", None).await;
+    assert_eq!(listing["available"], true);
+    assert_eq!(listing["defaults"]["lora_rank"], 32);
+
+    let start =
+        |config: Value| json!({ "dataset_id": dataset, "name": "First voice", "config": config });
+    let bad = start(json!({ "steps": 1 }));
+    let (status, reply) = call(server, "POST", "/api/training", Some(bad)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+
+    // The stand-in hangs at 999 steps after its first checkpoint, so it can be cancelled.
+    let request = start(json!({ "steps": 999, "save_interval": 10 }));
+    let (status, reply) = call(server, "POST", "/api/training", Some(request)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{reply}");
+    let run = reply["run"]["id"].as_str().unwrap().to_string();
+    let job = reply["job"]["id"].as_str().unwrap().to_string();
+    let detail = format!("/api/training/{run}");
+    for _ in 0..500 {
+        let (_, reply) = call(server, "GET", &detail, None).await;
+        if !reply["checkpoints"].as_array().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Neither the run nor its dataset can be removed while it works.
+    for path in [detail.clone(), format!("/api/datasets/{dataset}")] {
+        let (status, reply) = call(server, "DELETE", &path, None).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path} {reply}");
+    }
+    call(
+        server,
+        "POST",
+        &format!("/api/jobs/{job}/cancel"),
+        Some(json!({})),
+    )
+    .await;
+    wait_for(server, &job, &["cancelled"]).await;
+
+    let (status, resumed) =
+        call(server, "POST", &format!("{detail}/resume"), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{resumed}");
+    let job = wait_for(
+        server,
+        resumed["id"].as_str().unwrap(),
+        &["succeeded", "failed"],
+    )
+    .await;
+    assert_eq!(job["status"], "succeeded", "{job}");
+
+    let (_, reply) = call(server, "GET", &detail, None).await;
+    assert_eq!(reply["run"]["narrator"], "A. Reader");
+    assert_eq!(reply["job"]["status"], "succeeded");
+    assert_eq!(reply["checkpoints"][0]["step"], 999);
+    let folder = PathBuf::from(reply["folder"].as_str().unwrap());
+    assert_eq!(folder.parent().unwrap().file_name().unwrap(), "A. Reader");
+    let losses = reply["losses"].as_array().unwrap();
+    assert!(
+        losses
+            .iter()
+            .any(|m| m["split"] == "val" && m["name"] == "loss/total"),
+        "{losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .all(|m| m["name"].as_str().unwrap().starts_with("loss/"))
+    );
+    let (status, reply) = call(server, "POST", &format!("{detail}/resume"), Some(json!({}))).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "finished: {reply}"
+    );
+
+    let (status, _) = call(server, "DELETE", &detail, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!folder.exists());
+}
+
 #[tokio::test]
 async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
     let Some(ffmpeg) = ffmpeg() else { return };
@@ -664,6 +781,8 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
         assert!(line["duration"].as_f64().unwrap() > 0.0);
     }
     assert!(folder.join("dataset.json").is_file());
+
+    training_runs_are_recorded_cancelled_resumed_and_removed(&server, &dataset).await;
 
     call(&server, "DELETE", &format!("/api/datasets/{dataset}"), None).await;
     assert!(!folder.exists());

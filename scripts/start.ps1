@@ -47,6 +47,10 @@ foreach ($environment in "voxcpm", "transcription") {
     }
 }
 
+# Training needs the official script; without it everything else still works.
+powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "fetch_trainer.ps1")
+if ($LASTEXITCODE -ne 0) { Write-Warning "The trainer could not be fetched; training is unavailable." }
+
 Write-Host "Building the web interface..."
 Push-Location (Join-Path $root "apps/web")
 try {

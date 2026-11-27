@@ -8,6 +8,7 @@ mod error;
 mod handlers;
 mod library;
 mod security;
+mod training;
 
 use std::sync::Arc;
 
@@ -16,6 +17,7 @@ use tokio::net::TcpListener;
 pub use app::{App, AppError, AppOptions, ProviderStatus, SpeechInput};
 pub use datasets::{BuildParams, TextSource};
 pub use library::ImportParams;
+pub use training::Checkpoint;
 
 /// Serves the API and web UI until `shutdown` resolves, then stops background work.
 pub async fn serve(

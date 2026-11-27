@@ -91,6 +91,12 @@ pub fn router(app: Arc<App>) -> Router {
             "/library/recordings/{id}/transcribe",
             post(transcribe_recording),
         )
+        .route("/training", get(list_training).post(create_training))
+        .route(
+            "/training/{id}",
+            get(get_training).merge(delete(delete_training)),
+        )
+        .route("/training/{id}/resume", post(resume_training))
         .route("/datasets", get(list_datasets).post(create_dataset))
         .route(
             "/datasets/{id}",
@@ -612,6 +618,77 @@ async fn create_dataset(
         options,
     };
     Ok((StatusCode::ACCEPTED, Json(app.submit_dataset(build).await?)))
+}
+
+async fn training_summary(app: &App, run: nf_database::TrainingRun) -> Result<Value, ApiError> {
+    let job = match run.job_id {
+        Some(id) => Some(app.db.job(id).await?),
+        None => None,
+    };
+    let checkpoints = app.training_checkpoints(&run);
+    let folder = library::display_path(&app.training_run_dir(&run));
+    Ok(json!({ "run": run, "job": job, "checkpoints": checkpoints, "folder": folder }))
+}
+
+async fn list_training(State(app): Shared) -> ApiResult<Value> {
+    let mut runs = Vec::new();
+    for run in app.db.training_runs().await? {
+        runs.push(training_summary(&app, run).await?);
+    }
+    let unavailable = app.training_ready().err();
+    Ok(Json(json!({
+        "runs": runs,
+        "available": unavailable.is_none(),
+        "unavailable_reason": unavailable,
+        "defaults": nf_core::training::TrainingConfig::default(),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrainingRequest {
+    dataset_id: Uuid,
+    name: String,
+    #[serde(default)]
+    config: nf_core::training::TrainingConfig,
+}
+
+async fn create_training(
+    State(app): Shared,
+    Body(request): Body<TrainingRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let (run, job) = app
+        .submit_training(request.dataset_id, &request.name, request.config)
+        .await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "run": run, "job": job })),
+    ))
+}
+
+async fn get_training(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
+    let run = app
+        .db
+        .training_run(id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let mut summary = training_summary(&app, run).await?;
+    summary["losses"] = json!(app.db.training_losses(id).await?);
+    Ok(Json(summary))
+}
+
+async fn resume_training(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    Ok((StatusCode::ACCEPTED, Json(app.resume_training(id).await?)))
+}
+
+async fn delete_training(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
+    if !app.delete_training(id).await? {
+        return Err(ApiError::not_found());
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn list_datasets(State(app): Shared) -> ApiResult<Value> {

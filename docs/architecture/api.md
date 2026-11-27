@@ -35,6 +35,9 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `GET /library/folders?path=` | Folder names for the picker (local servers only) |
 | `PATCH /library/recordings/{id}` `{narrator?, author?}` | Correct the credits; empty clears one |
 | `POST /library/recordings/{id}/transcribe` | Queue transcription (202) |
+| `GET /training`, `POST /training` `{dataset_id, name, config?}` | Runs, availability and default settings; start a run (202) |
+| `GET /training/{id}`, `DELETE /training/{id}` | Run, job, checkpoints and loss curves; delete with its files |
+| `POST /training/{id}/resume` | Continue from the last checkpoint (202) |
 | `GET /datasets`, `POST /datasets` `{name, recording_ids, text_source?, min_secs?, max_secs?, min_confidence?}` | List; queue a build |
 | `GET /datasets/{id}`, `DELETE /datasets/{id}` | One dataset; delete it and its export |
 | `GET /datasets/{id}/samples?filter=&offset=&limit=` | `all`, `included` or `excluded` |

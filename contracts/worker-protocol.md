@@ -68,7 +68,20 @@ returns no torch memory figures and adds `first_audio_seconds` to a synthesis re
 - `transcribe { audio_path, language?, skip_silence? }` returns `text`, `language`, `duration_secs`,
   `words` (text, start, end, confidence) and `transcribe_seconds`.
 
+## Training method
+
+The training worker (`nf_voxcpm.train`, its own process per run) has one method:
+
+`train { trainer, trainer_sha256, model_dir, dataset_dir, output_dir, cache_dir, steps,
+batch_size, grad_accum_steps, learning_rate, lora_rank, lora_alpha, save_interval,
+valid_interval }` returns `steps_done`, `checkpoint`, `seconds`, `peak_allocated_mib` and
+`peak_reserved_mib`.
+
+While running it sends `progress` and one `metric` per value, named `train/<name>` or
+`val/<name>` with its `step`. A script whose SHA-256 differs from `trainer_sha256` is refused.
+Cancelling kills the trainer; resuming is running `train` again with the same `output_dir`.
+
 ## Not covered yet
 
-Remote workers will need an authenticated network transport. Streaming audio and training
-checkpoints have no messages yet and will need a new protocol version or additive methods.
+Remote workers will need an authenticated network transport. Streaming audio has no messages
+yet and will need a new protocol version or additive methods.

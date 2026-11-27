@@ -316,20 +316,22 @@ impl Db {
             .collect()
     }
 
-    /// A job of this kind for this recording that has not finished yet.
-    pub async fn unfinished_job_for_recording(
+    /// A job of this kind whose parameter `field` is `id` and that has not finished yet.
+    pub async fn unfinished_job(
         &self,
         kind: JobKind,
-        recording_id: uuid::Uuid,
+        field: &str,
+        id: uuid::Uuid,
     ) -> Result<Option<Job>> {
         let kind =
             serde_json::to_value(kind).map_err(|e| crate::DbError::Corrupt(e.to_string()))?;
         let row = sqlx::query(
             "SELECT * FROM jobs WHERE kind = ? AND status IN ('queued', 'running') \
-             AND cancel_requested = 0 AND json_extract(params, '$.recording_id') = ? LIMIT 1",
+             AND cancel_requested = 0 AND json_extract(params, '$.' || ?) = ? LIMIT 1",
         )
         .bind(kind.as_str().unwrap_or_default().to_string())
-        .bind(recording_id.to_string())
+        .bind(field)
+        .bind(id.to_string())
         .fetch_optional(&self.pool)
         .await?;
         row.as_ref().map(job_from_row).transpose()

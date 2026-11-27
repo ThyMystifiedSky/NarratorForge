@@ -58,6 +58,36 @@ def synthesize(params: dict, context: Context) -> dict:
     }
 
 
+def train(params: dict, context: Context) -> dict:
+    """Writes checkpoints like the trainer. At 999 steps the first attempt hangs."""
+    checkpoints = os.path.join(params["output_dir"], "checkpoints")
+    first = not os.path.isdir(checkpoints)
+
+    def save(step):
+        folder = os.path.join(checkpoints, f"step_{step:07d}")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "lora_weights.safetensors"), "wb") as file:
+            file.write(b"weights")
+
+    context.metric("train/loss/diff", 1.1, 0)
+    context.metric("train/lr", 0.0001, 0)
+    context.metric("val/loss/total", 1.2, 0)
+    context.progress(0.1, "step 1")
+    save(0)
+    if first and params["steps"] == 999:
+        while True:
+            context.check_cancelled()
+            time.sleep(0.02)
+    save(params["steps"])
+    return {
+        "steps_done": params["steps"],
+        "checkpoint": checkpoints,
+        "seconds": 0.1,
+        "peak_allocated_mib": 1,
+        "peak_reserved_mib": 1,
+    }
+
+
 # What the fake hears in recordings: one story for clips over 10 s, another for shorter ones.
 LONG = "The ferry left the quay at dawn. Nobody on board had slept at all."
 SHORT = "By noon the fog had lifted. The captain lit his pipe."
@@ -91,6 +121,6 @@ def transcribe(params: dict, _context: Context) -> dict:
 Worker(
     "fake-voxcpm",
     "0",
-    {"load": load, "synthesize": synthesize, "transcribe": transcribe},
+    {"load": load, "synthesize": synthesize, "train": train, "transcribe": transcribe},
     heartbeat_seconds=0.2,
 ).run()

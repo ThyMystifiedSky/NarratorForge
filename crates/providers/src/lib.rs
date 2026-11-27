@@ -3,6 +3,7 @@
 
 pub mod planned;
 mod slot;
+mod train;
 mod transcribe;
 mod voxcpm;
 
@@ -15,6 +16,7 @@ use nf_workers::{Update, WorkerError};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+pub use train::{LoraTrainer, TRAINER_SHA256, TrainingPaths, TrainingReport};
 pub use transcribe::{TimedWord, TranscribeOptions, Transcriber, Transcription, WhisperWorker};
 pub use voxcpm::{NANOVLLM_ID, NATIVE_ID, VoxCpm2Worker};
 

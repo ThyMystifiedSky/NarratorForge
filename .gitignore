@@ -52,3 +52,6 @@ Thumbs.db
 
 # The owner's audiobooks; never committed
 /TrainingAudioBooks/
+
+# Fetched by scripts/fetch_trainer, not ours to commit
+workers/voxcpm/upstream/

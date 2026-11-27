@@ -73,6 +73,7 @@ fn options() -> AppOptions {
         )),
         transcription_model: Some(&TINY_ASR),
         transcription_command: Some((PathBuf::from(python), vec!["-u".into(), script.into()])),
+        training_command: None,
         ignore_gpu: true,
     }
 }

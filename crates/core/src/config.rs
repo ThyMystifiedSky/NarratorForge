@@ -153,6 +153,16 @@ impl AppConfig {
         self.data_dir.join("narratorforge.db")
     }
 
+    /// Trained voices: one folder per narrator, one per training run inside it.
+    pub fn voices_dir(&self) -> PathBuf {
+        self.data_dir.join("voices")
+    }
+
+    /// Caches made while training. They hold copies of dataset text, so they stay here.
+    pub fn training_cache_dir(&self) -> PathBuf {
+        self.data_dir.join("training-cache")
+    }
+
     /// Exported training datasets.
     pub fn datasets_dir(&self) -> PathBuf {
         self.data_dir.join("datasets")

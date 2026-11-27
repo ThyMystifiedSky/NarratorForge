@@ -69,6 +69,19 @@ enum Command {
     /// Build and export training datasets.
     #[command(subcommand)]
     Dataset(DatasetCommand),
+    /// Train a LoRA voice on an exported dataset. Uses the whole GPU.
+    Train {
+        dataset: uuid::Uuid,
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value_t = 1000)]
+        steps: u32,
+        /// Steps between checkpoints.
+        #[arg(long, default_value_t = 250)]
+        save_interval: u32,
+    },
+    /// Continue a stopped training run from its last checkpoint.
+    TrainResume { run: uuid::Uuid },
     /// Generate speech with VoxCPM2.
     Synth(SynthArgs),
     /// Measure load time, memory and generation speed.
@@ -238,6 +251,30 @@ async fn main() -> anyhow::Result<()> {
                 |app| async move { app.submit_export(dataset).await },
             )
             .await
+        }
+        Command::Train {
+            dataset,
+            name,
+            steps,
+            save_interval,
+        } => {
+            let config = AppConfig::load(overrides(None))?;
+            let training = nf_core::training::TrainingConfig {
+                steps,
+                save_interval,
+                valid_interval: (steps / 2).clamp(10, 100),
+                ..Default::default()
+            };
+            run_job(config, |app| async move {
+                let (run, job) = app.submit_training(dataset, &name, training).await?;
+                eprintln!("training run {}", run.id);
+                Ok(job)
+            })
+            .await
+        }
+        Command::TrainResume { run } => {
+            let config = AppConfig::load(overrides(None))?;
+            run_job(config, |app| async move { app.resume_training(run).await }).await
         }
         Command::Synth(args) => synth(AppConfig::load(overrides(None))?, args).await,
         Command::Bench(args) => bench::run(AppConfig::load(overrides(None))?, args).await,
@@ -438,6 +475,7 @@ async fn library(config: AppConfig, command: LibraryCommand) -> anyhow::Result<(
             LibraryCommand::List => Ok(serde_json::json!({
                 "recordings": app.db.recordings().await?,
                 "books": app.db.books().await?,
+                "datasets": app.db.datasets().await?,
             })),
             LibraryCommand::Set {
                 recording,

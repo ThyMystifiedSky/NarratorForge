@@ -5,11 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nf_core::speech::{ReferenceAudio, SynthesisRequest};
-use nf_core::{AppConfig, EventBus, Job, JobKind};
-use nf_database::{Db, DbError, NewJob};
+use nf_core::training::TrainingConfig;
+use nf_core::{AppConfig, EventBus, Job, JobKind, now_ms};
+use nf_database::{Db, DbError, NewJob, TrainingRun};
 use nf_hardware::GpuMonitor;
 use nf_models::{ModelSpec, ModelStore};
-use nf_providers::{NATIVE_ID, ProviderDescriptor, SpeechProvider, VoxCpm2Worker};
+use nf_providers::{LoraTrainer, NATIVE_ID, ProviderDescriptor, SpeechProvider, VoxCpm2Worker};
 use nf_providers::{Transcriber, WhisperWorker};
 use nf_scheduler::{Scheduler, SchedulerError, VramProbe};
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,7 @@ use crate::handlers::{
     ModelDownload, ModelVerify, SpeechSynthesis, SynthesisParams, VerificationPlan,
 };
 use crate::library::{AudioImport, BookImport, ImportParams, display_path, within};
+use crate::training::{Checkpoint, LoraTraining, TrainingParams, checkpoints, run_dir};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -50,6 +52,7 @@ pub struct AppOptions {
     pub speech_command: Option<(PathBuf, Vec<OsString>)>,
     pub transcription_model: Option<&'static ModelSpec>,
     pub transcription_command: Option<(PathBuf, Vec<OsString>)>,
+    pub training_command: Option<(PathBuf, Vec<OsString>)>,
     pub ignore_gpu: bool,
 }
 
@@ -97,6 +100,7 @@ impl VramProbe for Probe {
 
 pub struct App {
     pub config: AppConfig,
+    trainer: Arc<LoraTrainer>,
     queueing: tokio::sync::Mutex<()>,
     pub db: Db,
     pub events: EventBus,
@@ -172,6 +176,11 @@ impl App {
         }
         let transcriber: Arc<dyn Transcriber> = Arc::new(whisper);
         let specs = vec![speech_model, transcription_model];
+        let mut trainer = LoraTrainer::new(&config.workers_dir);
+        if let Some((program, args)) = options.training_command {
+            trainer = trainer.with_command(program, args);
+        }
+        let trainer = Arc::new(trainer);
 
         let probe = Probe((!options.ignore_gpu).then(|| hardware.clone()));
         let synthesis = SpeechSynthesis {
@@ -196,6 +205,17 @@ impl App {
                     model: transcription_model,
                     transcriber: transcriber.clone(),
                     temp_dir: config.temp_dir(),
+                }),
+                Arc::new(LoraTraining {
+                    db: db.clone(),
+                    models: models.clone(),
+                    model: speech_model,
+                    trainer: trainer.clone(),
+                    providers: providers.clone(),
+                    transcriber: transcriber.clone(),
+                    datasets_dir: config.datasets_dir(),
+                    voices_dir: config.voices_dir(),
+                    cache_dir: config.training_cache_dir(),
                 }),
                 Arc::new(DatasetBuild {
                     db: db.clone(),
@@ -228,6 +248,7 @@ impl App {
         let app = Arc::new(Self {
             config,
             queueing: Default::default(),
+            trainer,
             db,
             events,
             hardware,
@@ -477,7 +498,7 @@ impl App {
         let _queueing = self.queueing.lock().await;
         let waiting = self
             .db
-            .unfinished_job_for_recording(JobKind::RecordingTranscribe, recording_id)
+            .unfinished_job(JobKind::RecordingTranscribe, "recording_id", recording_id)
             .await?;
         if let Some(job) = waiting {
             return Ok(job);
@@ -555,11 +576,137 @@ impl App {
             .await?)
     }
 
+    /// `Err` explains why training cannot run here.
+    pub fn training_ready(&self) -> Result<(), String> {
+        self.trainer.availability()
+    }
+
+    pub fn training_run_dir(&self, run: &TrainingRun) -> PathBuf {
+        run_dir(&self.config.voices_dir(), run)
+    }
+
+    pub fn training_checkpoints(&self, run: &TrainingRun) -> Vec<Checkpoint> {
+        checkpoints(&self.training_run_dir(run))
+    }
+
+    async fn unfinished_training(&self, run_id: Uuid) -> Result<Option<Job>, AppError> {
+        Ok(self
+            .db
+            .unfinished_job(JobKind::LoraTraining, "run_id", run_id)
+            .await?)
+    }
+
+    async fn queue_training(&self, run_id: Uuid) -> Result<Job, AppError> {
+        let params = serde_json::to_value(TrainingParams { run_id })
+            .map_err(|e| AppError::Invalid(e.to_string()))?;
+        // Never retried by itself: a failure after hours needs a person to look.
+        let job = self
+            .scheduler
+            .submit(NewJob::new(JobKind::LoraTraining, params))
+            .await?;
+        self.db.set_training_job(run_id, job.id).await?;
+        Ok(job)
+    }
+
+    /// Starts a new LoRA run on an exported dataset.
+    pub async fn submit_training(
+        &self,
+        dataset_id: Uuid,
+        name: &str,
+        config: TrainingConfig,
+    ) -> Result<(TrainingRun, Job), AppError> {
+        let invalid = |message: &str| AppError::Invalid(message.into());
+        let name = clean_name(name);
+        if name.is_empty() {
+            return Err(invalid("give the training run a name"));
+        }
+        config.validate().map_err(AppError::Invalid)?;
+        let dataset = self
+            .db
+            .dataset(dataset_id)
+            .await?
+            .ok_or_else(|| invalid("no such dataset"))?;
+        let narrator = dataset
+            .narrator
+            .clone()
+            .ok_or_else(|| invalid("this dataset has no narrator; build it again"))?;
+        let exported = export_dir(&self.config.datasets_dir(), &dataset);
+        if dataset.exported_at.is_none() || !exported.join("train.jsonl").is_file() {
+            return Err(invalid("export the dataset first"));
+        }
+        self.trainer.availability().map_err(AppError::Invalid)?;
+        let mut run = TrainingRun {
+            id: Uuid::now_v7(),
+            name,
+            narrator,
+            dataset_id,
+            dataset_name: dataset.name,
+            model_revision: self.speech_model.revision.to_string(),
+            config: serde_json::to_value(config).map_err(|e| AppError::Invalid(e.to_string()))?,
+            job_id: None,
+            created_at: now_ms(),
+        };
+        self.db.insert_training_run(&run).await?;
+        let job = self.queue_training(run.id).await?;
+        run.job_id = Some(job.id);
+        Ok((run, job))
+    }
+
+    /// Continues a stopped run from its last checkpoint.
+    pub async fn resume_training(&self, run_id: Uuid) -> Result<Job, AppError> {
+        let invalid = |message: &str| AppError::Invalid(message.into());
+        let run = self
+            .db
+            .training_run(run_id)
+            .await?
+            .ok_or_else(|| invalid("no such training run"))?;
+        self.trainer.availability().map_err(AppError::Invalid)?;
+        let _queueing = self.queueing.lock().await;
+        if let Some(job) = self.unfinished_training(run_id).await? {
+            return Ok(job);
+        }
+        let reached = self
+            .training_checkpoints(&run)
+            .first()
+            .map_or(0, |c| c.step);
+        if u64::from(reached) >= run.config["steps"].as_u64().unwrap_or(u64::MAX) {
+            return Err(invalid("this run has already finished"));
+        }
+        self.queue_training(run_id).await
+    }
+
+    /// Deletes a run with its checkpoints and logs.
+    pub async fn delete_training(&self, run_id: Uuid) -> Result<bool, AppError> {
+        let Some(run) = self.db.training_run(run_id).await? else {
+            return Ok(false);
+        };
+        if self.unfinished_training(run_id).await?.is_some() {
+            return Err(AppError::Invalid("cancel the run first".into()));
+        }
+        let folder = self.training_run_dir(&run);
+        if folder.is_dir() {
+            tokio::fs::remove_dir_all(&folder).await?;
+        }
+        if let Some(narrator) = folder.parent() {
+            // Only succeeds once the narrator has no other runs.
+            let _ = tokio::fs::remove_dir(narrator).await;
+        }
+        Ok(self.db.delete_training_run(run_id).await?)
+    }
+
     /// Deletes a dataset's records and its export. Source recordings are not involved.
     pub async fn delete_dataset(&self, id: Uuid) -> Result<bool, AppError> {
         let Some(dataset) = self.db.dataset(id).await? else {
             return Ok(false);
         };
+        for run in self.db.training_runs().await? {
+            if run.dataset_id == id && self.unfinished_training(run.id).await?.is_some() {
+                return Err(AppError::Invalid(format!(
+                    "\"{}\" is training from this dataset; cancel it first",
+                    run.name
+                )));
+            }
+        }
         if !self.db.delete_dataset(id).await? {
             return Ok(false);
         }

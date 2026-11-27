@@ -30,6 +30,8 @@ the network, malformed or malicious input, and untrusted model files.
   crafted file cannot make it fetch a URL. Ebooks are read in memory with size limits; XML
   DTDs are refused.
 - The Nano-vLLM build runs upstream build code (`flash-attn`'s `setup.py`) from a pinned commit.
+- Training runs one upstream script, fetched from a pinned commit and checked against its
+  SHA-256 before every run. It runs offline with caches inside the data directory.
 - Models are pinned by SHA-256; repository Python code is not executed; pickle files are
   loaded with `weights_only=True`.
 - No telemetry. The only outbound connection NarratorForge itself makes is a model download

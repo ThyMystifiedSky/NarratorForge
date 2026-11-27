@@ -5,6 +5,7 @@ mod generations;
 mod jobs;
 mod library;
 mod settings;
+mod training;
 
 use std::path::Path;
 use std::time::Duration;
@@ -18,6 +19,7 @@ pub use jobs::{JobTransition, NewJob, TransitionData};
 pub use library::{
     BookChapter, LibraryBook, LibraryStats, Recording, RecordingChapter, RecordingFile,
 };
+pub use training::{TrainingMetric, TrainingRun};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {

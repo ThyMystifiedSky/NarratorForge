@@ -21,6 +21,8 @@ Invoke-Step "apps/web" { npm run build }
 Invoke-Step "workers/common" { uv sync --locked }
 if (-not $SkipGpu) {
     Invoke-Step "workers/voxcpm" { uv sync --locked }
+    # The official training script, pinned and verified.
+    Invoke-Step "." { powershell -NoProfile -ExecutionPolicy Bypass -File scriptsetch_trainer.ps1 }
     Invoke-Step "workers/transcription" { uv sync --locked }
 }
 Invoke-Step "." { cargo build --release --locked }

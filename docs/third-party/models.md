@@ -41,3 +41,9 @@ Not pinned to a revision; it is not part of the application.
 `llvmlite`, `kaldiio` and the newer `torchcodec` in the Nano-vLLM environment show as "NOT
 DECLARED" in the generated inventory. Confirm their
 upstream license files before distributing anything that bundles them.
+
+## Fetched source
+
+`scripts/fetch_trainer.ps1` fetches `scripts/train_voxcpm_finetune.py` from
+[OpenBMB/VoxCPM](https://github.com/OpenBMB/VoxCPM) tag 2.0.3 (commit
+`19b6bf7590025418821a86dcb817504e0ad7e5df`, Apache-2.0). It is not redistributed here.

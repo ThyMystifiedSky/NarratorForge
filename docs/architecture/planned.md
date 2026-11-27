@@ -8,20 +8,12 @@ Ingestion and dataset building exist ([datasets](datasets.md)). Still intended: 
 and clipping detection; near-duplicate detection; narrator, character, emotion and performance
 labels; Parquet manifests at large scale; incremental updates; a waveform alignment editor.
 
-## Training (phase 4)
+## Training: remaining work
 
-Official VoxCPM2 trainer (`scripts/train_voxcpm_finetune.py` upstream; JSONL manifests of
-`audio` and `text`, 16 kHz encoder input, 48 kHz output). Upstream's LoRA example uses rank
-32, alpha 32, LM and DiT adapters, no projection adapters, learning rate 1e-4, batch 2 with
-8 accumulation steps, which matches the candidate configuration. Checkpoints include
-optimizer and scheduler state, so resumption is supported upstream.
-
-Order: 10–50 step smoke test, then about 1,000 steps, each only with the owner's approval.
-Compare datasets of about 1, 5, 20, 50 and 100+ hours. Select checkpoints on long passages:
-sentence-level scores can hide skipped words (see [research](../research/audiobook-pipelines.md)).
-
-Open: measured training VRAM on this hardware, and whether native Windows training is
-practical or Linux is needed.
+LoRA training exists ([training](training.md)). Still intended: the first 1,000-step run;
+comparing datasets of about 1, 5, 20, 50 and 100+ hours; choosing checkpoints on long passages,
+since sentence-level scores can hide skipped words (see
+[research](../research/audiobook-pipelines.md)); full fine-tuning.
 
 ## Character intelligence (phase 5)
 

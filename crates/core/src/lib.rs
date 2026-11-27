@@ -4,6 +4,7 @@ pub mod config;
 pub mod events;
 pub mod job;
 pub mod speech;
+pub mod training;
 pub mod verify;
 
 pub use config::{AppConfig, ConfigError, ConfigOverrides, RuntimeSettings};

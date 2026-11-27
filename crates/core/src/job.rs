@@ -51,6 +51,7 @@ string_enum!(
         RecordingTranscribe => "recording_transcribe",
         DatasetBuild => "dataset_build",
         DatasetExport => "dataset_export",
+        LoraTraining => "lora_training",
     }
 );
 

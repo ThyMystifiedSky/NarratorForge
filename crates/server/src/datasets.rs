@@ -80,7 +80,7 @@ pub(crate) fn common_narrator(recordings: &[Recording]) -> Result<String, String
 }
 
 /// A name made safe to use as one folder on Windows and Linux.
-fn folder_name(name: &str) -> String {
+pub(crate) fn folder_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| {

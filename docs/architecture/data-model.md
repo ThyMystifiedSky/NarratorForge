@@ -15,6 +15,7 @@ milliseconds, identifiers UUIDv7 text.
 | `books`, `book_chapters` | Imported ebooks and their text |
 
 | `transcripts` | Timed words per audio chapter |
+| `training_runs`, `training_metrics` | LoRA runs and their measurements |
 | `datasets`, `samples` | Dataset snapshots with sources, settings, samples and review |
 
 Series, characters and experiments have no tables yet.
