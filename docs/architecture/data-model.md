@@ -14,6 +14,9 @@ milliseconds, identifiers UUIDv7 text.
 | `recordings`, `recording_files`, `recording_chapters` | Imported audiobooks |
 | `books`, `book_chapters` | Imported ebooks and their text |
 
-Series, samples, characters, datasets and experiments have no tables yet.
+| `transcripts` | Timed words per audio chapter |
+| `datasets`, `samples` | Dataset snapshots with sources, settings, samples and review |
+
+Series, characters and experiments have no tables yet.
 They arrive as new migrations with their features. The intended sample fields are in
 [planned designs](planned.md).

@@ -2,23 +2,11 @@
 
 **None of this is implemented.** These are intentions to be validated.
 
-## Ingestion and datasets (phase 3)
+## Datasets: remaining work
 
-- Reference source files in place or copy them; never modify them. Identify by content hash.
-- FFprobe for streams and chapters; FFmpeg for decoding. FFmpeg is currently not installed on
-  the development machine.
-- Pipeline: voice activity and defect detection, transcription (faster-whisper large-v3),
-  word timestamps, alignment to the ebook text, review of differences, segmentation at
-  sentence boundaries.
-- Keep both the book text and what was actually spoken; never force one onto the other.
-- Lossless intermediates; no aggressive denoising or normalization.
-- Sample record: stable id; series, book, chapter and recording ids; source start and end;
-  original, spoken and corrected text; audio artifact; narrator and character ids;
-  attribution and alignment confidence; quality metrics; emotion and performance labels;
-  dataset version; inclusion state; preprocessing configuration.
-- Parquet manifests per dataset version; incremental updates.
-- Hold out whole chapters or books for evaluation, never adjacent random clips.
-- Skip anything near music or non-speech events unless separation is validated.
+Ingestion and dataset building exist ([datasets](datasets.md)). Still intended: music, noise
+and clipping detection; near-duplicate detection; narrator, character, emotion and performance
+labels; Parquet manifests at large scale; incremental updates; a waveform alignment editor.
 
 ## Training (phase 4)
 

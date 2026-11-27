@@ -19,6 +19,7 @@
 | `crates/audio` | FFmpeg and FFprobe: inspection and decoding |
 | `crates/books` | EPUB and text parsing |
 | `crates/core` | Domain types, job state machine, configuration, events |
+| `crates/datasets` | Alignment, sentence timing, sample cutting (pure functions) |
 | `crates/database` | SQLx, migrations, jobs, settings, generations |
 | `crates/hardware` | NVML, host and tool discovery |
 | `crates/workers` | Protocol types and process supervision |
@@ -32,7 +33,7 @@
 | `workers/voxcpm` | VoxCPM2 environment and engine |
 | `contracts` | Protocol specification and shared fixtures |
 
-Crates for datasets and characters will be added when there is code for them.
+A characters crate will be added when there is code for it.
 
 ## Rules
 
@@ -60,6 +61,6 @@ One process may use a data directory at a time, enforced by the lock file.
 
 ## Related
 
-[API](api.md) · [library](library.md) · [jobs and GPU](jobs-and-gpu.md) · [providers and models](providers.md) ·
+[API](api.md) · [library](library.md) · [datasets](datasets.md) · [jobs and GPU](jobs-and-gpu.md) · [providers and models](providers.md) ·
 [data model](data-model.md) · [security](security.md) · [planned designs](planned.md) ·
 [worker protocol](../../contracts/worker-protocol.md)

@@ -31,6 +31,7 @@ Every transition is recorded in `job_transitions`.
 - Before a GPU job starts, free VRAM on GPU 0 must cover the estimate plus a safety margin
   (default 1024 MiB). The official runtime asks for 9216 MiB cold, Nano-vLLM for 13312 MiB,
   either for 1024 MiB when already loaded.
+- Transcribing a recording holds the GPU slot for its whole length, so speech requests wait.
 - A job for one engine unloads the other inside its GPU slot.
 - A checked job also requires 5120 MiB for the transcriber when it is not loaded. The speech
   model and transcriber stay resident together; retakes happen inside one job attempt.

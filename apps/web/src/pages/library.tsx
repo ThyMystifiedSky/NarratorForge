@@ -5,7 +5,7 @@ import { useState } from "react";
 import { JobList } from "@/components/job-list";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/field";
-import { Card, Empty, ErrorNote, Loading, PageHeader } from "@/components/ui/layout";
+import { Badge, Card, Empty, ErrorNote, Loading, PageHeader } from "@/components/ui/layout";
 import { api, type BrowseEntry, type LibraryBook, type Recording } from "@/lib/api";
 import { formatBytes, formatDuration } from "@/lib/utils";
 
@@ -75,11 +75,18 @@ function Importer() {
         Copy files into the NarratorForge library (otherwise they are referenced where they are)
       </label>
       {path === null ? (
-        <ul className="space-y-1">
+        <ul className="min-w-0 space-y-1">
           {roots.data?.roots.map((root) => (
             <li key={root}>
-              <Button variant="ghost" size="sm" onClick={() => setPath(root)}>
-                <Folder /> {root}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="max-w-full justify-start"
+                title={root}
+                onClick={() => setPath(root)}
+              >
+                <Folder />
+                <span className="truncate">{root}</span>
               </Button>
             </li>
           ))}
@@ -138,6 +145,10 @@ function RecordingRow({ recording, books }: { recording: Recording; books: Libra
     onSettled: refresh,
   });
   const remove = useMutation({ mutationFn: () => api.deleteRecording(recording.id), onSettled: refresh });
+  const transcribe = useMutation({
+    mutationFn: () => api.transcribe(recording.id),
+    onSettled: () => client.invalidateQueries({ queryKey: ["jobs"] }),
+  });
 
   return (
     <li className="space-y-2 py-3">
@@ -162,6 +173,19 @@ function RecordingRow({ recording, books }: { recording: Recording; books: Libra
             {recording.managed ? "copied" : "referenced"}
           </p>
         </div>
+        {recording.transcribed ? (
+          <Badge tone="success">transcribed</Badge>
+        ) : (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={transcribe.isPending}
+            aria-label={`Transcribe ${recording.title}`}
+            onClick={() => transcribe.mutate()}
+          >
+            Transcribe
+          </Button>
+        )}
         <Select
           className="w-48"
           aria-label={`Ebook for ${recording.title}`}
@@ -188,7 +212,7 @@ function RecordingRow({ recording, books }: { recording: Recording; books: Libra
           <Trash2 />
         </Button>
       </div>
-      <ErrorNote error={link.error ?? remove.error ?? detail.error} />
+      <ErrorNote error={link.error ?? remove.error ?? detail.error ?? transcribe.error} />
       {open && (
         <ol className="ml-11 space-y-0.5 text-xs text-muted-foreground">
           {detail.data?.chapters.map((chapter) => (
@@ -213,7 +237,9 @@ export default function LibraryPage() {
     onSettled: () => client.invalidateQueries({ queryKey: ["library"] }),
   });
   const imports = (jobs.data ?? []).filter(
-    (j) => (j.kind === "audio_import" || j.kind === "book_import") && j.status !== "succeeded",
+    (j) =>
+      ["audio_import", "book_import", "recording_transcribe"].includes(j.kind) &&
+      j.status !== "succeeded",
   );
 
   return (
@@ -227,7 +253,7 @@ export default function LibraryPage() {
           <Card title="Import">
             <Importer />
           </Card>
-          <Card title="Imports in progress or unfinished">
+          <Card title="Imports and transcriptions">
             <JobList jobs={imports.slice(0, 5)} empty="Nothing is waiting." />
           </Card>
         </div>

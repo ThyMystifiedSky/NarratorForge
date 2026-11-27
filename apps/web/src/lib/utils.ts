@@ -22,6 +22,7 @@ export function formatMib(mib: number | null | undefined): string {
 }
 
 export function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return formatMib(Math.round(bytes / 1024 / 1024));
 }
 

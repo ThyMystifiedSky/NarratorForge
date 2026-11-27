@@ -73,6 +73,7 @@ const responses: Record<string, unknown> = {
   "/api/library/roots": { roots: ["D:\\Audio"], config_file: "config.toml" },
   "/api/library/recordings": { recordings: [] },
   "/api/library/books": { books: [] },
+  "/api/datasets": { datasets: [] },
   "/api/generations?limit=25": { generations: [] },
 };
 
@@ -184,6 +185,55 @@ describe("library", () => {
     );
     renderAt("/library");
     expect(await screen.findByText("C:/x/config.toml")).toBeTruthy();
+  });
+});
+
+describe("datasets", () => {
+  const dataset = {
+    id: "d1",
+    name: "Series",
+    created_at: 0,
+    exported_at: null,
+    samples: 1,
+    included: 0,
+    included_secs: 0,
+    validation_secs: 0,
+  };
+  const sample = {
+    id: "s1",
+    position: 0,
+    chapter: 0,
+    start_secs: 1,
+    end_secs: 5,
+    text: "The old wall.",
+    heard: "The ancient wall.",
+    corrected: null,
+    differences: [{ written: "old", heard: "ancient" }],
+    confidence: 0.66,
+    rejection: "low_confidence",
+    included: false,
+    split: "train",
+  };
+
+  it("shows why a sample was held back and records the review", async () => {
+    const fetchMock = mockApi((url, init) => {
+      if (url === "/api/datasets") return Response.json({ datasets: [dataset] });
+      if (url.startsWith("/api/datasets/d1/samples")) return Response.json({ samples: [sample] });
+      if (init?.method === "PATCH") return Response.json({ ...sample, included: true });
+      return undefined;
+    });
+    const { container } = renderAt("/datasets");
+    expect(await screen.findByText("text and audio differ")).toBeTruthy();
+    expect(screen.getByText(/book “old”, heard “ancient”/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
+      expect([call?.[0], JSON.parse(String(call?.[1]?.body))]).toEqual([
+        "/api/samples/s1",
+        { included: true },
+      ]);
+    });
+    expect(await violations(container)).toEqual([]);
   });
 });
 

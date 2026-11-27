@@ -3,9 +3,9 @@
 A local-first studio for learning narration from audiobooks you are authorized to use, and
 producing new audiobooks with it. Rust application core, Python only for machine learning.
 
-**Status: early foundation.** NarratorForge can generate speech with the official VoxCPM2
-runtime on an NVIDIA GPU. It cannot yet import audiobooks, build datasets, train, or produce
-a book. See [what works](#what-works-today).
+**Status: early foundation.** NarratorForge can generate speech with VoxCPM2 on an NVIDIA GPU
+and build training datasets from audiobooks and ebooks. It cannot yet train on them or produce a
+book. See [what works](#what-works-today).
 
 ## What works today
 
@@ -21,7 +21,8 @@ a book. See [what works](#what-works-today).
 | REST API, live events, web UI, CLI | Working |
 | Nano-vLLM engine, about twice as fast (opt-in, built from source) | Working on Windows with an RTX 5090 |
 | Audiobook and EPUB import with chapters, metadata, duplicate detection | Tested with generated fixtures; not yet with a real library |
-| Datasets, training, characters, production | **Not built** |
+| Transcription, ebook alignment, training datasets with review and export | Verified on a synthetic audiobook only ([details](docs/architecture/datasets.md)) |
+| Training, characters, production | **Not built** |
 | Desktop app, Docker | **Not built** |
 
 Details and caveats: [known limitations](docs/development/limitations.md).

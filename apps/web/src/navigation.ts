@@ -52,12 +52,7 @@ export const navigation: NavItem[] = [
     icon: Rows3,
     planned: { phase: 3, summary: "Review how ebook text lines up with the recording." },
   },
-  {
-    path: "/datasets",
-    label: "Datasets",
-    icon: Database,
-    planned: { phase: 3, summary: "Versioned training datasets built from your recordings." },
-  },
+  { path: "/datasets", label: "Datasets", icon: Database },
   {
     path: "/training",
     label: "Training studio",

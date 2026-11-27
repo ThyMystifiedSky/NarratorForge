@@ -69,8 +69,8 @@ export default function DashboardPage() {
           </div>
           <Card title="Not available yet">
             <p className="text-sm text-muted-foreground">
-              Dataset, training and production statistics will appear here once those features exist.
-              Nothing on this page is sample data.
+              Training and production statistics will appear here once those features exist. Nothing
+              on this page is sample data.
             </p>
           </Card>
         </div>

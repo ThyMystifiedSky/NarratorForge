@@ -1,7 +1,7 @@
 # Getting started
 
-NarratorForge can currently turn a short passage into speech. It cannot yet learn from your
-audiobooks or produce a book.
+NarratorForge can turn a short passage into speech, and turn your audiobooks and ebooks into a
+training dataset. It cannot yet train on that dataset or produce a book.
 
 1. Install ([setup](../development/setup.md)) and start the server:
    `narratorforge serve`, then open <http://127.0.0.1:7878>.
@@ -30,8 +30,16 @@ Only add recordings and books you have the rights to use.
    `narratorforge import book <file.epub>` with the server stopped.
 2. Link each audiobook to its ebook in the library.
 
-Importing records and checks the files. Transcribing and aligning them, which training needs,
-is not built yet.
+## Building a training dataset
+
+1. In the library, press **Transcribe** on an audiobook. It uses the GPU and takes a while for
+   a long book; you can stop and resume.
+2. Link the audiobook to its ebook.
+3. In **Datasets**, name it, choose the audiobooks and build.
+4. Look through what was held back. Listen, correct text, include or exclude.
+5. **Export** writes the clips and manifests to the data directory.
+
+Training on a dataset is not built yet.
 
 ## Cloning a voice from a clip (command line)
 

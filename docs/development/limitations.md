@@ -1,9 +1,13 @@
 # Known limitations
 
 ## Not built
-Transcription of recordings, alignment, datasets, training, series,
+Alignment waveform editor, training, series,
 narrators, characters, LLM integration, production, quality assurance, export, desktop app,
 Docker, Unraid, remote and multi-GPU workers.
+
+## Datasets
+See [datasets: limits](../architecture/datasets.md#limits). The pipeline has only seen
+synthetic audio.
 
 ## Library
 - Tested with generated tones and small books, **not with a real audiobook collection**.

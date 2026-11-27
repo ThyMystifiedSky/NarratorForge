@@ -12,6 +12,7 @@ import { applyTheme, useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { navigation, type NavItem } from "@/navigation";
 import DashboardPage from "@/pages/dashboard";
+import DatasetsPage from "@/pages/datasets";
 import HardwarePage from "@/pages/hardware";
 import JobsPage from "@/pages/jobs";
 import LibraryPage from "@/pages/library";
@@ -22,6 +23,7 @@ import SpeechPage from "@/pages/speech";
 const pages: Record<string, () => React.JSX.Element> = {
   "/": DashboardPage,
   "/library": LibraryPage,
+  "/datasets": DatasetsPage,
   "/models": ModelsPage,
   "/speech": SpeechPage,
   "/jobs": JobsPage,

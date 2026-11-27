@@ -10,7 +10,11 @@ export type JobStatus =
 
 export interface Job {
   id: string;
-  kind: "speech_synthesis" | "model_download" | "model_verify" | "audio_import" | "book_import";
+  kind: "speech_synthesis" | "model_download" | "model_verify" | "audio_import"
+    | "book_import"
+    | "recording_transcribe"
+    | "dataset_build"
+    | "dataset_export";
   status: JobStatus;
   params: { request?: { text: string }; path?: string } & Record<string, unknown>;
   error: string | null;
@@ -122,6 +126,9 @@ export interface Recording {
   managed: boolean;
   book_id: string | null;
   imported_at: number;
+  /** Set by the client when every chapter has a transcript. */
+  transcribed?: boolean;
+  transcribed_chapters?: number;
 }
 
 export interface RecordingChapter {
@@ -147,6 +154,35 @@ export interface BrowseEntry {
   kind: "directory" | "audio" | "book";
   size_bytes: number | null;
 }
+
+export interface Dataset {
+  id: string;
+  name: string;
+  created_at: number;
+  exported_at: number | null;
+  samples: number;
+  included: number;
+  included_secs: number;
+  validation_secs: number;
+}
+
+export interface Sample {
+  id: string;
+  position: number;
+  chapter: number;
+  start_secs: number;
+  end_secs: number;
+  text: string;
+  heard: string;
+  corrected: string | null;
+  differences: { written: string; heard: string }[];
+  confidence: number;
+  rejection: string | null;
+  included: boolean;
+  split: "train" | "validation";
+}
+
+export type SampleFilter = "all" | "included" | "excluded";
 
 export interface Dashboard {
   library: { recordings: number; total_duration_secs: number; books: number };
@@ -276,7 +312,26 @@ export const api = {
   importItem: (item: { kind: "audio" | "book"; path: string; copy: boolean }) =>
     post<Job>("/library/import", item),
   recordings: () =>
-    request<{ recordings: Recording[] }>("/library/recordings").then((r) => r.recordings),
+    request<{ recordings: Recording[]; transcribed_chapters?: Record<string, number> }>(
+      "/library/recordings",
+    ).then((r) =>
+      r.recordings.map((recording) => {
+        const chapters = r.transcribed_chapters?.[recording.id] ?? 0;
+        return { ...recording, transcribed_chapters: chapters, transcribed: chapters > 0 };
+      }),
+    ),
+  transcribe: (id: string) => post<Job>(`/library/recordings/${id}/transcribe`),
+  datasets: () => request<{ datasets: Dataset[] }>("/datasets").then((r) => r.datasets),
+  createDataset: (input: { name: string; recording_ids: string[] }) => post<Job>("/datasets", input),
+  samples: (id: string, filter: SampleFilter, offset: number, limit: number) =>
+    request<{ samples: Sample[] }>(
+      `/datasets/${id}/samples?filter=${filter}&offset=${offset}&limit=${limit}`,
+    ).then((r) => r.samples),
+  reviewSample: (id: string, change: { included?: boolean; corrected?: string }) =>
+    request<Sample>(`/samples/${id}`, { method: "PATCH", body: JSON.stringify(change) }),
+  sampleAudioUrl: (id: string) => `/api/samples/${id}/audio`,
+  exportDataset: (id: string) => post<Job>(`/datasets/${id}/export`),
+  deleteDataset: (id: string) => request<{ ok: boolean }>(`/datasets/${id}`, { method: "DELETE" }),
   recording: (id: string) =>
     request<{ recording: Recording; chapters: RecordingChapter[] }>(`/library/recordings/${id}`),
   linkBook: (id: string, bookId: string | null) =>

@@ -65,7 +65,7 @@ returns no torch memory figures and adds `first_audio_seconds` to a synthesis re
 ## Transcription methods
 
 - `load { model_dir }` returns load time, compute type and CTranslate2 version.
-- `transcribe { audio_path, language? }` returns `text`, `language`, `duration_secs`,
+- `transcribe { audio_path, language?, skip_silence? }` returns `text`, `language`, `duration_secs`,
   `words` (text, start, end, confidence) and `transcribe_seconds`.
 
 ## Not covered yet

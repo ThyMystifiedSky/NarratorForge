@@ -22,6 +22,9 @@ const kindLabel: Record<Job["kind"], string> = {
   model_verify: "Model verification",
   audio_import: "Audiobook import",
   book_import: "Ebook import",
+  recording_transcribe: "Transcription",
+  dataset_build: "Dataset build",
+  dataset_export: "Dataset export",
 };
 
 function History({ id }: { id: string }) {

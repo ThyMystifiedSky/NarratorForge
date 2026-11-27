@@ -16,5 +16,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
   request.
 - Benchmarks for batching, LoRA format compatibility and transcription accuracy.
 - Audiobook and ebook import with a library page, restricted to configured folders.
+- Resumable transcription, ebook alignment, reviewable training datasets and FLAC export.
 - Generated speech is checked by transcription and regenerated, within a limit, when words
   were added or lost.

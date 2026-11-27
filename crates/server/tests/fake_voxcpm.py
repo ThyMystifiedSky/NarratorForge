@@ -72,7 +72,8 @@ def narrate(path: str) -> dict:
         for i, w in enumerate(story)
     ]
     text = " ".join(story)
-    return {"text": text, "language": "en", "duration_secs": seconds, "words": words, "transcribe_seconds": 0.0}
+    reply = {"text": text, "language": "en", "duration_secs": seconds}
+    return reply | {"words": words, "transcribe_seconds": 0.0}
 
 
 def transcribe(params: dict, _context: Context) -> dict:
