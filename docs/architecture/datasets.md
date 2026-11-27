@@ -17,6 +17,10 @@ such text, so a sample holding any word the recognizer rated under 50% probable 
 and `confidence` is that lowest probability. Expect misspelled invented names, and numbers
 written as digits. Use the ebook when you have it.
 
+On a real 12.6-minute chapter, one invented character name was spelled about a dozen ways.
+Passing the correct name to Whisper as `hotwords` was tried and rejected: the output lost 236
+of 2,606 words, including a whole passage, and the name still varied.
+
 ## Steps
 
 1. **Transcribe** (`recording_transcribe`, GPU). Each audio chapter is decoded to 16 kHz and
