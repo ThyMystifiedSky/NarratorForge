@@ -12,7 +12,7 @@ a book. See [what works](#what-works-today).
 | Area | State |
 |---|---|
 | VoxCPM2 2B speech, unquantized BF16, 48 kHz | Verified on Windows 11 with an RTX 5090, about real-time speed |
-| Word accuracy | Occasionally repeats or invents words on short sentences; not yet caught automatically |
+| Word check: clips are transcribed, and regenerated when words were added or lost | Verified against real defects ([rules](docs/decisions/0007-check-speech-by-transcription.md)) |
 | Voice design from a description | Verified to generate (quality not evaluated) |
 | Conditioning on a reference clip (CLI only, consent required) | Verified to generate (similarity not measured) |
 | Pinned model download with checksums, Hugging Face cache reuse | Download verified; cache reuse unit-tested |
@@ -34,6 +34,7 @@ See [setup](docs/development/setup.md) for versions and other platforms.
 .\scripts\setup.ps1                                   # add -NanoVllm for the faster engine
 .\target\release\narratorforge.exe doctor             # check the machine
 .\target\release\narratorforge.exe models download    # about 5 GB, checksum verified
+.\target\release\narratorforge.exe models download whisper-large-v3   # 3 GB, word checks
 .\target\release\narratorforge.exe serve              # http://127.0.0.1:7878
 ```
 

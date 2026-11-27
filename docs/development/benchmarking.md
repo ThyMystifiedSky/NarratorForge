@@ -86,6 +86,20 @@ cannot be ranked. Narration quality, voice and pacing were not assessed.
 **Consequence:** generated speech needs automatic verification and regeneration before it can
 be used for a book, whichever engine produces it. Neither engine's built-in checks caught these.
 
+## The word check in use
+
+Replaying the four defective requests from above with checking on reproduced each defect
+exactly, rejected it, and passed on the first retake.
+
+A further 45 checked requests with new seeds (30 Nano-vLLM, 15 official, `bench --verify`):
+all ended as passed, 2 needed one retake, and both rejected takes were real defects (a doubled
+sentence, appended words). No correct take was rejected in this sample, including a passage
+with an unfamiliar name and an ordinal number.
+
+Checking added about 0.07 to 0.09 s per second of audio (retakes included). The transcriber
+adds about 4.3 GB of VRAM. Device memory peaked at 19.9 GB with Nano-vLLM and 17.7 GB with
+the official runtime, desktop included.
+
 ## LoRA checkpoint format
 
 A checkpoint written exactly as the official trainer writes it (rank 32, LM and DiT, 384

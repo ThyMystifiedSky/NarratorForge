@@ -1,4 +1,7 @@
-"""Stands in for the VoxCPM2 worker: same protocol and methods, writes a tiny 48 kHz WAV."""
+"""Stands in for the speech and transcription workers: same protocol and methods.
+
+What the fake "said" is written beside the WAV, and the fake transcriber "hears" it from there.
+"""
 
 import os
 import struct
@@ -36,6 +39,10 @@ def synthesize(params: dict, context: Context) -> dict:
             context.check_cancelled()
             time.sleep(0.02)
     context.progress(0.5, "generating speech")
+    # "stutter once" repeats the text only for the first seed, "stutter always" every time.
+    stutter = "stutter always" in text or ("stutter once" in text and params["seed"] == 100)
+    with open(params["output_path"] + ".said", "w", encoding="utf-8") as said:
+        said.write(f"{text} {text}" if stutter else text)
     with wave.open(params["output_path"], "wb") as out:
         out.setnchannels(1)
         out.setsampwidth(2)
@@ -51,4 +58,19 @@ def synthesize(params: dict, context: Context) -> dict:
     }
 
 
-Worker("fake-voxcpm", "0", {"load": load, "synthesize": synthesize}, heartbeat_seconds=0.2).run()
+def transcribe(params: dict, _context: Context) -> dict:
+    sidecar = params["audio_path"] + ".said"
+    with open(sidecar, encoding="utf-8") as said:
+        text = said.read()
+    os.remove(sidecar)
+    if "deaf transcriber" in text:
+        raise WorkerFailure("internal", "simulated transcription failure")
+    return {"text": text, "language": "en", "duration_secs": 0.1, "words": [], "transcribe_seconds": 0.0}
+
+
+Worker(
+    "fake-voxcpm",
+    "0",
+    {"load": load, "synthesize": synthesize, "transcribe": transcribe},
+    heartbeat_seconds=0.2,
+).run()

@@ -10,13 +10,16 @@ use nf_database::{Db, DbError, NewJob};
 use nf_hardware::GpuMonitor;
 use nf_models::{ModelSpec, ModelStore};
 use nf_providers::{NATIVE_ID, ProviderDescriptor, SpeechProvider, VoxCpm2Worker};
+use nf_providers::{Transcriber, WhisperWorker};
 use nf_scheduler::{Scheduler, SchedulerError, VramProbe};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::handlers::{ModelDownload, ModelVerify, SpeechSynthesis, SynthesisParams};
+use crate::handlers::{
+    ModelDownload, ModelVerify, SpeechSynthesis, SynthesisParams, VerificationPlan,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -40,6 +43,8 @@ pub struct AppOptions {
     pub hf_hub_dir: Option<Option<PathBuf>>,
     pub speech_model: Option<&'static ModelSpec>,
     pub speech_command: Option<(PathBuf, Vec<OsString>)>,
+    pub transcription_model: Option<&'static ModelSpec>,
+    pub transcription_command: Option<(PathBuf, Vec<OsString>)>,
     pub ignore_gpu: bool,
 }
 
@@ -54,6 +59,18 @@ pub struct SpeechInput {
     pub seed: Option<u32>,
     /// Defaults to the official runtime.
     pub provider: Option<String>,
+    /// Check the words by transcription. Defaults to the runtime setting; asking for it
+    /// explicitly makes an unavailable check an error instead of a skipped one.
+    pub verify: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TranscriberStatus {
+    pub model_id: &'static str,
+    /// Environment and model are both present.
+    pub available: bool,
+    pub unavailable_reason: Option<String>,
+    pub loaded: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -82,6 +99,8 @@ pub struct App {
     /// The first entry is the default.
     pub providers: Vec<Arc<dyn SpeechProvider>>,
     pub speech_model: &'static ModelSpec,
+    pub transcriber: Arc<dyn Transcriber>,
+    pub transcription_model: &'static ModelSpec,
     pub scheduler: Scheduler,
     stop: CancellationToken,
     /// Held for the lifetime of the app: one process owns a data directory.
@@ -127,12 +146,24 @@ impl App {
         }
         let providers: Vec<Arc<dyn SpeechProvider>> = vec![Arc::new(native), Arc::new(nanovllm)];
 
+        let transcription_model = options
+            .transcription_model
+            .unwrap_or(&nf_models::WHISPER_LARGE_V3);
+        let mut whisper = WhisperWorker::new(&config.workers_dir);
+        if let Some((program, args)) = options.transcription_command {
+            whisper = whisper.with_command(program, args);
+        }
+        let transcriber: Arc<dyn Transcriber> = Arc::new(whisper);
+        let specs = vec![speech_model, transcription_model];
+
         let probe = Probe((!options.ignore_gpu).then(|| hardware.clone()));
         let synthesis = SpeechSynthesis {
             db: db.clone(),
             models: models.clone(),
             model: speech_model,
             providers: providers.clone(),
+            transcriber: transcriber.clone(),
+            transcription_model,
             hardware: hardware.clone(),
             artifacts_dir: config.artifacts_dir(),
         };
@@ -143,12 +174,12 @@ impl App {
             vec![
                 Arc::new(synthesis),
                 Arc::new(ModelDownload {
-                    models: models.clone(),
-                    model: speech_model,
+                    store: models.clone(),
+                    models: specs.clone(),
                 }),
                 Arc::new(ModelVerify {
-                    models: models.clone(),
-                    model: speech_model,
+                    store: models.clone(),
+                    models: specs,
                 }),
             ],
         )
@@ -162,6 +193,8 @@ impl App {
             models,
             providers,
             speech_model,
+            transcriber,
+            transcription_model,
             scheduler,
             stop: CancellationToken::new(),
             _lock: lock,
@@ -169,6 +202,7 @@ impl App {
         tokio::spawn(unload_idle_models(
             app.db.clone(),
             app.providers.clone(),
+            app.transcriber.clone(),
             app.scheduler.clone(),
             app.stop.clone(),
         ));
@@ -205,6 +239,33 @@ impl App {
         for provider in &self.providers {
             provider.unload().await;
         }
+        self.transcriber.unload().await;
+    }
+
+    pub fn model_specs(&self) -> [&'static ModelSpec; 2] {
+        [self.speech_model, self.transcription_model]
+    }
+
+    /// `Err` explains why generated speech cannot be checked.
+    fn transcription_ready(&self) -> Result<(), String> {
+        self.transcriber.availability()?;
+        if self.models.locate(self.transcription_model).is_none() {
+            return Err(format!(
+                "the transcription model is not installed; download {}",
+                self.transcription_model.id
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn transcriber_status(&self) -> TranscriberStatus {
+        let ready = self.transcription_ready();
+        TranscriberStatus {
+            model_id: self.transcription_model.id,
+            available: ready.is_ok(),
+            unavailable_reason: ready.err(),
+            loaded: self.transcriber.is_loaded(),
+        }
     }
 
     pub async fn submit_speech(
@@ -227,6 +288,20 @@ impl App {
                 .unwrap_or_else(|| Uuid::now_v7().as_u128() as u32),
         };
         request.validate().map_err(AppError::Invalid)?;
+        let (verification, unchecked_reason) = if !input.verify.unwrap_or(settings.verify_speech) {
+            (None, Some("checking was turned off".to_string()))
+        } else {
+            match self.transcription_ready() {
+                Ok(()) => (
+                    Some(VerificationPlan {
+                        max_regenerations: settings.max_regenerations,
+                    }),
+                    None,
+                ),
+                Err(reason) if input.verify == Some(true) => return Err(AppError::Invalid(reason)),
+                Err(reason) => (None, Some(reason)),
+            }
+        };
         let wanted = input.provider.as_deref().unwrap_or(NATIVE_ID);
         let provider = self
             .providers
@@ -240,6 +315,8 @@ impl App {
             model_id: self.speech_model.id.to_string(),
             model_revision: self.speech_model.revision.to_string(),
             request,
+            verification,
+            unchecked_reason,
         };
         let params = serde_json::to_value(params).map_err(|e| AppError::Invalid(e.to_string()))?;
         let job = NewJob {
@@ -251,7 +328,7 @@ impl App {
     }
 
     pub async fn submit_model_job(&self, kind: JobKind, model_id: &str) -> Result<Job, AppError> {
-        if model_id != self.speech_model.id {
+        if !self.model_specs().iter().any(|m| m.id == model_id) {
             return Err(AppError::UnknownModel(model_id.into()));
         }
         let params = json!({ "model_id": model_id });
@@ -276,6 +353,7 @@ fn remove_partial_audio(dir: &std::path::Path) -> std::io::Result<()> {
 async fn unload_idle_models(
     db: Db,
     providers: Vec<Arc<dyn SpeechProvider>>,
+    transcriber: Arc<dyn Transcriber>,
     scheduler: Scheduler,
     stop: CancellationToken,
 ) {
@@ -290,6 +368,9 @@ async fn unload_idle_models(
         let idle = settings.idle_unload_seconds;
         if idle == 0 || scheduler.is_gpu_busy() {
             continue;
+        }
+        if transcriber.unload_if_idle(Duration::from_secs(idle)).await {
+            tracing::info!("unloaded idle transcription model");
         }
         for provider in &providers {
             if provider.unload_if_idle(Duration::from_secs(idle)).await {

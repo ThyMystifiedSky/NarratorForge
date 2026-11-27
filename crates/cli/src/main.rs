@@ -61,10 +61,17 @@ enum Command {
 #[derive(Subcommand)]
 enum ModelsCommand {
     Status,
-    /// Download the pinned VoxCPM2 revision (about 5 GB) unless a complete copy exists.
-    Download,
-    /// Re-hash every model file.
-    Verify,
+    /// Download a pinned model unless a complete copy exists.
+    Download {
+        /// voxcpm2 (about 5 GB) or whisper-large-v3 (about 3 GB, checks generated speech).
+        #[arg(default_value = "voxcpm2")]
+        model: String,
+    },
+    /// Re-hash every file of a model.
+    Verify {
+        #[arg(default_value = "voxcpm2")]
+        model: String,
+    },
 }
 
 #[derive(Args)]
@@ -83,6 +90,9 @@ struct SynthArgs {
     /// voxcpm2-native (default) or voxcpm2-nanovllm.
     #[arg(long)]
     provider: Option<String>,
+    /// Do not transcribe the result to check its words.
+    #[arg(long)]
+    no_verify: bool,
     /// Reference recording whose voice to condition on.
     #[arg(long, requires = "i_have_consent")]
     reference: Option<PathBuf>,
@@ -226,29 +236,35 @@ async fn doctor(config: AppConfig) -> anyhow::Result<()> {
         "voxcpm_environment_installed": python.is_file(),
         "nanovllm_ready": nf_server::nanovllm_ready(&config.workers_dir),
         "web_ui_built": config.web_dir.join("index.html").is_file(),
-        "model": models.status(&nf_models::VOXCPM2),
+        "transcription_environment_installed": config
+            .workers_dir
+            .join(if cfg!(windows) {
+                "transcription/.venv/Scripts/python.exe"
+            } else {
+                "transcription/.venv/bin/python"
+            })
+            .is_file(),
+        "models": nf_models::CATALOG.iter().map(|m| models.status(m)).collect::<Vec<_>>(),
     });
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
 
 async fn models(config: AppConfig, command: ModelsCommand) -> anyhow::Result<()> {
-    let kind = match command {
+    let (kind, model) = match command {
         ModelsCommand::Status => {
             let store =
                 nf_models::ModelStore::new(config.models_dir, nf_models::default_hf_hub_dir());
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&store.status(&nf_models::VOXCPM2))?
-            );
+            let statuses: Vec<_> = nf_models::CATALOG.iter().map(|m| store.status(m)).collect();
+            println!("{}", serde_json::to_string_pretty(&statuses)?);
             return Ok(());
         }
-        ModelsCommand::Download => JobKind::ModelDownload,
-        ModelsCommand::Verify => JobKind::ModelVerify,
+        ModelsCommand::Download { model } => (JobKind::ModelDownload, model),
+        ModelsCommand::Verify { model } => (JobKind::ModelVerify, model),
     };
     let app = start(config).await?;
     let outcome = async {
-        let job = app.submit_model_job(kind, app.speech_model.id).await?;
+        let job = app.submit_model_job(kind, &model).await?;
         require_success(wait_for_job(&app, job.id).await?)
     }
     .await;
@@ -273,6 +289,7 @@ async fn synth(config: AppConfig, args: SynthArgs) -> anyhow::Result<()> {
         inference_timesteps: args.steps,
         seed: args.seed,
         provider: args.provider,
+        verify: args.no_verify.then_some(false),
     };
     let app = start(config).await?;
     let outcome = async {
@@ -299,6 +316,10 @@ async fn synth(config: AppConfig, args: SynthArgs) -> anyhow::Result<()> {
     app.shutdown().await;
     let (path, generation) = outcome?;
     println!("{}", serde_json::to_string_pretty(&generation)?);
+    if let Some(verification) = &generation.verification {
+        let status = verification["status"].as_str().unwrap_or("unknown");
+        println!("words: {status}");
+    }
     println!("audio: {}", path.display());
     Ok(())
 }

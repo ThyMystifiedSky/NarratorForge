@@ -8,5 +8,6 @@
 | [0004](0004-durable-scheduler.md) | SQLite-backed scheduler, no automatic re-runs | Accepted |
 | [0005](0005-native-windows-first.md) | Native Windows, Nano-vLLM built from source | Accepted |
 | [0006](0006-desktop-later.md) | Embeddable core now, Tauri shell later | Accepted |
+| [0007](0007-check-speech-by-transcription.md) | Check generated speech by transcription | Accepted |
 
 Each decision lives in one place. Change it by adding a record that supersedes it.

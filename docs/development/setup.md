@@ -23,6 +23,16 @@ Install Visual Studio Build Tools with the C++ workload (for the MSVC linker), t
 .\target\release\narratorforge.exe serve
 ```
 
+### Word checks
+
+`setup.ps1` installs the transcription environment. Download its model once:
+
+```powershell
+.\target\release\narratorforge.exe models download whisper-large-v3
+```
+
+Without it, clips are generated and marked "not checked".
+
 ### Nano-vLLM, the faster engine (optional)
 
 Needs Visual Studio 2022 with the C++ toolset and a CUDA 13 toolkit (`CUDA_PATH` set).

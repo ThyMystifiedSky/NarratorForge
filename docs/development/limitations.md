@@ -1,13 +1,18 @@
 # Known limitations
 
 ## Not built
-Audiobook and ebook ingestion, transcription, alignment, datasets, training, series,
+Audiobook and ebook ingestion, transcription of recordings, alignment, datasets, training, series,
 narrators, characters, LLM integration, production, quality assurance, export, desktop app,
 Docker, Unraid, remote and multi-GPU workers.
 
 ## Speech
-- **Both engines sometimes repeat or invent words**: 4 of 180 clips, all on an 11-word
-  sentence. Nothing in the application detects this yet.
+- **Both engines sometimes repeat or invent words.** The word check catches phrases that were
+  added or lost, but not a single wrong word, mispronunciation, tone or noise. Clips made with
+  `--no-verify`, or without the transcription model, are not checked.
+- **Pacing is not checked.** One passage showed internal pauses of up to 1.8 s (median of the
+  checked clips 0.5 s).
+- Number formats can differ between text and transcription ("one hundred" and "100") and
+  cause needless retakes. Only English has been tried.
 - Narration quality has **not been judged by a listener**. Only word accuracy was checked.
 - The two engines give different audio for the same text and seed. Nano-vLLM decodes audio at
   float16, the official runtime at float32.

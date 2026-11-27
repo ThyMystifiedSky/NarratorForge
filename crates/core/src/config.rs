@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_PORT: u16 = 7878;
 pub const MIN_TOKEN_LEN: usize = 24;
+pub const MAX_REGENERATIONS: u32 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -175,6 +176,10 @@ pub struct RuntimeSettings {
     pub vram_safety_margin_mib: u64,
     pub default_cfg_value: f64,
     pub default_inference_timesteps: u32,
+    /// Transcribe generated speech and regenerate it when words were added or lost.
+    pub verify_speech: bool,
+    /// Extra takes allowed before a clip is flagged for review.
+    pub max_regenerations: u32,
 }
 
 impl Default for RuntimeSettings {
@@ -184,6 +189,8 @@ impl Default for RuntimeSettings {
             vram_safety_margin_mib: 1024,
             default_cfg_value: 2.0,
             default_inference_timesteps: 10,
+            verify_speech: true,
+            max_regenerations: 2,
         }
     }
 }
@@ -195,6 +202,11 @@ impl RuntimeSettings {
         }
         if self.vram_safety_margin_mib > 16_384 {
             return Err("vram_safety_margin_mib must be at most 16384".into());
+        }
+        if self.max_regenerations > MAX_REGENERATIONS {
+            return Err(format!(
+                "max_regenerations must be at most {MAX_REGENERATIONS}"
+            ));
         }
         if !(1.0..=5.0).contains(&self.default_cfg_value) {
             return Err("default_cfg_value must be between 1.0 and 5.0".into());

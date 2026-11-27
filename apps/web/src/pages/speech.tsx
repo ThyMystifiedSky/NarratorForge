@@ -9,11 +9,33 @@ import { JobList } from "@/components/job-list";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Badge, Card, Empty, ErrorNote, Loading, PageHeader } from "@/components/ui/layout";
-import { api, type Generation } from "@/lib/api";
+import { api, type Generation, type Verification } from "@/lib/api";
 import { speechSchema, type SpeechForm } from "@/lib/speech-schema";
 import { formatDuration, formatMib, formatTime } from "@/lib/utils";
 
 const Waveform = lazy(() => import("@/components/waveform"));
+
+const statusBadge = {
+  passed: { tone: "success", label: "words checked" },
+  needs_review: { tone: "danger", label: "needs review" },
+  not_checked: { tone: "neutral", label: "not checked" },
+} as const;
+
+function WordCheck({ verification }: { verification: Verification }) {
+  const { tone, label } = statusBadge[verification.status];
+  const retakes = verification.takes.length - 1;
+  const kept = verification.takes[verification.kept];
+  return (
+    <div className="space-y-1 text-xs text-muted-foreground">
+      <p className="flex flex-wrap items-center gap-2">
+        <Badge tone={tone}>{label}</Badge>
+        {retakes > 0 && `after ${retakes} ${retakes === 1 ? "retake" : "retakes"}`}
+        {verification.reason}
+      </p>
+      {verification.status === "needs_review" && kept && <p>Heard: {kept.heard}</p>}
+    </div>
+  );
+}
 
 function GenerationItem({ generation }: { generation: Generation }) {
   const { metrics, request } = generation;
@@ -27,6 +49,7 @@ function GenerationItem({ generation }: { generation: Generation }) {
       {request.voice_description && (
         <p className="text-xs text-muted-foreground">Voice: {request.voice_description}</p>
       )}
+      {generation.verification && <WordCheck verification={generation.verification} />}
       <Suspense fallback={<Loading />}>
         <Waveform url={api.audioUrl(generation.id)} label={request.text.slice(0, 40)} />
       </Suspense>
@@ -50,6 +73,7 @@ export default function SpeechPage() {
   const models = useQuery({ queryKey: ["models"], queryFn: api.models });
   const jobs = useQuery({ queryKey: ["jobs"], queryFn: api.jobs });
   const generations = useQuery({ queryKey: ["generations"], queryFn: api.generations });
+  const transcriber = useQuery({ queryKey: ["providers", "transcriber"], queryFn: api.transcriber });
   const available = (providers.data ?? []).filter((p) => p.available);
   // Only warn when nothing at all can generate.
   const provider = available.length ? undefined : providers.data?.[0];
@@ -93,6 +117,11 @@ export default function SpeechPage() {
               <p role="alert" className="mb-3 text-sm text-warning">
                 The model is not installed. <Link to="/models" className="underline">Download it</Link>{" "}
                 first.
+              </p>
+            )}
+            {transcriber.data && !transcriber.data.available && (
+              <p className="mb-3 text-sm text-muted-foreground">
+                Generated words will not be checked: {transcriber.data.unavailable_reason}.
               </p>
             )}
             <form

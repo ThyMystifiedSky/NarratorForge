@@ -8,25 +8,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use crate::ProviderError;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TimedWord {
-    pub text: String,
-    pub start_secs: f64,
-    pub end_secs: f64,
-    pub confidence: Option<f64>,
-}
-
-#[async_trait]
-pub trait Transcriber: Send + Sync {
-    async fn transcribe(
-        &self,
-        audio: &Path,
-        language: Option<&str>,
-        cancel: &CancellationToken,
-    ) -> Result<Vec<TimedWord>, ProviderError>;
-}
+use crate::{ProviderError, TimedWord};
 
 #[async_trait]
 pub trait Aligner: Send + Sync {

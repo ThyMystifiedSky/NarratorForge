@@ -1,7 +1,9 @@
 //! Typed provider interfaces. `VoxCpm2Worker` implements speech with either engine;
-//! `planned` holds the contracts for later pipeline stages.
+//! `WhisperWorker` transcribes. `planned` holds the contracts for later pipeline stages.
 
 pub mod planned;
+mod slot;
+mod transcribe;
 mod voxcpm;
 
 use std::path::Path;
@@ -13,6 +15,7 @@ use nf_workers::{Update, WorkerError};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+pub use transcribe::{TimedWord, Transcriber, Transcription, WhisperWorker};
 pub use voxcpm::{NANOVLLM_ID, NATIVE_ID, VoxCpm2Worker};
 
 /// What a provider can do *through NarratorForge*, not what its model could do in principle.

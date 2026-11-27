@@ -21,6 +21,8 @@ pub struct Generation {
     pub channels: u16,
     pub duration_secs: f64,
     pub metrics: serde_json::Value,
+    /// See `nf_core::verify::Verification`; absent for generations older than the check.
+    pub verification: Option<serde_json::Value>,
     pub created_at: i64,
 }
 
@@ -35,6 +37,7 @@ fn from_row(row: &SqliteRow) -> Result<Generation> {
     let job_id: String = row.try_get("job_id")?;
     let request: String = row.try_get("request")?;
     let metrics: String = row.try_get("metrics")?;
+    let verification: Option<String> = row.try_get("verification")?;
     Ok(Generation {
         id: parse_uuid(&id)?,
         job_id: parse_uuid(&job_id)?,
@@ -47,6 +50,7 @@ fn from_row(row: &SqliteRow) -> Result<Generation> {
         channels: row.try_get("channels")?,
         duration_secs: row.try_get("duration_secs")?,
         metrics: parse_json(&metrics)?,
+        verification: verification.as_deref().map(parse_json).transpose()?,
         created_at: row.try_get("created_at")?,
     })
 }
@@ -55,8 +59,8 @@ impl Db {
     pub async fn insert_generation(&self, g: &Generation) -> Result<()> {
         sqlx::query(
             "INSERT INTO generations (id, job_id, provider, model_id, model_revision, request, \
-             audio_path, sample_rate, channels, duration_secs, metrics, created_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             audio_path, sample_rate, channels, duration_secs, metrics, created_at, verification) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(g.id.to_string())
         .bind(g.job_id.to_string())
@@ -70,6 +74,7 @@ impl Db {
         .bind(g.duration_secs)
         .bind(g.metrics.to_string())
         .bind(g.created_at)
+        .bind(g.verification.as_ref().map(ToString::to_string))
         .execute(&self.pool)
         .await?;
         Ok(())

@@ -33,9 +33,17 @@ The same text and seed give **different audio** on the two engines.
 Upstream supports streaming and LoRA on both engines, and training on the official one; none is
 wired into NarratorForge yet.
 
+## Transcription
+
+`Transcriber` is implemented by `WhisperWorker` (`workers/transcription`): Faster-Whisper
+large-v3 on CTranslate2 at float16, with the CUDA 12 libraries taken from NVIDIA's Python
+wheels. It is used to [check generated speech](../decisions/0007-check-speech-by-transcription.md)
+and returns word timestamps, which later alignment work can use. Speech engines and the
+transcriber share one worker lifecycle (`crates/providers/src/slot.rs`).
+
 ## Planned interfaces
 
-`crates/providers/src/planned.rs` declares traits for transcription, alignment, speaker
+`crates/providers/src/planned.rs` declares traits for alignment, speaker
 embedding, acoustic analysis, LLM analysis and training. **Nothing implements them.**
 
 ## Model management

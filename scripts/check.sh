@@ -8,11 +8,14 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cd "$root/workers/common"
 uv run --locked pytest -q
-uv run --locked ruff check . ../voxcpm ../nanovllm ../../benchmarks ../../crates ../../scripts
-uv run --locked ruff format --check . ../voxcpm ../nanovllm ../../benchmarks ../../crates ../../scripts
+uv run --locked ruff check . ../voxcpm ../nanovllm ../transcription ../../benchmarks ../../crates ../../scripts
+uv run --locked ruff format --check . ../voxcpm ../nanovllm ../transcription ../../benchmarks ../../crates ../../scripts
 uv run --locked mypy nf_worker
 if [ -d "$root/workers/voxcpm/.venv" ]; then
     (cd "$root/workers/voxcpm" && uv run --locked pytest -q)
+fi
+if [ -d "$root/workers/transcription/.venv" ]; then
+    (cd "$root/workers/transcription" && uv run --locked pytest -q)
 fi
 cd "$root/apps/web"
 npm run lint

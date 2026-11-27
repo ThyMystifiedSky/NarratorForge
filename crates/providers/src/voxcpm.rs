@@ -3,16 +3,15 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use nf_core::speech::SynthesisRequest;
-use nf_workers::{Update, WorkerError, WorkerProcess, WorkerSpec};
-use serde_json::{Value, json};
-use tokio::sync::Mutex;
+use nf_workers::Update;
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
+use crate::slot::{Call, WorkerSlot, python_worker, venv_python};
 use crate::{
     LoadReport, ProviderCapabilities, ProviderDescriptor, ProviderError, SpeechProvider,
     SynthesisOutcome, SynthesisReport,
@@ -43,23 +42,11 @@ impl Engine {
     }
 }
 
-struct Loaded {
-    worker: WorkerProcess,
-    model_dir: PathBuf,
-    report: LoadReport,
-}
-
-struct Slot {
-    loaded: Option<Loaded>,
-    last_used: Instant,
-}
-
 pub struct VoxCpm2Worker {
     engine: Engine,
     project_dir: PathBuf,
     command: Option<(PathBuf, Vec<OsString>)>,
-    slot: Mutex<Slot>,
-    resident: AtomicBool,
+    slot: WorkerSlot,
 }
 
 impl VoxCpm2Worker {
@@ -77,11 +64,7 @@ impl VoxCpm2Worker {
             engine,
             project_dir: workers_dir.join(engine.project()),
             command: None,
-            slot: Mutex::new(Slot {
-                loaded: None,
-                last_used: Instant::now(),
-            }),
-            resident: AtomicBool::new(false),
+            slot: WorkerSlot::new(),
         }
     }
 
@@ -90,87 +73,6 @@ impl VoxCpm2Worker {
         self.command = Some((program, args));
         self
     }
-
-    fn python(&self) -> PathBuf {
-        let relative = if cfg!(windows) {
-            ".venv/Scripts/python.exe"
-        } else {
-            ".venv/bin/python"
-        };
-        self.project_dir.join(relative)
-    }
-
-    fn worker_spec(&self) -> WorkerSpec {
-        let (program, args) = self.command.clone().unwrap_or_else(|| {
-            // -P keeps the working directory off sys.path.
-            // faulthandler prints the Python stack if native code crashes.
-            let args = [
-                "-u",
-                "-P",
-                "-X",
-                "utf8",
-                "-X",
-                "faulthandler",
-                "-m",
-                self.engine.module(),
-            ]
-            .map(Into::into)
-            .to_vec();
-            (self.python(), args)
-        });
-        let mut spec = WorkerSpec::new(self.descriptor().id, program);
-        spec.args = args;
-        // The model comes from a verified local directory; the worker never needs the network.
-        spec.env = [
-            ("HF_HUB_OFFLINE", "1"),
-            ("TRANSFORMERS_OFFLINE", "1"),
-            ("CUDA_DEVICE_ORDER", "PCI_BUS_ID"),
-        ]
-        .map(|(k, v)| (k.to_string(), v.into()))
-        .to_vec();
-        spec.env_remove = [
-            "NARRATORFORGE_API_TOKEN",
-            "HF_TOKEN",
-            "HUGGING_FACE_HUB_TOKEN",
-        ]
-        .map(String::from)
-        .to_vec();
-        spec.heartbeat_timeout = Duration::from_secs(180);
-        spec
-    }
-
-    async fn drop_loaded(&self, slot: &mut Slot) {
-        if let Some(loaded) = slot.loaded.take() {
-            loaded.worker.shutdown().await;
-        }
-        self.resident.store(false, Ordering::SeqCst);
-    }
-
-    async fn load(
-        &self,
-        model_dir: &Path,
-        inference_timesteps: u32,
-        job_id: uuid::Uuid,
-        cancel: &CancellationToken,
-        on_update: &mut (dyn FnMut(Update) + Send),
-    ) -> Result<Loaded, ProviderError> {
-        let mut worker = WorkerProcess::spawn(&self.worker_spec()).await?;
-        // Nano-vLLM fixes the step count at start; the official worker ignores it here.
-        let params = json!({ "model_dir": model_dir, "inference_timesteps": inference_timesteps });
-        let response = worker
-            .request("load", params, Some(job_id), cancel, on_update)
-            .await?;
-        let report: LoadReport = parse(response)?;
-        Ok(Loaded {
-            worker,
-            model_dir: model_dir.into(),
-            report,
-        })
-    }
-}
-
-fn parse<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ProviderError> {
-    serde_json::from_value(value).map_err(|e| ProviderError::BadResponse(e.to_string()))
 }
 
 #[async_trait]
@@ -204,7 +106,7 @@ impl SpeechProvider for VoxCpm2Worker {
         if self.command.is_some() {
             return Ok(());
         }
-        if !self.python().is_file() {
+        if !venv_python(&self.project_dir).is_file() {
             let how = match self.engine {
                 Engine::Official => format!("Run `uv sync` in {}", self.project_dir.display()),
                 Engine::NanoVllm => "Run scripts/build_nanovllm.ps1".into(),
@@ -219,7 +121,7 @@ impl SpeechProvider for VoxCpm2Worker {
     }
 
     fn is_loaded(&self) -> bool {
-        self.resident.load(Ordering::SeqCst)
+        self.slot.is_loaded()
     }
 
     async fn synthesize(
@@ -232,26 +134,20 @@ impl SpeechProvider for VoxCpm2Worker {
         on_update: &mut (dyn FnMut(Update) + Send),
     ) -> Result<SynthesisOutcome, ProviderError> {
         self.availability().map_err(ProviderError::Unavailable)?;
-        let mut slot = self.slot.lock().await;
-
-        let reusable = slot
-            .loaded
-            .as_mut()
-            .is_some_and(|l| l.model_dir == model_dir && l.worker.is_alive());
-        if !reusable {
-            self.drop_loaded(&mut slot).await;
-        }
-        let cold_start = slot.loaded.is_none();
-        let mut loaded = match slot.loaded.take() {
-            Some(loaded) => loaded,
-            None => {
-                let steps = request.inference_timesteps;
-                self.load(model_dir, steps, job_id, cancel, on_update)
-                    .await?
-            }
+        let spec = python_worker(
+            self.descriptor().id,
+            &self.project_dir,
+            self.engine.module(),
+            self.command.as_ref(),
+        );
+        // Nano-vLLM fixes the step count when it starts, so it is part of what is loaded.
+        let load_params = match self.engine {
+            Engine::Official => json!({ "model_dir": model_dir }),
+            Engine::NanoVllm => json!({
+                "model_dir": model_dir,
+                "inference_timesteps": request.inference_timesteps,
+            }),
         };
-        self.resident.store(true, Ordering::SeqCst);
-
         let reference = request.reference.as_ref();
         let params = json!({
             "text": request.text,
@@ -263,40 +159,30 @@ impl SpeechProvider for VoxCpm2Worker {
             "prompt_text": reference.and_then(|r| r.transcript.as_ref()),
             "output_path": output,
         });
-        let response = loaded
-            .worker
-            .request("synthesize", params, Some(job_id), cancel, on_update)
-            .await;
-        slot.last_used = Instant::now();
-
-        // After running out of memory the process may hold fragmented CUDA state: restart it.
-        let discard = matches!(&response, Err(WorkerError::Remote { code, .. }) if code == "out_of_memory")
-            || !loaded.worker.is_alive();
-        let model = loaded.report.clone();
-        slot.loaded = Some(loaded);
-        if discard {
-            self.drop_loaded(&mut slot).await;
-        }
+        let call = Call {
+            load_params,
+            method: "synthesize",
+            params,
+            job_id,
+            cancel,
+            on_update,
+        };
+        let reply = self
+            .slot
+            .call::<LoadReport, SynthesisReport>(&spec, call)
+            .await?;
         Ok(SynthesisOutcome {
-            report: parse::<SynthesisReport>(response?)?,
-            model,
-            cold_start,
+            report: reply.response,
+            model: reply.model,
+            cold_start: reply.cold_start,
         })
     }
 
     async fn unload(&self) {
-        let mut slot = self.slot.lock().await;
-        self.drop_loaded(&mut slot).await;
+        self.slot.unload().await;
     }
 
     async fn unload_if_idle(&self, idle: Duration) -> bool {
-        let Ok(mut slot) = self.slot.try_lock() else {
-            return false;
-        };
-        if slot.loaded.is_none() || slot.last_used.elapsed() < idle {
-            return false;
-        }
-        self.drop_loaded(&mut slot).await;
-        true
+        self.slot.unload_if_idle(idle).await
     }
 }

@@ -33,11 +33,17 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
   "cfg_value": 2.0,
   "inference_timesteps": 10,
   "seed": 42,
-  "provider": "voxcpm2-native"
+  "provider": "voxcpm2-native",
+  "verify": true
 }
 ```
 
-Only `text` is required. Unknown fields are rejected. Reference audio is not accepted over
+Only `text` is required. `verify` defaults to the `verify_speech` setting; `true` makes an
+unavailable check an error.
+
+Each generation carries `verification`: `status` (`passed`, `needs_review`, `not_checked`),
+`reason`, `takes` (seed, what was heard, word counts) and `kept`. The stored request's seed
+is the kept take's. `GET /providers` also returns `transcriber` status. Unknown fields are rejected. Reference audio is not accepted over
 HTTP until a validated upload path with consent capture exists.
 
 ## Events

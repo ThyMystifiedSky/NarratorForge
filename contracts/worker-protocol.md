@@ -62,6 +62,12 @@ Large data never travels in messages; pass file paths.
 Nano-vLLM implements the same two methods. Its `load` also takes `inference_timesteps`. It
 returns no torch memory figures and adds `first_audio_seconds` to a synthesis result.
 
+## Transcription methods
+
+- `load { model_dir }` returns load time, compute type and CTranslate2 version.
+- `transcribe { audio_path, language? }` returns `text`, `language`, `duration_secs`,
+  `words` (text, start, end, confidence) and `transcribe_seconds`.
+
 ## Not covered yet
 
 Remote workers will need an authenticated network transport. Streaming audio and training

@@ -30,6 +30,20 @@ static TINY: ModelSpec = ModelSpec {
     }],
 };
 
+static TINY_ASR: ModelSpec = ModelSpec {
+    id: "whisper-large-v3",
+    display_name: "Test transcriber",
+    repo: "test/asr",
+    revision: "rev1",
+    weights_license: "none",
+    sample_rate: 16_000,
+    files: &[ModelFile {
+        name: "w.bin",
+        size: 5,
+        sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    }],
+};
+
 fn config(dir: &Path, token: Option<&str>) -> AppConfig {
     AppConfig::load(ConfigOverrides {
         data_dir: Some(dir.into()),
@@ -53,7 +67,12 @@ fn options() -> AppOptions {
     AppOptions {
         hf_hub_dir: Some(None),
         speech_model: Some(&TINY),
-        speech_command: Some((PathBuf::from(python), vec!["-u".into(), script.into()])),
+        speech_command: Some((
+            PathBuf::from(&python),
+            vec!["-u".into(), script.clone().into()],
+        )),
+        transcription_model: Some(&TINY_ASR),
+        transcription_command: Some((PathBuf::from(python), vec!["-u".into(), script.into()])),
         ignore_gpu: true,
     }
 }
@@ -138,6 +157,115 @@ async fn submit(server: &Server, text: &str) -> String {
     let reply = post(server, "/api/speech", json!({ "text": text })).await;
     assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.json());
     reply.json()["id"].as_str().unwrap().to_string()
+}
+
+/// A server whose transcription model is installed too, so speech gets checked.
+async fn checking_server() -> Server {
+    let server = server(None, true).await;
+    let model = server.dir.path().join("models/test--asr/rev1");
+    std::fs::create_dir_all(&model).unwrap();
+    std::fs::write(model.join("w.bin"), "hello").unwrap();
+    server
+}
+
+async fn generate(server: &Server, body: Value) -> (Value, Value) {
+    let reply = post(server, "/api/speech", body).await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_string();
+    let job = wait_for(server, &id, "succeeded").await;
+    let generations = get(server, "/api/generations").await.json();
+    let generation = generations["generations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["job_id"] == json!(id))
+        .unwrap()
+        .clone();
+    (job, generation)
+}
+
+fn audio_files(server: &Server) -> Vec<String> {
+    std::fs::read_dir(server.dir.path().join("artifacts/audio"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn clean_speech_passes_on_the_first_take() {
+    let server = checking_server().await;
+    let body = json!({ "text": "The tide was turning at last.", "seed": 100 });
+    let (_, generation) = generate(&server, body).await;
+    let check = &generation["verification"];
+    assert_eq!(check["status"], "passed", "{check}");
+    assert_eq!(check["takes"].as_array().unwrap().len(), 1);
+    assert_eq!(audio_files(&server).len(), 1);
+    server.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_repeated_sentence_is_regenerated_with_a_new_seed() {
+    let server = checking_server().await;
+    let body = json!({ "text": "Please stutter once on this line.", "seed": 100 });
+    let (_, generation) = generate(&server, body).await;
+    let check = &generation["verification"];
+    assert_eq!(check["status"], "passed", "{check}");
+    assert_eq!(check["kept"], 1);
+    assert_eq!(check["takes"][0]["comparison"]["passed"], false);
+    // The stored request reproduces the take that was kept, and only that take remains.
+    assert_eq!(generation["request"]["seed"], 101);
+    assert_eq!(audio_files(&server).len(), 1);
+    server.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn retakes_are_bounded_and_then_flagged_for_review() {
+    let server = checking_server().await;
+    let body = json!({ "text": "Please stutter always on this line.", "seed": 100 });
+    let (job, generation) = generate(&server, body).await;
+    let check = &generation["verification"];
+    assert_eq!(check["status"], "needs_review", "{check}");
+    // One take plus the default two retakes, inside a single job attempt.
+    assert_eq!(check["takes"].as_array().unwrap().len(), 3);
+    assert_eq!(job["attempts"], 1);
+    assert_eq!(audio_files(&server).len(), 1);
+    server.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn unchecked_audio_says_why() {
+    let server = server(None, true).await;
+    let (_, generation) = generate(&server, json!({ "text": "No transcriber here." })).await;
+    assert_eq!(generation["verification"]["status"], "not_checked");
+    let reason = generation["verification"]["reason"].as_str().unwrap();
+    assert!(reason.contains("not installed"), "{reason}");
+    // Asking for the check explicitly refuses rather than skipping it.
+    let reply = post(
+        &server,
+        "/api/speech",
+        json!({ "text": "x", "verify": true }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    server.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_failing_transcriber_keeps_the_audio_unchecked() {
+    let server = checking_server().await;
+    let body = json!({ "text": "A deaf transcriber hears nothing." });
+    let (_, generation) = generate(&server, body).await;
+    assert_eq!(generation["verification"]["status"], "not_checked");
+    let reason = generation["verification"]["reason"].as_str().unwrap();
+    assert!(reason.contains("transcription failed"), "{reason}");
+    assert_eq!(
+        audio_files(&server)
+            .iter()
+            .filter(|f| f.ends_with(".wav"))
+            .count(),
+        1
+    );
+    server.app.shutdown().await;
 }
 
 #[tokio::test]

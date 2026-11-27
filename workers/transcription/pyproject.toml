@@ -1,0 +1,36 @@
+[project]
+name = "nf-transcription"
+version = "0.1.0"
+description = "NarratorForge speech-to-text worker (faster-whisper)"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "nf-worker",
+    "faster-whisper==1.2.1",
+    "ctranslate2==4.9.1",
+    # CTranslate2 loads these CUDA 12 libraries at run time; no PyTorch is needed.
+    "nvidia-cublas-cu12; sys_platform == 'win32' or sys_platform == 'linux'",
+    "nvidia-cudnn-cu12>=9,<10; sys_platform == 'win32' or sys_platform == 'linux'",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["nf_transcription"]
+
+[tool.uv.sources]
+nf-worker = { path = "../common", editable = true }
+
+[tool.uv]
+environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

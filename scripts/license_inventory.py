@@ -83,6 +83,8 @@ def main() -> None:
         table(["Package", "Version", "License"], python("voxcpm")),
         "## Python packages (Nano-vLLM worker)",
         table(["Package", "Version", "License"], python("nanovllm")),
+        "## Python packages (transcription worker)",
+        table(["Package", "Version", "License"], python("transcription")),
     ]
     out.write_text("\n\n".join(sections) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {out}")

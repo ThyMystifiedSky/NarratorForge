@@ -16,6 +16,8 @@ pickle-format file; it is checksum-pinned and loaded with `weights_only=True`.
 
 The ZipEnhancer denoiser that VoxCPM can load is disabled and not downloaded.
 
+| [Systran/faster-whisper-large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) | `edaa852ec7e145841d8ffdb056a99866b5f0a478` | MIT (faster-whisper) | MIT (model card) | Whisper's training data is not public |
+
 ## Used only by benchmark scripts
 
 | Model | Use | Weights license |
@@ -28,7 +30,6 @@ Not pinned to a revision; it is not part of the application.
 
 | Model | Intended use | Note |
 |---|---|---|
-| Whisper large-v3 (CTranslate2 conversion) | Transcription | Check the model card of the exact conversion |
 | wav2vec2 alignment models | Forced alignment | Differ per language, with differing licenses |
 | pyannote diarization | Optional | Gated; requires accepting terms |
 | BookNLP models | Character analysis | Code is MIT; weight terms not reviewed |

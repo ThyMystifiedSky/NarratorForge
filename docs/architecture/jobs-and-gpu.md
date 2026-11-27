@@ -32,6 +32,8 @@ Every transition is recorded in `job_transitions`.
   (default 1024 MiB). The official runtime asks for 9216 MiB cold, Nano-vLLM for 13312 MiB,
   either for 1024 MiB when already loaded.
 - A job for one engine unloads the other inside its GPU slot.
+- A checked job also requires 5120 MiB for the transcriber when it is not loaded. The speech
+  model and transcriber stay resident together; retakes happen inside one job attempt.
 - A job that does not fit stays queued with an explanation and spends no attempt. Later GPU
   jobs do not overtake it.
 - NarratorForge never terminates processes it did not start.

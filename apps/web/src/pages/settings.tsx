@@ -17,9 +17,13 @@ const schema = z.object({
   vram_safety_margin_mib: whole(16_384),
   default_cfg_value: z.number({ error: "Enter a number." }).min(1).max(5),
   default_inference_timesteps: z.number({ error: "Enter a number." }).int().min(4).max(50),
+  verify_speech: z.boolean(),
+  max_regenerations: whole(5),
 });
 
-const fields: { name: keyof RuntimeSettings; label: string; hint: string; step: string }[] = [
+type NumberSetting = Exclude<keyof RuntimeSettings, "verify_speech">;
+
+const fields: { name: NumberSetting; label: string; hint: string; step: string }[] = [
   {
     name: "idle_unload_seconds",
     label: "Unload the idle model after (seconds)",
@@ -44,6 +48,12 @@ const fields: { name: keyof RuntimeSettings; label: string; hint: string; step: 
     hint: "VoxCPM2 default is 10.",
     step: "1",
   },
+  {
+    name: "max_regenerations",
+    label: "Retakes before flagging a clip",
+    hint: "Used when a clip's words do not match its text. At most 5.",
+    step: "1",
+  },
 ];
 
 function SettingsForm({ settings }: { settings: RuntimeSettings }) {
@@ -58,6 +68,16 @@ function SettingsForm({ settings }: { settings: RuntimeSettings }) {
   });
   return (
     <form className="space-y-4" noValidate onSubmit={form.handleSubmit((v) => save.mutate(v))}>
+      <label className="flex items-start gap-3 text-sm">
+        <input type="checkbox" className="mt-1" {...form.register("verify_speech")} />
+        <span>
+          <span className="block font-medium">Check generated words</span>
+          <span className="text-xs text-muted-foreground">
+            Transcribes each clip and regenerates it when words were added or lost. Needs the
+            transcription model.
+          </span>
+        </span>
+      </label>
       {fields.map((field) => (
         <Field
           key={field.name}

@@ -58,7 +58,15 @@ const responses: Record<string, unknown> = {
     models_dir: "/data/models",
   },
   "/api/gpus": { available: false, error: "no NVML", driver_version: null, cuda_driver_version: null, gpus: [] },
-  "/api/providers": { providers: [provider] },
+  "/api/providers": {
+    providers: [provider],
+    transcriber: {
+      model_id: "whisper-large-v3",
+      available: false,
+      unavailable_reason: "the transcription model is not installed",
+      loaded: false,
+    },
+  },
   "/api/models": { models: [model] },
   "/api/jobs?limit=100": { jobs: [] },
   "/api/generations?limit=25": { generations: [] },
@@ -139,6 +147,66 @@ describe("application", () => {
     );
     renderAt("/models");
     expect(await screen.findByText("disk is on fire")).toBeTruthy();
+  });
+});
+
+describe("word check", () => {
+  const clip = (verification: object) => ({
+    id: "g1",
+    job_id: "j1",
+    provider: "voxcpm2-native",
+    model_revision: "r",
+    request: { text: "A line.", voice_description: null, cfg_value: 2, inference_timesteps: 10, seed: 1 },
+    sample_rate: 48000,
+    channels: 1,
+    duration_secs: 1,
+    metrics: { generate_seconds: 1, real_time_factor: 1, peak_reserved_mib: 1, dtype: "bf16" },
+    verification,
+    created_at: 0,
+  });
+
+  it("shows a flagged clip with what was heard", async () => {
+    mockApi((url) =>
+      url === "/api/generations?limit=25"
+        ? Response.json({
+            generations: [
+              clip({
+                status: "needs_review",
+                reason: null,
+                kept: 0,
+                takes: [{ seed: 1, heard: "A line. A line.", comparison: { passed: false } }],
+              }),
+            ],
+          })
+        : undefined,
+    );
+    renderAt("/speech");
+    expect(await screen.findByText("needs review")).toBeTruthy();
+    expect(screen.getByText("Heard: A line. A line.")).toBeTruthy();
+    expect(screen.getByText(/will not be checked/)).toBeTruthy();
+  });
+
+  it("keeps both check settings when saving", async () => {
+    const settings = {
+      idle_unload_seconds: 300,
+      vram_safety_margin_mib: 1024,
+      default_cfg_value: 2,
+      default_inference_timesteps: 10,
+      verify_speech: false,
+      max_regenerations: 4,
+    };
+    const fetchMock = mockApi((url) =>
+      url === "/api/settings" ? Response.json(settings) : undefined,
+    );
+    renderAt("/settings");
+    fireEvent.change(await screen.findByLabelText("Retakes before flagging a clip"), {
+      target: { value: "3" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ ...settings, max_regenerations: 3 });
+    });
   });
 });
 

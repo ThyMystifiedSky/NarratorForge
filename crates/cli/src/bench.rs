@@ -45,6 +45,10 @@ pub struct BenchArgs {
     /// Give every request its own seed, for stability runs with varied output.
     #[arg(long)]
     vary_seed: bool,
+    /// Also transcribe and retake as the application would. Off by default so that
+    /// figures measure synthesis alone.
+    #[arg(long)]
+    verify: bool,
     /// voxcpm2-native or voxcpm2-nanovllm.
     #[arg(long, default_value = "voxcpm2-native")]
     provider: String,
@@ -67,6 +71,7 @@ pub async fn run(config: AppConfig, args: BenchArgs) -> anyhow::Result<()> {
                     inference_timesteps: Some(args.steps),
                     seed: Some(args.seed.wrapping_add(if args.vary_seed { runs.len() as u32 } else { 0 })),
                     provider: Some(args.provider.clone()),
+                    verify: Some(args.verify),
                     ..Default::default()
                 };
                 let job = app.submit_speech(input, None).await?;
@@ -81,6 +86,7 @@ pub async fn run(config: AppConfig, args: BenchArgs) -> anyhow::Result<()> {
                     "wall_seconds": (job.finished_at.unwrap_or(0) - job.started_at.unwrap_or(0)) as f64 / 1000.0,
                     "metrics": result["metrics"],
                     "generation_id": result["generation_id"],
+                    "verification": result["verification"],
                 }));
             }
         }

@@ -107,7 +107,7 @@ async fn dashboard(State(app): Shared) -> ApiResult<Value> {
         "generations": app.db.generation_stats().await?,
         "job_counts": counts,
         "recent_jobs": app.db.recent_jobs(8).await?,
-        "models": [app.models.status(app.speech_model)],
+        "models": model_statuses(&app),
         "providers": app.provider_statuses(),
     })))
 }
@@ -167,8 +167,15 @@ async fn retry_job(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<nf_cor
     Ok(Json(app.scheduler.retry(id).await?))
 }
 
+fn model_statuses(app: &App) -> Vec<nf_models::ModelStatus> {
+    app.model_specs()
+        .iter()
+        .map(|spec| app.models.status(spec))
+        .collect()
+}
+
 async fn list_models(State(app): Shared) -> Json<Value> {
-    Json(json!({ "models": [app.models.status(app.speech_model)] }))
+    Json(json!({ "models": model_statuses(&app) }))
 }
 
 async fn model_job(
@@ -191,7 +198,10 @@ async fn verify_model(State(app): Shared, Path(id): Path<String>) -> impl IntoRe
 }
 
 async fn list_providers(State(app): Shared) -> Json<Value> {
-    Json(json!({ "providers": app.provider_statuses() }))
+    Json(json!({
+        "providers": app.provider_statuses(),
+        "transcriber": app.transcriber_status(),
+    }))
 }
 
 async fn unload_providers(State(app): Shared) -> Result<Json<Value>, ApiError> {

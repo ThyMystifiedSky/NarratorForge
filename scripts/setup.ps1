@@ -19,7 +19,10 @@ foreach ($tool in "cargo", "node", "npm", "uv", "python") {
 Invoke-Step "apps/web" { npm ci }
 Invoke-Step "apps/web" { npm run build }
 Invoke-Step "workers/common" { uv sync --locked }
-if (-not $SkipGpu) { Invoke-Step "workers/voxcpm" { uv sync --locked } }
+if (-not $SkipGpu) {
+    Invoke-Step "workers/voxcpm" { uv sync --locked }
+    Invoke-Step "workers/transcription" { uv sync --locked }
+}
 Invoke-Step "." { cargo build --release --locked }
 if ($NanoVllm -and -not $SkipGpu) {
     Invoke-Step "." { powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_nanovllm.ps1 }

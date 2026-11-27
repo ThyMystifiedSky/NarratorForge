@@ -13,6 +13,10 @@ Principal components:
 | VoxCPM (runtime and VoxCPM2 weights) | OpenBMB | Apache-2.0 |
 | PyTorch, torchaudio, torchcodec | PyTorch contributors | BSD-style |
 | Transformers | Hugging Face | Apache-2.0 |
+| faster-whisper and CTranslate2 | SYSTRAN, OpenNMT | MIT |
+| Whisper large-v3 weights | OpenAI (converted by SYSTRAN) | MIT |
+| CUDA libraries from NVIDIA's Python wheels | NVIDIA | NVIDIA proprietary license |
+| PyAV (bundles FFmpeg libraries) | PyAV and FFmpeg authors | BSD-3-Clause; FFmpeg LGPL/GPL |
 | Nano-vLLM-VoxCPM | Guoyang Zeng | MIT |
 | FlashAttention (compiled locally, not distributed) | Tri Dao and contributors | BSD-3-Clause |
 | CUTLASS (build time) | NVIDIA | BSD-3-Clause |

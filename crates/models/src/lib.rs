@@ -78,7 +78,44 @@ pub const VOXCPM2: ModelSpec = ModelSpec {
     ],
 };
 
-pub const CATALOG: &[ModelSpec] = &[VOXCPM2];
+/// CTranslate2 conversion of Whisper large-v3, used to check generated speech.
+pub const WHISPER_LARGE_V3: ModelSpec = ModelSpec {
+    id: "whisper-large-v3",
+    display_name: "Whisper large-v3 (transcription)",
+    repo: "Systran/faster-whisper-large-v3",
+    revision: "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+    weights_license: "MIT",
+    sample_rate: 16_000,
+    files: &[
+        ModelFile {
+            name: "config.json",
+            size: 2_394,
+            sha256: "a9306624f5ec14270a014b647e5c316b6e03a662c369758d1b90697a7b0655b9",
+        },
+        ModelFile {
+            name: "preprocessor_config.json",
+            size: 340,
+            sha256: "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+        },
+        ModelFile {
+            name: "tokenizer.json",
+            size: 2_480_617,
+            sha256: "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca",
+        },
+        ModelFile {
+            name: "vocabulary.json",
+            size: 1_068_114,
+            sha256: "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1",
+        },
+        ModelFile {
+            name: "model.bin",
+            size: 3_087_284_237,
+            sha256: "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1",
+        },
+    ],
+};
+
+pub const CATALOG: &[ModelSpec] = &[VOXCPM2, WHISPER_LARGE_V3];
 
 pub fn find(id: &str) -> Option<&'static ModelSpec> {
     CATALOG.iter().find(|m| m.id == id)
@@ -527,6 +564,9 @@ mod tests {
     #[test]
     fn catalog_ids_resolve() {
         assert_eq!(find("voxcpm2").map(|m| m.sample_rate), Some(48_000));
+        for file in CATALOG.iter().flat_map(|m| m.files) {
+            assert_eq!(file.sha256.len(), 64, "{}", file.name);
+        }
         assert!(find("../etc").is_none());
     }
 }

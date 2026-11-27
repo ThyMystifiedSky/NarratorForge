@@ -61,6 +61,11 @@ attention kernels agree with PyTorch within BF16 rounding (max error 0.009 on va
 nano-vllm-voxcpm 2.0.5.post5 (commit b839543), triton-windows 3.4.0
 ```
 
+## Transcription environment: verified
+
+faster-whisper 1.2.1, ctranslate2 4.9.1, CUDA 12 cuBLAS and cuDNN 9 from NVIDIA's wheels;
+Whisper large-v3 at float16 runs on the RTX 5090 (3 s load, about 4.3 GB).
+
 ## Resolved versions
 
 Rust 1.99.0 (pinned by `rust-toolchain.toml`): axum 0.8.9, tokio 1.54.1, tower-http 0.7.1,

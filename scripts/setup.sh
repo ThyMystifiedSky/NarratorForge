@@ -7,6 +7,9 @@ for tool in cargo node npm uv python3; do
 done
 (cd "$root/apps/web" && npm ci && npm run build)
 (cd "$root/workers/common" && uv sync --locked)
-[ "${1:-}" = "--skip-gpu" ] || (cd "$root/workers/voxcpm" && uv sync --locked)
+if [ "${1:-}" != "--skip-gpu" ]; then
+    (cd "$root/workers/voxcpm" && uv sync --locked)
+    (cd "$root/workers/transcription" && uv sync --locked)
+fi
 (cd "$root" && cargo build --release --locked)
 echo "Done. Next: ./target/release/narratorforge doctor"

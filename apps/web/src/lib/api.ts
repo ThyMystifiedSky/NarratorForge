@@ -44,6 +44,19 @@ export interface GenerationMetrics {
   dtype: string;
 }
 
+export interface Take {
+  seed: number;
+  heard: string;
+  comparison: { added: number; missing: number; substituted: number; passed: boolean };
+}
+
+export interface Verification {
+  status: "passed" | "needs_review" | "not_checked";
+  reason: string | null;
+  takes: Take[];
+  kept: number;
+}
+
 export interface Generation {
   id: string;
   job_id: string;
@@ -60,6 +73,8 @@ export interface Generation {
   channels: number;
   duration_secs: number;
   metrics: GenerationMetrics;
+  /** Null for clips made before checking existed. */
+  verification: Verification | null;
   created_at: number;
 }
 
@@ -85,6 +100,13 @@ export interface ProviderStatus {
   model_id: string;
   capabilities: Record<string, boolean>;
   estimated_vram_mib: number;
+  available: boolean;
+  unavailable_reason: string | null;
+  loaded: boolean;
+}
+
+export interface TranscriberStatus {
+  model_id: string;
   available: boolean;
   unavailable_reason: string | null;
   loaded: boolean;
@@ -139,6 +161,8 @@ export interface RuntimeSettings {
   vram_safety_margin_mib: number;
   default_cfg_value: number;
   default_inference_timesteps: number;
+  verify_speech: boolean;
+  max_regenerations: number;
 }
 
 export interface SpeechInput {
@@ -197,6 +221,8 @@ export const api = {
   downloadModel: (id: string) => post<Job>(`/models/${id}/download`),
   verifyModel: (id: string) => post<Job>(`/models/${id}/verify`),
   providers: () => request<{ providers: ProviderStatus[] }>("/providers").then((r) => r.providers),
+  transcriber: () =>
+    request<{ transcriber: TranscriberStatus }>("/providers").then((r) => r.transcriber),
   unload: () => post<{ ok: boolean }>("/providers/unload"),
   speech: (input: SpeechInput) => post<Job>("/speech", input),
   generations: () =>

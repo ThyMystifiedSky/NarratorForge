@@ -5,11 +5,21 @@ audiobooks or produce a book.
 
 1. Install ([setup](../development/setup.md)) and start the server:
    `narratorforge serve`, then open <http://127.0.0.1:7878>.
-2. **Model manager**: download VoxCPM2 (about 5 GB).
+2. **Model manager**: download VoxCPM2 (about 5 GB), and Whisper large-v3 (about 3 GB) so that
+   NarratorForge can check what was actually said.
 3. **Speech lab**: enter text and generate. Optionally describe a voice, or set a seed. If you
    built [Nano-vLLM](../development/setup.md) you can pick it as the engine: it is about twice as
    fast and uses more VRAM.
 4. **Job queue**: watch, cancel or retry work.
+
+## What the labels on a clip mean
+
+- **words checked**: a transcription matched the text. "After 1 retake" means an earlier
+  attempt added or lost words and was thrown away.
+- **needs review**: no attempt matched; listen to it. The label shows what was heard.
+- **not checked**: the reason is shown.
+
+A checked clip can still sound wrong: tone, pacing and pronunciation are not judged.
 
 ## Cloning a voice from a clip (command line)
 

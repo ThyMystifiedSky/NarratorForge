@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nf_core::speech::SynthesisRequest;
+use nf_core::verify::{Take, Verification, VerificationStatus, compare};
 use nf_core::{Event, Job, JobKind, ResourceRequirements, now_ms};
 use nf_database::{Db, Generation};
 use nf_hardware::GpuMonitor;
 use nf_models::{ModelError, ModelSpec, ModelStore};
-use nf_providers::{ProviderError, SpeechProvider, SynthesisOutcome};
+use nf_providers::{ProviderError, SpeechProvider, SynthesisOutcome, Transcriber, Transcription};
 use nf_scheduler::{JobContext, JobError, JobHandler, ProgressSender};
 use nf_workers::Update;
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,17 @@ pub struct SynthesisParams {
     pub model_id: String,
     pub model_revision: String,
     pub request: SynthesisRequest,
+    /// Present when the audio is to be transcribed and checked.
+    #[serde(default)]
+    pub verification: Option<VerificationPlan>,
+    /// Why it will not be checked, when `verification` is absent.
+    #[serde(default)]
+    pub unchecked_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerificationPlan {
+    pub max_regenerations: u32,
 }
 
 fn model_error(error: ModelError) -> JobError {
@@ -68,6 +80,7 @@ fn summary(generation: &Generation) -> Value {
         "duration_secs": generation.duration_secs,
         "sample_rate": generation.sample_rate,
         "metrics": generation.metrics,
+        "verification": generation.verification,
     })
 }
 
@@ -76,6 +89,8 @@ pub struct SpeechSynthesis {
     pub models: ModelStore,
     pub model: &'static ModelSpec,
     pub providers: Vec<Arc<dyn SpeechProvider>>,
+    pub transcriber: Arc<dyn Transcriber>,
+    pub transcription_model: &'static ModelSpec,
     pub hardware: Arc<GpuMonitor>,
     pub artifacts_dir: PathBuf,
 }
@@ -103,22 +118,15 @@ impl SpeechSynthesis {
         }
     }
 
+    /// Synthesizes one take into `partial` and checks that it is a usable WAV.
     async fn generate(
         &self,
         context: &JobContext,
-        params: &SynthesisParams,
+        provider: &Arc<dyn SpeechProvider>,
+        request: &SynthesisRequest,
         model_dir: &Path,
         partial: &Path,
-    ) -> Result<SynthesisOutcome, JobError> {
-        let provider = self
-            .provider(&params.provider)
-            .ok_or_else(|| JobError::fatal(format!("unknown provider {}", params.provider)))?;
-        // This job holds the exclusive GPU slot, so no other engine is mid-request.
-        for other in &self.providers {
-            if other.descriptor().id != params.provider {
-                other.unload().await;
-            }
-        }
+    ) -> Result<Candidate, JobError> {
         let progress = context.progress_channel();
         let events = context.events().clone();
         let job_id = context.job.id;
@@ -133,19 +141,183 @@ impl SpeechSynthesis {
             }
             Update::Metric { .. } => {}
         };
-        let outcome = provider
-            .synthesize(
-                &params.request,
+        let before = self.hardware.primary().map(|g| g.memory_used_mib);
+        let mut peak = DevicePeak::default();
+        let outcome = tokio::select! {
+            outcome = provider.synthesize(
+                request, model_dir, partial, job_id, &context.cancel, &mut on_update,
+            ) => outcome.map_err(provider_error),
+            () = self.watch_device(&mut peak) => Err(JobError::fatal("GPU sampling stopped")),
+        };
+        progress.finish().await;
+        let outcome = outcome?;
+
+        let (sample_rate, channels, duration) = wav_info(partial).map_err(JobError::fatal)?;
+        if sample_rate != self.model.sample_rate {
+            return Err(JobError::fatal(format!(
+                "expected {} Hz audio, got {sample_rate} Hz",
+                self.model.sample_rate
+            )));
+        }
+        Ok(Candidate {
+            partial: partial.to_path_buf(),
+            seed: request.seed,
+            outcome,
+            sample_rate,
+            channels,
+            duration,
+            device_before_mib: before,
+            peak,
+        })
+    }
+
+    async fn transcribe(
+        &self,
+        context: &JobContext,
+        model_dir: &Path,
+        audio: &Path,
+    ) -> Result<Transcription, ProviderError> {
+        let progress = context.progress_channel();
+        let mut on_update = |update: Update| {
+            if let Update::Progress { fraction, message } = update {
+                progress.send(fraction, message);
+            }
+        };
+        let result = self
+            .transcriber
+            .transcribe(
+                audio,
                 model_dir,
-                partial,
-                job_id,
+                context.job.id,
                 &context.cancel,
                 &mut on_update,
             )
             .await;
         progress.finish().await;
-        outcome.map_err(provider_error)
+        result
     }
+
+    /// Generates takes until one says what the text says or the retake budget is spent,
+    /// and returns the one to keep. `partials` collects every file written, for cleanup.
+    async fn best_take(
+        &self,
+        context: &JobContext,
+        params: &SynthesisParams,
+        model_dir: &Path,
+        target: &Path,
+        partials: &mut Vec<PathBuf>,
+    ) -> Result<(Candidate, Verification), JobError> {
+        let provider = self
+            .provider(&params.provider)
+            .ok_or_else(|| JobError::fatal(format!("unknown provider {}", params.provider)))?;
+        // This job holds the exclusive GPU slot, so no other engine is mid-request.
+        for other in &self.providers {
+            if other.descriptor().id != params.provider {
+                other.unload().await;
+            }
+        }
+
+        let mut unchecked = params
+            .unchecked_reason
+            .clone()
+            .unwrap_or_else(|| "checking was not requested".into());
+        let mut checker = None;
+        if params.verification.is_some() {
+            let sender = context.progress_channel();
+            let report = throttled(&sender, "verifying");
+            let found = self
+                .models
+                .ensure_verified(self.transcription_model, &context.cancel, report)
+                .await;
+            sender.finish().await;
+            match found {
+                Ok(dir) => checker = Some(dir),
+                Err(ModelError::Cancelled) => return Err(JobError::Cancelled),
+                Err(error) => unchecked = error.to_string(),
+            }
+        }
+        // Retakes only make sense when something can judge them.
+        let retakes = match (&params.verification, &checker) {
+            (Some(plan), Some(_)) => plan.max_regenerations,
+            _ => 0,
+        };
+
+        let mut takes: Vec<Take> = Vec::new();
+        let mut best: Option<Candidate> = None;
+        let mut kept = 0;
+        for attempt in 0..=retakes {
+            let mut request = params.request.clone();
+            // Distinct and reproducible: the stored request carries the kept take's seed.
+            request.seed = request.seed.wrapping_add(attempt);
+            let partial = target.with_extension(format!("take{attempt}.wav.partial"));
+            partials.push(partial.clone());
+            let candidate = match self
+                .generate(context, provider, &request, model_dir, &partial)
+                .await
+            {
+                Ok(candidate) => candidate,
+                // A failed retake does not discard the audio already generated.
+                Err(JobError::Failed { .. }) if best.is_some() => break,
+                Err(error) => return Err(error),
+            };
+            let Some(checker_dir) = &checker else {
+                return Ok((candidate, Verification::not_checked(unchecked)));
+            };
+            let heard = match self
+                .transcribe(context, checker_dir, &candidate.partial)
+                .await
+            {
+                Ok(transcription) => transcription.text,
+                Err(error) if error.is_cancelled() => return Err(JobError::Cancelled),
+                Err(error) if best.is_none() => {
+                    let reason = format!("transcription failed: {error}");
+                    return Ok((candidate, Verification::not_checked(reason)));
+                }
+                Err(_) => break,
+            };
+            let comparison = compare(&params.request.text, &heard);
+            let closer = takes
+                .get(kept)
+                .is_none_or(|current| comparison.errors() < current.comparison.errors());
+            takes.push(Take {
+                seed: candidate.seed,
+                heard,
+                comparison,
+            });
+            if comparison.passed || closer {
+                kept = takes.len() - 1;
+                best = Some(candidate);
+            }
+            if comparison.passed {
+                break;
+            }
+        }
+        let status = if takes.get(kept).is_some_and(|t| t.comparison.passed) {
+            VerificationStatus::Passed
+        } else {
+            VerificationStatus::NeedsReview
+        };
+        let best = best.ok_or_else(|| JobError::fatal("no audio was generated"))?;
+        let verification = Verification {
+            status,
+            reason: None,
+            takes,
+            kept,
+        };
+        Ok((best, verification))
+    }
+}
+
+/// A take on disk that has not been published yet.
+struct Candidate {
+    partial: PathBuf,
+    seed: u32,
+    outcome: SynthesisOutcome,
+    sample_rate: u32,
+    channels: u16,
+    duration: f64,
+    device_before_mib: Option<u64>,
+    peak: DevicePeak,
 }
 
 fn wav_info(path: &Path) -> Result<(u32, u16, f64), String> {
@@ -174,17 +346,17 @@ impl JobHandler for SpeechSynthesis {
             .filter(|p| p.is_loaded() && p.descriptor().id != wanted)
             .map(|p| p.descriptor().estimated_vram_mib)
             .sum();
-        let vram_mib = if target.is_some_and(|p| p.is_loaded()) {
-            LOADED_HEADROOM_MIB
+        let mut needed = if target.is_some_and(|p| p.is_loaded()) {
+            0
         } else {
-            let estimate = target.map_or(0, |p| p.descriptor().estimated_vram_mib);
-            estimate
-                .saturating_sub(reclaimable)
-                .max(LOADED_HEADROOM_MIB)
+            target.map_or(0, |p| p.descriptor().estimated_vram_mib)
         };
+        if job.params["verification"].is_object() && !self.transcriber.is_loaded() {
+            needed += self.transcriber.estimated_vram_mib();
+        }
         ResourceRequirements {
             gpu: true,
-            vram_mib,
+            vram_mib: needed.saturating_sub(reclaimable).max(LOADED_HEADROOM_MIB),
         }
     }
 
@@ -215,38 +387,24 @@ impl JobHandler for SpeechSynthesis {
         let generation_id = Uuid::now_v7();
         let relative = format!("audio/{generation_id}.wav");
         let target = self.artifacts_dir.join(&relative);
-        let partial = target.with_extension("wav.partial");
 
-        let before = self.hardware.primary().map(|g| g.memory_used_mib);
-        let mut peak = DevicePeak::default();
-        let outcome = tokio::select! {
-            outcome = self.generate(&context, &params, &model_dir, &partial) => outcome,
-            () = self.watch_device(&mut peak) => Err(JobError::fatal("GPU sampling stopped")),
-        };
-
-        // Publish the file only once it is known to be a good WAV.
-        let published = async {
-            let outcome = outcome?;
-            let (sample_rate, channels, duration) = wav_info(&partial).map_err(JobError::fatal)?;
-            if sample_rate != self.model.sample_rate {
-                return Err(JobError::fatal(format!(
-                    "expected {} Hz audio, got {sample_rate} Hz",
-                    self.model.sample_rate
-                )));
-            }
-            tokio::fs::rename(&partial, &target)
+        // Publish only the chosen take; every other file is removed whatever happens.
+        let mut partials = Vec::new();
+        let chosen = async {
+            let (best, verification) = self
+                .best_take(&context, &params, &model_dir, &target, &mut partials)
+                .await?;
+            tokio::fs::rename(&best.partial, &target)
                 .await
                 .map_err(|e| JobError::fatal(format!("could not store audio: {e}")))?;
-            Ok((outcome, sample_rate, channels, duration))
+            Ok::<_, JobError>((best, verification))
         }
         .await;
-        let (outcome, sample_rate, channels, duration) = match published {
-            Ok(value) => value,
-            Err(error) => {
-                let _ = tokio::fs::remove_file(&partial).await;
-                return Err(error);
-            }
-        };
+        for partial in &partials {
+            let _ = tokio::fs::remove_file(partial).await;
+        }
+        let (best, verification) = chosen?;
+        let (outcome, duration) = (&best.outcome, best.duration);
 
         let metrics = json!({
             "cold_start": outcome.cold_start,
@@ -257,9 +415,9 @@ impl JobHandler for SpeechSynthesis {
             "peak_reserved_mib": outcome.report.peak_reserved_mib,
             "peak_amplitude": outcome.report.peak_amplitude,
             "first_audio_seconds": outcome.report.first_audio_seconds,
-            "device_used_before_mib": before,
-            "device_used_peak_mib": peak.used_mib,
-            "device_utilization_peak_percent": peak.utilization_percent,
+            "device_used_before_mib": best.device_before_mib,
+            "device_used_peak_mib": best.peak.used_mib,
+            "device_utilization_peak_percent": best.peak.utilization_percent,
             "device": outcome.model.device,
             "dtype": outcome.model.dtype,
             "audio_vae_dtype": outcome.model.audio_vae_dtype,
@@ -268,19 +426,23 @@ impl JobHandler for SpeechSynthesis {
             "voxcpm_version": outcome.model.voxcpm_version,
             "torch_compile": outcome.model.torch_compile,
         });
+        let mut request = params.request.clone();
+        request.seed = best.seed;
         let generation = Generation {
             id: generation_id,
             job_id: context.job.id,
             provider: params.provider.clone(),
             model_id: params.model_id.clone(),
             model_revision: params.model_revision.clone(),
-            request: serde_json::to_value(&params.request)
-                .map_err(|e| JobError::fatal(e.to_string()))?,
+            request: serde_json::to_value(&request).map_err(|e| JobError::fatal(e.to_string()))?,
             audio_path: relative,
-            sample_rate,
-            channels,
+            sample_rate: best.sample_rate,
+            channels: best.channels,
             duration_secs: duration,
             metrics,
+            verification: Some(
+                serde_json::to_value(&verification).map_err(|e| JobError::fatal(e.to_string()))?,
+            ),
             created_at: now_ms(),
         };
         if let Err(error) = self.db.insert_generation(&generation).await {
@@ -297,9 +459,21 @@ impl JobHandler for SpeechSynthesis {
     }
 }
 
+fn requested_model(
+    models: &[&'static ModelSpec],
+    job: &Job,
+) -> Result<&'static ModelSpec, JobError> {
+    let id = job.params["model_id"].as_str().unwrap_or_default();
+    models
+        .iter()
+        .copied()
+        .find(|m| m.id == id)
+        .ok_or_else(|| JobError::fatal(format!("unknown model {id}")))
+}
+
 pub struct ModelDownload {
-    pub models: ModelStore,
-    pub model: &'static ModelSpec,
+    pub store: ModelStore,
+    pub models: Vec<&'static ModelSpec>,
 }
 
 #[async_trait]
@@ -313,21 +487,19 @@ impl JobHandler for ModelDownload {
     }
 
     async fn run(&self, context: JobContext) -> Result<Value, JobError> {
+        let model = requested_model(&self.models, &context.job)?;
         let sender = context.progress_channel();
         let report = throttled(&sender, "fetching");
-        let result = self
-            .models
-            .download(self.model, &context.cancel, report)
-            .await;
+        let result = self.store.download(model, &context.cancel, report).await;
         sender.finish().await;
         let path = result.map_err(model_error)?;
-        Ok(json!({ "path": path, "revision": self.model.revision }))
+        Ok(json!({ "path": path, "revision": model.revision }))
     }
 }
 
 pub struct ModelVerify {
-    pub models: ModelStore,
-    pub model: &'static ModelSpec,
+    pub store: ModelStore,
+    pub models: Vec<&'static ModelSpec>,
 }
 
 #[async_trait]
@@ -341,14 +513,12 @@ impl JobHandler for ModelVerify {
     }
 
     async fn run(&self, context: JobContext) -> Result<Value, JobError> {
+        let model = requested_model(&self.models, &context.job)?;
         let sender = context.progress_channel();
         let report = throttled(&sender, "verifying");
-        let result = self
-            .models
-            .verify(self.model, &context.cancel, report)
-            .await;
+        let result = self.store.verify(model, &context.cancel, report).await;
         sender.finish().await;
         let path = result.map_err(model_error)?;
-        Ok(json!({ "path": path, "revision": self.model.revision }))
+        Ok(json!({ "path": path, "revision": model.revision }))
     }
 }
