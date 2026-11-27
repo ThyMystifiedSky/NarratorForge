@@ -53,7 +53,12 @@ export interface Step {
 }
 
 export function nextStep(recording: Recording, jobs: Job[], datasets: Dataset[]): Step {
-  const used = datasets.find((d) => d.sources.some((s) => s.recording_id === recording.id));
+  const uses = datasets.filter((d) => d.sources.some((s) => s.recording_id === recording.id));
+  const used = uses.find((d) => d.text_source === "ebook") ?? uses[0];
+  // Text taken from the transcript is worth replacing once the ebook is there.
+  if (used?.text_source === "transcript" && recording.book_id) {
+    return { kind: "dataset", label: "Ready to rebuild with the ebook" };
+  }
   if (used) return { kind: "done", label: `In dataset “${used.name}”` };
   if (!recording.narrator) return { kind: "narrator", label: "Set the narrator" };
   if (!recording.transcribed) {

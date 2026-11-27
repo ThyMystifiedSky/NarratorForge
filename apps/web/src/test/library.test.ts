@@ -77,6 +77,15 @@ describe("next step", () => {
     expect(nextStep(recording({ transcribed: true }), [], [dataset]).kind).toBe("done");
   });
 
+  it("asks for a rebuild once an ebook arrives for a transcript-only dataset", () => {
+    const heard = { name: "Heard", text_source: "transcript", sources: [{ recording_id: "r" }] };
+    const done = recording({ transcribed: true, book_id: "b" });
+    const step = nextStep(done, [], [heard as unknown as Dataset]);
+    expect(step).toEqual({ kind: "dataset", label: "Ready to rebuild with the ebook" });
+    const read = { ...heard, name: "Read", text_source: "ebook" };
+    expect(nextStep(done, [], [heard, read] as unknown as Dataset[]).label).toBe("In dataset “Read”");
+  });
+
   it("estimates transcription time for what is left", () => {
     const half = recording({ transcribed_chapters: 5 });
     expect(transcriptionHours([half])).toBeCloseTo(0.25);
