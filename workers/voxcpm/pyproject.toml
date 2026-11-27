@@ -1,0 +1,44 @@
+[project]
+name = "nf-voxcpm"
+version = "0.1.0"
+description = "NarratorForge worker for the official VoxCPM2 runtime"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "nf-worker",
+    "voxcpm==2.0.3",
+    "torch==2.10.0",
+    "torchaudio==2.10.0",
+    "transformers==5.3.0",
+    "torchcodec==0.10.0",
+    "soundfile>=0.13.1",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["nf_voxcpm"]
+
+[tool.uv.sources]
+nf-worker = { path = "../common", editable = true }
+torch = { index = "pytorch-cu128" }
+torchaudio = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv]
+environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.14"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

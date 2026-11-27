@@ -1,0 +1,33 @@
+# Model license inventory
+
+A code license does not cover weights, and a weights license says nothing about training data.
+Each is listed separately.
+
+## In use
+
+| Model | Revision | Code license | Weights license | Training data |
+|---|---|---|---|---|
+| [openbmb/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) | `7936080b41163874f38610f46f438e2c0757f9fd` | Apache-2.0 | Apache-2.0 (model card) | Described by the authors; individual dataset licenses **not reviewed** |
+
+Files fetched: `config.json`, `special_tokens_map.json`, `tokenizer.json`,
+`tokenizer_config.json`, `audiovae.pth`, `model.safetensors`. The repository's
+`tokenization_voxcpm2.py` is deliberately not downloaded or executed. `audiovae.pth` is a
+pickle-format file; it is checksum-pinned and loaded with `weights_only=True`.
+
+The ZipEnhancer denoiser that VoxCPM can load is disabled and not downloaded.
+
+## Candidates, not integrated (verify before use)
+
+| Model | Intended use | Note |
+|---|---|---|
+| Whisper large-v3 (CTranslate2 conversion) | Transcription | Check the model card of the exact conversion |
+| wav2vec2 alignment models | Forced alignment | Differ per language, with differing licenses |
+| pyannote diarization | Optional | Gated; requires accepting terms |
+| BookNLP models | Character analysis | Code is MIT; weight terms not reviewed |
+| Qwen3.8-27B | Literary analysis | Check the card of the exact build |
+| Qwen3-TTS | Future speech provider | Code is Apache-2.0; check each model card |
+
+## Packages whose metadata declares no license
+
+`llvmlite` and `kaldiio` show as "NOT DECLARED" in the generated inventory. Confirm their
+upstream license files before distributing anything that bundles them.

@@ -1,0 +1,30 @@
+import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
+
+export function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+export function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "–";
+  if (seconds < 60) return `${seconds.toFixed(1)} s`;
+  const total = Math.round(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0 ? `${h} h ${m} min` : `${m} min ${s} s`;
+}
+
+export function formatMib(mib: number | null | undefined): string {
+  if (mib === null || mib === undefined) return "–";
+  if (mib >= 1024 * 1024) return `${(mib / 1024 / 1024).toFixed(2)} TB`;
+  return mib >= 1024 ? `${(mib / 1024).toFixed(1)} GB` : `${mib} MB`;
+}
+
+export function formatBytes(bytes: number): string {
+  return formatMib(Math.round(bytes / 1024 / 1024));
+}
+
+export function formatTime(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}

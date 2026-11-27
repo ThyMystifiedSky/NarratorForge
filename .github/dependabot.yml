@@ -1,0 +1,24 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: npm
+    directory: /apps/web
+    schedule: { interval: weekly }
+  - package-ecosystem: uv
+    directory: /workers/common
+    schedule: { interval: monthly }
+  # The GPU stack is pinned to a validated combination; upgrade it deliberately.
+  - package-ecosystem: uv
+    directory: /workers/voxcpm
+    schedule: { interval: monthly }
+    ignore:
+      - dependency-name: torch
+      - dependency-name: torchaudio
+      - dependency-name: torchcodec
+      - dependency-name: transformers
+      - dependency-name: voxcpm
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }

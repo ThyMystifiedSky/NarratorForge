@@ -1,0 +1,132 @@
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AudioLines } from "lucide-react";
+import { lazy, Suspense } from "react";
+import { useForm } from "react-hook-form";
+import { Link } from "react-router";
+
+import { JobList } from "@/components/job-list";
+import { Button } from "@/components/ui/button";
+import { Field, Input, Textarea } from "@/components/ui/field";
+import { Badge, Card, Empty, ErrorNote, Loading, PageHeader } from "@/components/ui/layout";
+import { api, type Generation } from "@/lib/api";
+import { speechSchema, type SpeechForm } from "@/lib/speech-schema";
+import { formatDuration, formatMib, formatTime } from "@/lib/utils";
+
+const Waveform = lazy(() => import("@/components/waveform"));
+
+function GenerationItem({ generation }: { generation: Generation }) {
+  const { metrics, request } = generation;
+  return (
+    <li className="space-y-2 py-4">
+      <p className="text-sm">{request.text}</p>
+      {request.voice_description && (
+        <p className="text-xs text-muted-foreground">Voice: {request.voice_description}</p>
+      )}
+      <Suspense fallback={<Loading />}>
+        <Waveform url={api.audioUrl(generation.id)} label={request.text.slice(0, 40)} />
+      </Suspense>
+      <p className="text-xs text-muted-foreground tabular-nums">
+        {formatTime(generation.created_at)} · {formatDuration(generation.duration_secs)} at{" "}
+        {generation.sample_rate / 1000} kHz · generated in {formatDuration(metrics.generate_seconds)}{" "}
+        (RTF {metrics.real_time_factor.toFixed(2)}) · peak VRAM {formatMib(metrics.peak_reserved_mib)}{" "}
+        · {metrics.dtype} · seed {request.seed}
+        {metrics.cold_start && " · cold start"}
+      </p>
+    </li>
+  );
+}
+
+export default function SpeechPage() {
+  const client = useQueryClient();
+  const providers = useQuery({ queryKey: ["providers"], queryFn: api.providers });
+  const models = useQuery({ queryKey: ["models"], queryFn: api.models });
+  const jobs = useQuery({ queryKey: ["jobs"], queryFn: api.jobs });
+  const generations = useQuery({ queryKey: ["generations"], queryFn: api.generations });
+  const provider = providers.data?.[0];
+  const installed = models.data?.[0]?.installed;
+
+  const form = useForm<SpeechForm>({
+    resolver: zodResolver(speechSchema),
+    defaultValues: { text: "", voice_description: "", seed: "" },
+  });
+  const submit = useMutation({
+    mutationFn: (values: SpeechForm) =>
+      api.speech({
+        text: values.text,
+        voice_description: values.voice_description || undefined,
+        seed: values.seed ? Number(values.seed) : undefined,
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["jobs"] }),
+  });
+  const active = (jobs.data ?? []).filter(
+    (j) => j.kind === "speech_synthesis" && j.status !== "succeeded",
+  );
+  const errors = form.formState.errors;
+
+  return (
+    <>
+      <PageHeader
+        title="Speech lab"
+        description="Try VoxCPM2 on a passage. This is a test bench, not the audiobook production studio."
+        actions={<Badge tone="warning">Experimental</Badge>}
+      />
+      <div className="grid gap-4 xl:grid-cols-5">
+        <div className="space-y-4 xl:col-span-2">
+          <Card title="New generation">
+            {provider && !provider.available && (
+              <p role="alert" className="mb-3 text-sm text-warning">
+                {provider.unavailable_reason}
+              </p>
+            )}
+            {models.data && !installed && (
+              <p role="alert" className="mb-3 text-sm text-warning">
+                The model is not installed. <Link to="/models" className="underline">Download it</Link>{" "}
+                first.
+              </p>
+            )}
+            <form
+              className="space-y-4"
+              noValidate
+              onSubmit={form.handleSubmit((values) => submit.mutate(values))}
+            >
+              <Field label="Text" error={errors.text?.message}>
+                {(a11y) => <Textarea {...a11y} {...form.register("text")} />}
+              </Field>
+              <Field
+                label="Voice description (optional)"
+                hint="For example: an older man, warm and unhurried."
+                error={errors.voice_description?.message}
+              >
+                {(a11y) => <Input {...a11y} {...form.register("voice_description")} />}
+              </Field>
+              <Field
+                label="Seed (optional)"
+                hint="Reuse a seed to repeat a result with the same settings."
+                error={errors.seed?.message}
+              >
+                {(a11y) => <Input inputMode="numeric" {...a11y} {...form.register("seed")} />}
+              </Field>
+              <ErrorNote error={submit.error ?? providers.error} />
+              <Button type="submit" disabled={submit.isPending}>
+                <AudioLines /> Generate speech
+              </Button>
+            </form>
+          </Card>
+          <Card title="In progress and unfinished">
+            <JobList jobs={active.slice(0, 5)} empty="Nothing is waiting." />
+          </Card>
+        </div>
+        <Card title="Generated audio" className="xl:col-span-3">
+          <ErrorNote error={generations.error} />
+          {generations.data?.length === 0 && <Empty>Generated clips will appear here.</Empty>}
+          <ul className="divide-y divide-border">
+            {generations.data?.map((generation) => (
+              <GenerationItem key={generation.id} generation={generation} />
+            ))}
+          </ul>
+        </Card>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,37 @@
+# Getting started
+
+NarratorForge can currently turn a short passage into speech. It cannot yet learn from your
+audiobooks or produce a book.
+
+1. Install ([setup](../development/setup.md)) and start the server:
+   `narratorforge serve`, then open <http://127.0.0.1:7878>.
+2. **Model manager**: download VoxCPM2 (about 5 GB).
+3. **Speech lab**: enter text and generate. Optionally describe a voice, or set a seed.
+4. **Job queue**: watch, cancel or retry work.
+
+## Cloning a voice from a clip (command line)
+
+Only with recordings you have the rights to and the speaker's consent.
+
+```powershell
+narratorforge synth --reference clip.wav --transcript "Exact words in the clip." `
+  --i-have-consent --text "New words in that voice." --out result.wav
+```
+
+The server must be stopped first. This is short-reference conditioning, not the training on
+your audiobooks that the project is aiming for.
+
+## If a job waits for GPU memory
+
+Another application is using the GPU. Close it, or wait. NarratorForge does not close other
+programs.
+
+## Access from another computer
+
+Set `NARRATORFORGE_API_TOKEN` (24+ characters) and `--bind 0.0.0.0:7878`. There is no TLS, so
+use this only on a network you trust or behind a TLS reverse proxy.
+
+## Where files are
+
+`narratorforge doctor` prints the data directory. Generated WAV files are in
+`artifacts/audio` inside it.

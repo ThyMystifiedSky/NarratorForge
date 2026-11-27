@@ -1,0 +1,14 @@
+# Changelog
+
+Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
+
+## [Unreleased]
+
+### Added
+- Rust workspace: core, database, hardware, workers, models, scheduler, providers, server, CLI.
+- SQLite (WAL) storage with migrations and a persistent job scheduler.
+- Versioned worker protocol over stdio with process-tree supervision.
+- VoxCPM2 native inference with a pinned, checksum-verified model.
+- REST API, server-sent events, token authentication for network access.
+- React web UI: dashboard, speech lab, model manager, jobs, hardware, settings.
+- `doctor`, `models`, `synth`, `bench` and `serve` commands.

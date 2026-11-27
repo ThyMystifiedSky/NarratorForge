@@ -1,0 +1,11 @@
+{"from":"host","message":{"type":"hello","protocol_versions":[1]}}
+{"from":"host","message":{"type":"request","id":"0190aaaa-0000-7000-8000-000000000001","job_id":"0190aaaa-0000-7000-8000-000000000002","method":"synthesize","params":{"text":"Hi"}}}
+{"from":"host","message":{"type":"cancel","id":"0190aaaa-0000-7000-8000-000000000001"}}
+{"from":"host","message":{"type":"shutdown"}}
+{"from":"worker","message":{"type":"ready","protocol_version":1,"worker":"voxcpm2-native","worker_version":"0.1.0","methods":["load","synthesize"],"pid":42}}
+{"from":"worker","message":{"type":"progress","id":"0190aaaa-0000-7000-8000-000000000001","fraction":0.5,"message":"generating"}}
+{"from":"worker","message":{"type":"log","level":"info","message":"loaded"}}
+{"from":"worker","message":{"type":"metric","id":"0190aaaa-0000-7000-8000-000000000001","name":"loss","value":0.25,"step":10}}
+{"from":"worker","message":{"type":"heartbeat","busy":true,"gpu_memory_reserved_mib":8000}}
+{"from":"worker","message":{"type":"result","id":"0190aaaa-0000-7000-8000-000000000001","data":{"ok":true}}}
+{"from":"worker","message":{"type":"error","id":"0190aaaa-0000-7000-8000-000000000001","code":"out_of_memory","message":"CUDA out of memory","retryable":true}}

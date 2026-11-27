@@ -1,0 +1,48 @@
+# HTTP API
+
+Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /health` | Liveness and version; no authentication |
+| `POST /session` `{token}` | Exchange the API token for a session cookie |
+| `GET /dashboard` | Counts, recent jobs, model and provider status |
+| `GET /system` | Host, tools, data and model directories |
+| `GET /gpus` | NVML snapshot |
+| `GET /jobs?limit=` | Recent jobs |
+| `GET /jobs/{id}` | Job and its state history |
+| `POST /jobs/{id}/cancel` | Cancel a queued, running, failed or interrupted job |
+| `POST /jobs/{id}/retry` | Requeue a failed, cancelled or interrupted job |
+| `GET /models` | Pinned model status |
+| `POST /models/{id}/download` | Queue a download (202) |
+| `POST /models/{id}/verify` | Queue a checksum verification (202) |
+| `GET /providers` | Capabilities, availability, loaded state |
+| `POST /providers/unload` | Stop the model worker; 409 while a GPU job runs |
+| `POST /speech` | Queue synthesis (202) |
+| `GET /generations?limit=` | Generated clips with metrics |
+| `GET /generations/{id}/audio` | WAV, with range requests |
+| `GET /settings`, `PUT /settings` | Runtime settings |
+| `GET /events` | Server-sent events |
+
+## `POST /speech`
+
+```json
+{
+  "text": "Up to 2000 characters.",
+  "voice_description": "optional, no parentheses, up to 200 characters",
+  "cfg_value": 2.0,
+  "inference_timesteps": 10,
+  "seed": 42
+}
+```
+
+Only `text` is required. Unknown fields are rejected. Reference audio is not accepted over
+HTTP until a validated upload path with consent capture exists.
+
+## Events
+
+Each message is JSON with a `type`: `job` (the full job), `worker_log`, or
+`generation_created`. A named `resync` event means the client missed messages and should
+reload.
+
+There is no API versioning yet; the web UI ships with the server.

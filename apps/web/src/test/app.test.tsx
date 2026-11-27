@@ -1,0 +1,159 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import axe from "axe-core";
+import { MemoryRouter } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+
+import { App } from "@/app";
+import { speechSchema } from "@/lib/speech-schema";
+import { formatDuration, formatMib } from "@/lib/utils";
+
+const model = {
+  spec: {
+    id: "voxcpm2",
+    display_name: "VoxCPM2 2B",
+    repo: "openbmb/VoxCPM2",
+    revision: "0123456789abcdef",
+    weights_license: "Apache-2.0",
+    sample_rate: 48000,
+    files: [{ name: "model.safetensors", size: 1024 * 1024 }],
+  },
+  installed: false,
+  verified: false,
+  source: null,
+  path: null,
+};
+
+const provider = {
+  id: "voxcpm2-native",
+  display_name: "VoxCPM2",
+  model_id: "voxcpm2",
+  capabilities: { synthesis: true, training: false },
+  estimated_vram_mib: 9216,
+  available: true,
+  unavailable_reason: null,
+  loaded: false,
+};
+
+const responses: Record<string, unknown> = {
+  "/api/dashboard": {
+    generations: { count: 0, total_duration_secs: 0 },
+    job_counts: { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0 },
+    recent_jobs: [],
+    models: [model],
+    providers: [provider],
+  },
+  "/api/system": {
+    host: {
+      os: "Test OS",
+      cpu: "Test CPU",
+      logical_cpus: 8,
+      memory_total_mib: 1000,
+      memory_used_mib: 500,
+      disk_total_mib: 2048,
+      disk_free_mib: 1024,
+    },
+    tools: [],
+    data_dir: "/data",
+    models_dir: "/data/models",
+  },
+  "/api/gpus": { available: false, error: "no NVML", driver_version: null, cuda_driver_version: null, gpus: [] },
+  "/api/providers": { providers: [provider] },
+  "/api/models": { models: [model] },
+  "/api/jobs?limit=100": { jobs: [] },
+  "/api/generations?limit=25": { generations: [] },
+};
+
+function mockApi(override?: (url: string, init?: RequestInit) => Response | undefined) {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const custom = override?.(url, init);
+    if (custom) return custom;
+    return Response.json(responses[url] ?? {}, { status: url in responses ? 200 : 404 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function renderAt(path: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+async function violations(container: Element) {
+  // jsdom has no layout, so contrast cannot be computed here.
+  const result = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+  return result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(", ")}`);
+}
+
+describe("application", () => {
+  it("shows real data and labels unbuilt features", async () => {
+    mockApi();
+    const { container } = renderAt("/");
+    expect(await screen.findByText("Not installed")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Training studios*soon/ })).toBeTruthy();
+    expect(await violations(container)).toEqual([]);
+  });
+
+  it("marks a planned page as not built", async () => {
+    mockApi();
+    renderAt("/training");
+    expect(await screen.findByText("Not built yet")).toBeTruthy();
+  });
+
+  it("validates and submits a generation request", async () => {
+    const fetchMock = mockApi((url, init) =>
+      url === "/api/speech" && init?.method === "POST" ? Response.json({ id: "1" }, { status: 202 }) : undefined,
+    );
+    const { container } = renderAt("/speech");
+    const button = await screen.findByRole("button", { name: /Generate speech/ });
+    fireEvent.click(button);
+    expect(await screen.findByText("Enter some text.")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/speech")).toBe(false);
+
+    fireEvent.change(screen.getByLabelText("Text"), { target: { value: " A line. " } });
+    fireEvent.click(button);
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => url === "/api/speech");
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ text: "A line." });
+    });
+    expect(await violations(container)).toEqual([]);
+  });
+
+  it("asks for a token when the server requires one", async () => {
+    mockApi(() => Response.json({ error: { code: "unauthorized", message: "no" } }, { status: 401 }));
+    renderAt("/");
+    expect(await screen.findByLabelText("API token")).toBeTruthy();
+  });
+
+  it("surfaces server error messages", async () => {
+    mockApi((url) =>
+      url === "/api/models"
+        ? Response.json({ error: { code: "internal", message: "disk is on fire" } }, { status: 500 })
+        : undefined,
+    );
+    renderAt("/models");
+    expect(await screen.findByText("disk is on fire")).toBeTruthy();
+  });
+});
+
+describe("helpers", () => {
+  it("formats values", () => {
+    expect(formatDuration(3.25)).toBe("3.3 s");
+    expect(formatDuration(3700)).toBe("1 h 1 min");
+    expect(formatMib(32607)).toBe("31.8 GB");
+    expect(formatMib(null)).toBe("–");
+  });
+
+  it("mirrors the server's input limits", () => {
+    const base = { text: "x", voice_description: "", seed: "" };
+    expect(speechSchema.safeParse(base).success).toBe(true);
+    expect(speechSchema.safeParse({ ...base, voice_description: "(no)" }).success).toBe(false);
+    expect(speechSchema.safeParse({ ...base, seed: "4294967296" }).success).toBe(false);
+  });
+});

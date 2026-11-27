@@ -1,0 +1,51 @@
+# Build output
+/target/
+apps/web/node_modules/
+apps/web/dist/
+*.tsbuildinfo
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# Local data: never commit recordings, books, generated audio, datasets or models
+/data/
+/models/
+/benchmarks/results/latest.json
+*.db
+*.db-*
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.m4b
+*.aac
+*.epub
+*.vtt
+*.srt
+*.parquet
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.gguf
+*.basalt
+*.partial
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+config.toml
+.claude/settings.local.json
+
+# Editors and OS
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store

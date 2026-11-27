@@ -1,0 +1,45 @@
+# Security and privacy
+
+## Threats considered
+
+Other web pages in the user's browser (cross-site requests, DNS rebinding), other hosts on
+the network, malformed or malicious input, and untrusted model files.
+
+## Implemented
+
+- Listens on `127.0.0.1` by default. Any other address requires a token of 24+ characters.
+- Without a token, the `Host` header must be a known local name.
+- State-changing requests from another origin are rejected. No CORS headers are sent.
+- With a token: bearer header, or a random session id in an HttpOnly, SameSite=Strict
+  cookie. The token is compared in constant time and read only from the environment.
+- Content-Security-Policy and related headers.
+- 64 KiB request bodies; bounded text lengths; unknown fields rejected.
+- Workers are started with a fixed program and arguments, never through a shell, with tokens
+  removed from their environment.
+- Worker output is size-limited and stripped of control characters.
+- Clients never supply file paths. Audio is served only from recorded artifact paths.
+- Models are pinned by SHA-256; repository Python code is not executed; pickle files are
+  loaded with `weights_only=True`.
+- No telemetry. The only outbound connection NarratorForge itself makes is a model download
+  you start.
+
+## Not implemented
+
+TLS (put a reverse proxy in front for anything beyond a trusted network), user accounts,
+login rate limiting beyond a short delay, session expiry (sessions end with the process),
+encrypted credential storage (no provider credentials exist yet), upload validation and
+archive extraction safeguards (no uploads or archives exist yet). Third-party Python
+packages may have their own network behaviour; the worker sets Hugging Face offline mode but
+is not sandboxed.
+
+Anyone who can run processes as your user can read the data directory.
+
+## Consent
+
+Reference conditioning requires an explicit confirmation of rights and speaker consent
+(`--i-have-consent`). This records intent; it cannot verify it.
+
+## Future ingestion
+
+Book text and metadata are data. When an LLM is added, book content goes only in user
+content, outputs are validated against schemas, and no tool access is granted.

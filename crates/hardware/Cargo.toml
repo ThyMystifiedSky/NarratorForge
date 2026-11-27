@@ -1,0 +1,18 @@
+[package]
+name = "nf-hardware"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nf-core.workspace = true
+nvml-wrapper.workspace = true
+serde.workspace = true
+sysinfo.workspace = true
+tracing.workspace = true
+which.workspace = true
+tokio.workspace = true

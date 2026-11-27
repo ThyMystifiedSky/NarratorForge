@@ -1,0 +1,33 @@
+# Guide for development agents
+
+Local-first audiobook training and production studio. Rust owns the application and all
+persistent state; Python workers only run models.
+
+## Read before changing
+
+| Topic | Source of truth |
+|---|---|
+| Module boundaries | `docs/architecture/overview.md` |
+| Worker protocol | `contracts/worker-protocol.md` and `contracts/fixtures/` |
+| HTTP API | `docs/architecture/api.md` |
+| Jobs and GPU | `docs/architecture/jobs-and-gpu.md` |
+| Security rules | `docs/architecture/security.md` |
+| Why things are this way | `docs/decisions/` |
+| What is not done | `docs/development/limitations.md` |
+
+## Commands
+
+- All checks: `scripts/check.ps1` (Windows) or `scripts/check.sh`
+- Server: `cargo run -p nf-cli -- serve`; web dev server: `npm run dev` in `apps/web`
+
+## Rules
+
+- Never claim something works without running it. Keep planned work labelled as planned.
+- Never quantize or lower precision to get around memory limits.
+- Never commit media, books, weights, datasets, secrets or private paths.
+- Never publish, push or start long GPU jobs without the owner's approval.
+- Do not choose or change the project license.
+- Do not copy other applications' code; research them and declare dependencies.
+- `nf-core` stays free of HTTP, database and UI frameworks.
+- A protocol change updates Rust, Python, the fixtures and the contract document together.
+- Database changes are new migration files; never edit an applied one.

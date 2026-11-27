@@ -1,0 +1,28 @@
+[package]
+name = "nf-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nf-core.workspace = true
+nf-database.workspace = true
+nf-hardware.workspace = true
+nf-models.workspace = true
+nf-server.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[[bin]]
+name = "narratorforge"
+path = "src/main.rs"

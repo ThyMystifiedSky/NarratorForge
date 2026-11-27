@@ -1,0 +1,11 @@
+# Copy to <data directory>/config.toml. Flags and environment variables take precedence.
+# Unknown keys are rejected so that typos do not go unnoticed. The API token is never read
+# from this file.
+
+# bind = "127.0.0.1:7878"
+# models_dir = "D:/narratorforge/models"
+# workers_dir = "C:/src/NarratorForge/workers"
+# web_dir = "C:/src/NarratorForge/apps/web/dist"
+
+# Extra Host header names to accept when no token is configured.
+# allowed_hosts = []

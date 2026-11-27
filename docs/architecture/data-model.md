@@ -1,0 +1,16 @@
+# Data model
+
+SQLite in WAL mode; schema in `crates/database/migrations`. Timestamps are Unix
+milliseconds, identifiers UUIDv7 text.
+
+| Table | Contents |
+|---|---|
+| `settings` | Runtime settings as JSON |
+| `jobs` | Kind, status, priority, parameters, result, progress, attempts |
+| `job_dependencies` | A job runs only after its dependencies succeed |
+| `job_transitions` | State history |
+| `generations` | Request, model revision, artifact path, audio properties, metrics |
+
+Series, books, recordings, samples, characters, datasets and experiments have no tables yet.
+They arrive as new migrations with their features. The intended sample fields are in
+[planned designs](planned.md).

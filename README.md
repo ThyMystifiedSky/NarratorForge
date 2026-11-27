@@ -1,1 +1,67 @@
 # NarratorForge
+
+A local-first studio for learning narration from audiobooks you are authorized to use, and
+producing new audiobooks with it. Rust application core, Python only for machine learning.
+
+**Status: early foundation.** NarratorForge can generate speech with the official VoxCPM2
+runtime on an NVIDIA GPU. It cannot yet import audiobooks, build datasets, train, or produce
+a book. See [what works](#what-works-today).
+
+## What works today
+
+| Area | State |
+|---|---|
+| VoxCPM2 2B speech, unquantized BF16, 48 kHz | Verified on Windows 11 with an RTX 5090, about real-time speed |
+| Voice design from a description | Verified to generate (quality not evaluated) |
+| Conditioning on a reference clip (CLI only, consent required) | Verified to generate (similarity not measured) |
+| Pinned model download with checksums, Hugging Face cache reuse | Download verified; cache reuse unit-tested |
+| Persistent jobs: priorities, dependencies, cancel, retry, crash recovery | Tested |
+| GPU/host monitoring and VRAM-aware dispatch | Working on one NVIDIA GPU |
+| REST API, live events, web UI, CLI | Working |
+| Audiobook/ebook import, datasets, training, characters, production | **Not built** |
+| Nano-vLLM acceleration, desktop app, Docker | **Not built** |
+
+Details and caveats: [known limitations](docs/development/limitations.md).
+
+## Quick start (Windows)
+
+Requires Rust, Node 22.12+, [uv](https://docs.astral.sh/uv/), Python, and an NVIDIA driver.
+See [setup](docs/development/setup.md) for versions and other platforms.
+
+```powershell
+.\scripts\setup.ps1                                   # dependencies, web UI, release build
+.\target\release\narratorforge.exe doctor             # check the machine
+.\target\release\narratorforge.exe models download    # about 5 GB, checksum verified
+.\target\release\narratorforge.exe serve              # http://127.0.0.1:7878
+```
+
+Without the web UI:
+
+```powershell
+.\target\release\narratorforge.exe synth --text "The tide was turning." --out hello.wav
+```
+
+## Tests
+
+```powershell
+.\scripts\check.ps1
+```
+
+## Responsible use
+
+Only use recordings and texts you have the rights to use, including the narrator's consent for
+voice adaptation. NarratorForge does not circumvent DRM, and does not send your text or audio
+anywhere.
+
+## Documentation
+
+- [Vision](docs/vision.md) and [roadmap](docs/development/roadmap.md)
+- [Architecture](docs/architecture/overview.md) and [decisions](docs/decisions/README.md)
+- [Getting started](docs/user/getting-started.md)
+- [Environment report](docs/development/environment-report.md) and [benchmarks](docs/development/benchmarking.md)
+- [Research notes](docs/research/speech-engines.md)
+- [Contributing](CONTRIBUTING.md), [security](SECURITY.md), [third-party notices](THIRD_PARTY_NOTICES.md)
+
+## License
+
+See [LICENSE.md](LICENSE.md).

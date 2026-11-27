@@ -1,0 +1,38 @@
+//! The application core plus its HTTP API. The CLI and any desktop shell embed this crate;
+//! nothing here depends on a UI framework.
+
+mod api;
+mod app;
+mod error;
+mod handlers;
+mod security;
+
+use std::sync::Arc;
+
+use tokio::net::TcpListener;
+
+pub use app::{App, AppError, AppOptions, ProviderStatus, SpeechInput};
+
+/// Serves the API and web UI until `shutdown` resolves, then stops background work.
+pub async fn serve(
+    app: Arc<App>,
+    listener: TcpListener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    let router = api::router(app.clone());
+    let stopping = app.stop_token();
+    let result = axum::serve(listener, router)
+        .with_graceful_shutdown(async move {
+            shutdown.await;
+            // Ends open event streams so connections can drain.
+            stopping.cancel();
+        })
+        .await;
+    app.shutdown().await;
+    result
+}
+
+/// The router without a listener, for tests and embedding.
+pub fn router(app: Arc<App>) -> axum::Router {
+    api::router(app)
+}
