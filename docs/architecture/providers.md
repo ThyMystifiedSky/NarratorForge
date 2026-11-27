@@ -6,13 +6,32 @@
 availability, synthesis and unload. Capabilities describe what works **through
 NarratorForge**.
 
-| Provider | State | Synthesis | Voice design | Reference | Streaming | LoRA | Training |
-|---|---|---|---|---|---|---|---|
-| VoxCPM2 official runtime | Implemented, the baseline | yes | yes | yes | no | no | no |
-| Nano-vLLM-VoxCPM | Not integrated; supports Windows but needs `flash-attn` ([ADR 0005](../decisions/0005-native-windows-first.md)) | | | | | | |
-| voxcpm-rs, Qwen3-TTS, vLLM-Omni | Research only | | | | | | |
+| Provider id | Engine | State | Synthesis | Voice design | Reference | Streaming | LoRA | Training |
+|---|---|---|---|---|---|---|---|---|
+| `voxcpm2-native` | Official runtime | Default and quality reference | yes | yes | yes | no | no | no |
+| `voxcpm2-nanovllm` | Nano-vLLM | Working, opt-in | yes | yes | yes | no | no | no |
+| | voxcpm-rs, Qwen3-TTS, vLLM-Omni | Research only | | | | | | |
 
-Upstream VoxCPM supports streaming, LoRA and training; they are not wired up yet.
+A request names its provider (`provider` in the API, `--provider` on the command line). If it
+is unavailable the request is rejected; engines are never substituted silently. Only one
+engine's model is loaded at a time.
+
+### How the engines differ
+
+| | Official | Nano-vLLM |
+|---|---|---|
+| AudioVAE decoder precision | float32 | **float16** (upstream's choice) |
+| Retries implausibly long output | yes | no |
+| Diffusion steps | per request | fixed at engine start (changing it restarts the engine) |
+| Cancel | kills the worker | stops between chunks, then restarts the engine |
+| PyTorch memory counters | reported | not visible; device memory is measured |
+| Batching | none | many concurrent sequences (**not used by NarratorForge yet**) |
+| VRAM | about 7 GB measured | about 11.5 GB with the 12 GiB budget |
+
+The same text and seed give **different audio** on the two engines.
+
+Upstream supports streaming and LoRA on both engines, and training on the official one; none is
+wired into NarratorForge yet.
 
 ## Planned interfaces
 
@@ -32,9 +51,10 @@ receive a local directory and run with Hugging Face offline mode.
 
 ## Precision and runtime settings
 
-- BF16 language models and diffusion transformer; float32 AudioVAE (upstream's design).
+- BF16 language models and diffusion transformer on both engines; see the table for the AudioVAE.
 - No quantization.
 - `torch.compile` is off: it needs Triton, which is not set up on native Windows.
 - The denoiser is off so that reference recordings are not altered.
-- The published `voxcpm` 2.0.3 has no seed argument; the worker seeds torch directly. Same
-  seed is intended to repeat results, but bit-exact reproducibility is **not verified**.
+- The published `voxcpm` 2.0.3 has no seed argument; the worker seeds torch directly. With the
+  official runtime a fixed seed reproduced audio bit for bit in the LoRA test; Nano-vLLM
+  repeats were close but not identical (maximum sample difference 0.0004).

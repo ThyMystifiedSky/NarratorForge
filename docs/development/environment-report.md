@@ -52,6 +52,15 @@ BF16 matrix multiply on the GPU: ok
 VoxCPM2 generation: ok (backbone bfloat16, AudioVAE float32)
 ```
 
+## Nano-vLLM environment: verified
+
+```
+torch 2.11.0+cu130, arch list includes sm_120
+flash-attn 2.8.3.post2, compiled from commit 49774b31 with nvcc 13.2 and MSVC 14.44 for sm_120
+attention kernels agree with PyTorch within BF16 rounding (max error 0.009 on values up to 4.0)
+nano-vllm-voxcpm 2.0.5.post5 (commit b839543), triton-windows 3.4.0
+```
+
 ## Resolved versions
 
 Rust 1.99.0 (pinned by `rust-toolchain.toml`): axum 0.8.9, tokio 1.54.1, tower-http 0.7.1,

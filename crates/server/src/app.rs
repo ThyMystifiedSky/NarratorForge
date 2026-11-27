@@ -9,7 +9,7 @@ use nf_core::{AppConfig, EventBus, Job, JobKind};
 use nf_database::{Db, DbError, NewJob};
 use nf_hardware::GpuMonitor;
 use nf_models::{ModelSpec, ModelStore};
-use nf_providers::{ProviderDescriptor, SpeechProvider, VoxCpm2Native};
+use nf_providers::{NATIVE_ID, ProviderDescriptor, SpeechProvider, VoxCpm2Worker};
 use nf_scheduler::{Scheduler, SchedulerError, VramProbe};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -52,6 +52,8 @@ pub struct SpeechInput {
     pub cfg_value: Option<f64>,
     pub inference_timesteps: Option<u32>,
     pub seed: Option<u32>,
+    /// Defaults to the official runtime.
+    pub provider: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -77,7 +79,8 @@ pub struct App {
     pub events: EventBus,
     pub hardware: Arc<GpuMonitor>,
     pub models: ModelStore,
-    pub speech: Arc<dyn SpeechProvider>,
+    /// The first entry is the default.
+    pub providers: Vec<Arc<dyn SpeechProvider>>,
     pub speech_model: &'static ModelSpec,
     pub scheduler: Scheduler,
     stop: CancellationToken,
@@ -116,18 +119,20 @@ impl App {
             .unwrap_or_else(nf_models::default_hf_hub_dir);
         let models = ModelStore::new(config.models_dir.clone(), hub);
         let speech_model = options.speech_model.unwrap_or(&nf_models::VOXCPM2);
-        let mut provider = VoxCpm2Native::new(&config.workers_dir);
+        let mut native = VoxCpm2Worker::native(&config.workers_dir);
+        let mut nanovllm = VoxCpm2Worker::nanovllm(&config.workers_dir);
         if let Some((program, args)) = options.speech_command {
-            provider = provider.with_command(program, args);
+            native = native.with_command(program.clone(), args.clone());
+            nanovllm = nanovllm.with_command(program, args);
         }
-        let speech: Arc<dyn SpeechProvider> = Arc::new(provider);
+        let providers: Vec<Arc<dyn SpeechProvider>> = vec![Arc::new(native), Arc::new(nanovllm)];
 
         let probe = Probe((!options.ignore_gpu).then(|| hardware.clone()));
         let synthesis = SpeechSynthesis {
             db: db.clone(),
             models: models.clone(),
             model: speech_model,
-            provider: speech.clone(),
+            providers: providers.clone(),
             hardware: hardware.clone(),
             artifacts_dir: config.artifacts_dir(),
         };
@@ -155,7 +160,7 @@ impl App {
             events,
             hardware,
             models,
-            speech,
+            providers,
             speech_model,
             scheduler,
             stop: CancellationToken::new(),
@@ -163,7 +168,7 @@ impl App {
         });
         tokio::spawn(unload_idle_models(
             app.db.clone(),
-            app.speech.clone(),
+            app.providers.clone(),
             app.scheduler.clone(),
             app.stop.clone(),
         ));
@@ -177,17 +182,28 @@ impl App {
     pub async fn shutdown(&self) {
         self.stop.cancel();
         self.scheduler.shutdown().await;
-        self.speech.unload().await;
+        self.unload_providers().await;
         self.db.close().await;
     }
 
-    pub fn provider_status(&self) -> ProviderStatus {
-        let availability = self.speech.availability();
-        ProviderStatus {
-            descriptor: self.speech.descriptor(),
-            available: availability.is_ok(),
-            unavailable_reason: availability.err(),
-            loaded: self.speech.is_loaded(),
+    pub fn provider_statuses(&self) -> Vec<ProviderStatus> {
+        self.providers
+            .iter()
+            .map(|provider| {
+                let availability = provider.availability();
+                ProviderStatus {
+                    descriptor: provider.descriptor(),
+                    available: availability.is_ok(),
+                    unavailable_reason: availability.err(),
+                    loaded: provider.is_loaded(),
+                }
+            })
+            .collect()
+    }
+
+    pub async fn unload_providers(&self) {
+        for provider in &self.providers {
+            provider.unload().await;
         }
     }
 
@@ -211,8 +227,16 @@ impl App {
                 .unwrap_or_else(|| Uuid::now_v7().as_u128() as u32),
         };
         request.validate().map_err(AppError::Invalid)?;
+        let wanted = input.provider.as_deref().unwrap_or(NATIVE_ID);
+        let provider = self
+            .providers
+            .iter()
+            .find(|p| p.descriptor().id == wanted)
+            .ok_or_else(|| AppError::Invalid(format!("unknown provider {wanted}")))?;
+        // Never substitute another engine silently: output differs between them.
+        provider.availability().map_err(AppError::Invalid)?;
         let params = SynthesisParams {
-            provider: self.speech.descriptor().id.to_string(),
+            provider: provider.descriptor().id.to_string(),
             model_id: self.speech_model.id.to_string(),
             model_revision: self.speech_model.revision.to_string(),
             request,
@@ -251,7 +275,7 @@ fn remove_partial_audio(dir: &std::path::Path) -> std::io::Result<()> {
 
 async fn unload_idle_models(
     db: Db,
-    provider: Arc<dyn SpeechProvider>,
+    providers: Vec<Arc<dyn SpeechProvider>>,
     scheduler: Scheduler,
     stop: CancellationToken,
 ) {
@@ -264,11 +288,16 @@ async fn unload_idle_models(
             continue;
         };
         let idle = settings.idle_unload_seconds;
-        if idle > 0
-            && !scheduler.is_gpu_busy()
-            && provider.unload_if_idle(Duration::from_secs(idle)).await
-        {
-            tracing::info!("unloaded idle speech model");
+        if idle == 0 || scheduler.is_gpu_busy() {
+            continue;
+        }
+        for provider in &providers {
+            if provider.unload_if_idle(Duration::from_secs(idle)).await {
+                tracing::info!(
+                    provider = provider.descriptor().id,
+                    "unloaded idle speech model"
+                );
+            }
         }
     }
 }

@@ -1,5 +1,5 @@
-//! Typed provider interfaces. Only `VoxCpm2Native` is implemented today; `planned`
-//! holds the contracts for later pipeline stages.
+//! Typed provider interfaces. `VoxCpm2Worker` implements speech with either engine;
+//! `planned` holds the contracts for later pipeline stages.
 
 pub mod planned;
 mod voxcpm;
@@ -13,7 +13,7 @@ use nf_workers::{Update, WorkerError};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-pub use voxcpm::VoxCpm2Native;
+pub use voxcpm::{NANOVLLM_ID, NATIVE_ID, VoxCpm2Worker};
 
 /// What a provider can do *through NarratorForge*, not what its model could do in principle.
 #[derive(Debug, Clone, Copy, Default, Serialize)]
@@ -48,8 +48,9 @@ pub struct LoadReport {
     pub cuda_version: String,
     pub voxcpm_version: String,
     pub torch_compile: bool,
-    pub allocated_mib: u64,
-    pub reserved_mib: u64,
+    /// Absent when the engine runs where the worker cannot read its memory counters.
+    pub allocated_mib: Option<u64>,
+    pub reserved_mib: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,8 +59,10 @@ pub struct SynthesisReport {
     pub samples: u64,
     pub generate_seconds: f64,
     pub peak_amplitude: f64,
-    pub peak_allocated_mib: u64,
-    pub peak_reserved_mib: u64,
+    pub peak_allocated_mib: Option<u64>,
+    pub peak_reserved_mib: Option<u64>,
+    /// Time to the first chunk, for engines that stream internally.
+    pub first_audio_seconds: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

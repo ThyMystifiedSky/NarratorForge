@@ -18,6 +18,7 @@ the network, malformed or malicious input, and untrusted model files.
   removed from their environment.
 - Worker output is size-limited and stripped of control characters.
 - Clients never supply file paths. Audio is served only from recorded artifact paths.
+- The Nano-vLLM build runs upstream build code (`flash-attn`'s `setup.py`) from a pinned commit.
 - Models are pinned by SHA-256; repository Python code is not executed; pickle files are
   loaded with `weights_only=True`.
 - No telemetry. The only outbound connection NarratorForge itself makes is a model download

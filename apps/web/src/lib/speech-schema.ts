@@ -2,6 +2,8 @@ import { z } from "zod";
 
 // Limits mirror `crates/core/src/speech.rs`; the server remains the authority.
 export const speechSchema = z.object({
+  /** Empty means the server's default. */
+  provider: z.string(),
   text: z.string().trim().min(1, "Enter some text.").max(2000, "At most 2000 characters."),
   voice_description: z
     .string()

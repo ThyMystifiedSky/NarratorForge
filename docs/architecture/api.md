@@ -32,7 +32,8 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
   "voice_description": "optional, no parentheses, up to 200 characters",
   "cfg_value": 2.0,
   "inference_timesteps": 10,
-  "seed": 42
+  "seed": 42,
+  "provider": "voxcpm2-native"
 }
 ```
 

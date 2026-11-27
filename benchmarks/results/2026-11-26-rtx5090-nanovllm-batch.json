@@ -1,0 +1,51 @@
+{
+  "load_seconds": 13.63113999995403,
+  "device_used_before_mib": 5646,
+  "levels": [
+    {
+      "concurrency": 1,
+      "audio_seconds": 5.12,
+      "wall_seconds": 3.24,
+      "real_time_factor": 0.632,
+      "audio_seconds_per_second": 1.58,
+      "mean_first_audio_seconds": 0.112,
+      "device_used_mib": 15342
+    },
+    {
+      "concurrency": 2,
+      "audio_seconds": 9.12,
+      "wall_seconds": 3.35,
+      "real_time_factor": 0.367,
+      "audio_seconds_per_second": 2.72,
+      "mean_first_audio_seconds": 0.122,
+      "device_used_mib": 15362
+    },
+    {
+      "concurrency": 4,
+      "audio_seconds": 18.56,
+      "wall_seconds": 3.34,
+      "real_time_factor": 0.18,
+      "audio_seconds_per_second": 5.56,
+      "mean_first_audio_seconds": 0.081,
+      "device_used_mib": 15396
+    },
+    {
+      "concurrency": 8,
+      "audio_seconds": 35.36,
+      "wall_seconds": 3.34,
+      "real_time_factor": 0.094,
+      "audio_seconds_per_second": 10.6,
+      "mean_first_audio_seconds": 0.089,
+      "device_used_mib": 15476
+    },
+    {
+      "concurrency": 16,
+      "audio_seconds": 72.64,
+      "wall_seconds": 3.5,
+      "real_time_factor": 0.048,
+      "audio_seconds_per_second": 20.77,
+      "mean_first_audio_seconds": 0.116,
+      "device_used_mib": 15636
+    }
+  ]
+}

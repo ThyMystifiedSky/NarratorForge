@@ -108,7 +108,7 @@ async fn dashboard(State(app): Shared) -> ApiResult<Value> {
         "job_counts": counts,
         "recent_jobs": app.db.recent_jobs(8).await?,
         "models": [app.models.status(app.speech_model)],
-        "providers": [app.provider_status()],
+        "providers": app.provider_statuses(),
     })))
 }
 
@@ -191,7 +191,7 @@ async fn verify_model(State(app): Shared, Path(id): Path<String>) -> impl IntoRe
 }
 
 async fn list_providers(State(app): Shared) -> Json<Value> {
-    Json(json!({ "providers": [app.provider_status()] }))
+    Json(json!({ "providers": app.provider_statuses() }))
 }
 
 async fn unload_providers(State(app): Shared) -> Result<Json<Value>, ApiError> {
@@ -202,7 +202,7 @@ async fn unload_providers(State(app): Shared) -> Result<Json<Value>, ApiError> {
             "a GPU job is running; cancel it or wait for it to finish",
         ));
     }
-    app.speech.unload().await;
+    app.unload_providers().await;
     Ok(Json(json!({ "ok": true })))
 }
 

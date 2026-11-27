@@ -16,9 +16,10 @@ Checked 2026-11-26. Projects are referenced for facts and APIs; no code was copi
 ## Nano-vLLM-VoxCPM (MIT, active)
 - Concurrent requests, streaming, runtime LoRA slots. Needs `flash-attn`; Triton on Windows
   via `triton-windows`. No tensor parallelism on Windows.
-- Supports native Windows on one GPU; installing `flash-attn` there is manual. See
+- Supports native Windows on one GPU. We compile `flash-attn` from source; see
   [ADR 0005](../decisions/0005-native-windows-first.md).
-- Compatibility with LoRA checkpoints from the official trainer is **untested** by us.
+- A LoRA checkpoint in the official trainer's format loads (format test with a random adapter).
+- PyPI 2.0.5 crashes in its LoRA path with Triton below 3.5; fixed upstream in `c5fdd54`.
 
 ## voxcpm-rs (Apache-2.0, small project)
 - Rust with Burn; Vulkan or CPU. No CUDA backend is described, and BF16 weights are upcast to

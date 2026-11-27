@@ -151,7 +151,7 @@ describe("helpers", () => {
   });
 
   it("mirrors the server's input limits", () => {
-    const base = { text: "x", voice_description: "", seed: "" };
+    const base = { provider: "", text: "x", voice_description: "", seed: "" };
     expect(speechSchema.safeParse(base).success).toBe(true);
     expect(speechSchema.safeParse({ ...base, voice_description: "(no)" }).success).toBe(false);
     expect(speechSchema.safeParse({ ...base, seed: "4294967296" }).success).toBe(false);

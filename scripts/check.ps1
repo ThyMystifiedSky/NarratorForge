@@ -14,11 +14,15 @@ Invoke-Step "." { cargo fmt --all --check }
 Invoke-Step "." { cargo clippy --workspace --all-targets --locked -- -D warnings }
 Invoke-Step "." { cargo test --workspace --locked }
 Invoke-Step "workers/common" { uv run --locked pytest -q }
-Invoke-Step "workers/common" { uv run --locked ruff check . ../voxcpm ../../crates ../../scripts }
-Invoke-Step "workers/common" { uv run --locked ruff format --check . ../voxcpm ../../crates ../../scripts }
+Invoke-Step "workers/common" { uv run --locked ruff check . ../voxcpm ../nanovllm ../../benchmarks ../../crates ../../scripts }
+Invoke-Step "workers/common" { uv run --locked ruff format --check . ../voxcpm ../nanovllm ../../benchmarks ../../crates ../../scripts }
 Invoke-Step "workers/common" { uv run --locked mypy nf_worker }
 if (Test-Path (Join-Path $root "workers/voxcpm/.venv")) {
     Invoke-Step "workers/voxcpm" { uv run --locked pytest -q }
+}
+# Uses the environment as built: `uv run` or `uv sync` could drop the compiled flash-attn.
+if (Test-Path (Join-Path $root "workers/nanovllm/.venv")) {
+    Invoke-Step "workers/nanovllm" { .\.venv\Scripts\python.exe -m pytest -q }
 }
 Invoke-Step "apps/web" { npm run lint }
 Invoke-Step "apps/web" { npm run typecheck }

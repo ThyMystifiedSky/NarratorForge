@@ -1,4 +1,5 @@
-//! The official VoxCPM2 runtime: the authoritative baseline for other providers.
+//! VoxCPM2 in a Python worker. The official runtime is the authoritative baseline;
+//! Nano-vLLM is an alternative engine serving the same methods.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -17,8 +18,30 @@ use crate::{
     SynthesisOutcome, SynthesisReport,
 };
 
-/// Upstream quotes about 8 GB; this leaves headroom over that figure.
-const ESTIMATED_VRAM_MIB: u64 = 9 * 1024;
+pub const NATIVE_ID: &str = "voxcpm2-native";
+pub const NANOVLLM_ID: &str = "voxcpm2-nanovllm";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Engine {
+    Official,
+    NanoVllm,
+}
+
+impl Engine {
+    fn project(self) -> &'static str {
+        match self {
+            Self::Official => "voxcpm",
+            Self::NanoVllm => "nanovllm",
+        }
+    }
+
+    fn module(self) -> &'static str {
+        match self {
+            Self::Official => "nf_voxcpm",
+            Self::NanoVllm => "nf_nanovllm",
+        }
+    }
+}
 
 struct Loaded {
     worker: WorkerProcess,
@@ -31,18 +54,28 @@ struct Slot {
     last_used: Instant,
 }
 
-pub struct VoxCpm2Native {
+pub struct VoxCpm2Worker {
+    engine: Engine,
     project_dir: PathBuf,
     command: Option<(PathBuf, Vec<OsString>)>,
     slot: Mutex<Slot>,
     resident: AtomicBool,
 }
 
-impl VoxCpm2Native {
-    /// `workers_dir` is the repository's `workers` directory.
-    pub fn new(workers_dir: &Path) -> Self {
+impl VoxCpm2Worker {
+    /// The official runtime. `workers_dir` is the repository's `workers` directory.
+    pub fn native(workers_dir: &Path) -> Self {
+        Self::new(Engine::Official, workers_dir)
+    }
+
+    pub fn nanovllm(workers_dir: &Path) -> Self {
+        Self::new(Engine::NanoVllm, workers_dir)
+    }
+
+    fn new(engine: Engine, workers_dir: &Path) -> Self {
         Self {
-            project_dir: workers_dir.join("voxcpm"),
+            engine,
+            project_dir: workers_dir.join(engine.project()),
             command: None,
             slot: Mutex::new(Slot {
                 loaded: None,
@@ -79,13 +112,13 @@ impl VoxCpm2Native {
                 "-X",
                 "faulthandler",
                 "-m",
-                "nf_voxcpm",
+                self.engine.module(),
             ]
             .map(Into::into)
             .to_vec();
             (self.python(), args)
         });
-        let mut spec = WorkerSpec::new("voxcpm2-native", program);
+        let mut spec = WorkerSpec::new(self.descriptor().id, program);
         spec.args = args;
         // The model comes from a verified local directory; the worker never needs the network.
         spec.env = [
@@ -116,19 +149,16 @@ impl VoxCpm2Native {
     async fn load(
         &self,
         model_dir: &Path,
+        inference_timesteps: u32,
         job_id: uuid::Uuid,
         cancel: &CancellationToken,
         on_update: &mut (dyn FnMut(Update) + Send),
     ) -> Result<Loaded, ProviderError> {
         let mut worker = WorkerProcess::spawn(&self.worker_spec()).await?;
+        // Nano-vLLM fixes the step count at start; the official worker ignores it here.
+        let params = json!({ "model_dir": model_dir, "inference_timesteps": inference_timesteps });
         let response = worker
-            .request(
-                "load",
-                json!({ "model_dir": model_dir }),
-                Some(job_id),
-                cancel,
-                on_update,
-            )
+            .request("load", params, Some(job_id), cancel, on_update)
             .await?;
         let report: LoadReport = parse(response)?;
         Ok(Loaded {
@@ -144,34 +174,48 @@ fn parse<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ProviderErro
 }
 
 #[async_trait]
-impl SpeechProvider for VoxCpm2Native {
+impl SpeechProvider for VoxCpm2Worker {
     fn descriptor(&self) -> ProviderDescriptor {
+        let capabilities = ProviderCapabilities {
+            synthesis: true,
+            voice_design: true,
+            reference_conditioning: true,
+            // Not wired up yet, although both engines have them upstream.
+            streaming: false,
+            lora_inference: false,
+            training: false,
+        };
+        let (id, display_name, estimated_vram_mib) = match self.engine {
+            // Upstream quotes about 8 GB; this leaves headroom over that figure.
+            Engine::Official => (NATIVE_ID, "VoxCPM2 (official runtime)", 9 * 1024),
+            // The worker plans for 12 GiB.
+            Engine::NanoVllm => (NANOVLLM_ID, "VoxCPM2 (Nano-vLLM)", 13 * 1024),
+        };
         ProviderDescriptor {
-            id: "voxcpm2-native",
-            display_name: "VoxCPM2 (official runtime)",
+            id,
+            display_name,
             model_id: "voxcpm2",
-            capabilities: ProviderCapabilities {
-                synthesis: true,
-                voice_design: true,
-                reference_conditioning: true,
-                // Not wired up yet, although upstream supports them.
-                streaming: false,
-                lora_inference: false,
-                training: false,
-            },
-            estimated_vram_mib: ESTIMATED_VRAM_MIB,
+            capabilities,
+            estimated_vram_mib,
         }
     }
 
     fn availability(&self) -> Result<(), String> {
-        if self.command.is_some() || self.python().is_file() {
-            Ok(())
-        } else {
-            Err(format!(
-                "The Python environment is not installed. Run `uv sync` in {}",
-                self.project_dir.display()
-            ))
+        if self.command.is_some() {
+            return Ok(());
         }
+        if !self.python().is_file() {
+            let how = match self.engine {
+                Engine::Official => format!("Run `uv sync` in {}", self.project_dir.display()),
+                Engine::NanoVllm => "Run scripts/build_nanovllm.ps1".into(),
+            };
+            return Err(format!("The Python environment is not installed. {how}"));
+        }
+        let flash_attn = self.project_dir.join(".venv/Lib/site-packages/flash_attn");
+        if self.engine == Engine::NanoVllm && cfg!(windows) && !flash_attn.is_dir() {
+            return Err("flash-attn is not built. Run scripts/build_nanovllm.ps1".into());
+        }
+        Ok(())
     }
 
     fn is_loaded(&self) -> bool {
@@ -200,7 +244,11 @@ impl SpeechProvider for VoxCpm2Native {
         let cold_start = slot.loaded.is_none();
         let mut loaded = match slot.loaded.take() {
             Some(loaded) => loaded,
-            None => self.load(model_dir, job_id, cancel, on_update).await?,
+            None => {
+                let steps = request.inference_timesteps;
+                self.load(model_dir, steps, job_id, cancel, on_update)
+                    .await?
+            }
         };
         self.resident.store(true, Ordering::SeqCst);
 

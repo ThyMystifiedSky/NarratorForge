@@ -2,9 +2,9 @@ import os
 
 import pytest
 from nf_worker import WorkerFailure
+from nf_worker.speech import parse_synthesis
 
 from nf_voxcpm.engine import Engine
-from nf_voxcpm.request import parse_synthesis
 
 
 def params(tmp_path, **extra):

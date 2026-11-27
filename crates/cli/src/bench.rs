@@ -42,6 +42,12 @@ pub struct BenchArgs {
     cfg: f64,
     #[arg(long, default_value_t = 42)]
     seed: u32,
+    /// Give every request its own seed, for stability runs with varied output.
+    #[arg(long)]
+    vary_seed: bool,
+    /// voxcpm2-native or voxcpm2-nanovllm.
+    #[arg(long, default_value = "voxcpm2-native")]
+    provider: String,
     /// Where to write the JSON report.
     #[arg(long, default_value = "benchmarks/results/latest.json")]
     output: PathBuf,
@@ -59,7 +65,8 @@ pub async fn run(config: AppConfig, args: BenchArgs) -> anyhow::Result<()> {
                     text: (*text).into(),
                     cfg_value: Some(args.cfg),
                     inference_timesteps: Some(args.steps),
-                    seed: Some(args.seed),
+                    seed: Some(args.seed.wrapping_add(if args.vary_seed { runs.len() as u32 } else { 0 })),
+                    provider: Some(args.provider.clone()),
                     ..Default::default()
                 };
                 let job = app.submit_speech(input, None).await?;
@@ -73,6 +80,7 @@ pub async fn run(config: AppConfig, args: BenchArgs) -> anyhow::Result<()> {
                     "audio_seconds": result["duration_secs"],
                     "wall_seconds": (job.finished_at.unwrap_or(0) - job.started_at.unwrap_or(0)) as f64 / 1000.0,
                     "metrics": result["metrics"],
+                    "generation_id": result["generation_id"],
                 }));
             }
         }
@@ -90,9 +98,10 @@ pub async fn run(config: AppConfig, args: BenchArgs) -> anyhow::Result<()> {
     let generate = sum(&|r| r["metrics"]["generate_seconds"].as_f64());
     let peak = |key: &str| runs.iter().filter_map(|r| r["metrics"][key].as_u64()).max();
     let report = json!({
+        "provider": args.provider,
         "model": app.speech_model.repo,
         "revision": app.speech_model.revision,
-        "settings": { "inference_timesteps": args.steps, "cfg_value": args.cfg, "seed": args.seed },
+        "settings": { "inference_timesteps": args.steps, "cfg_value": args.cfg, "seed": args.seed, "vary_seed": args.vary_seed },
         "gpu_before": gpu_before,
         "summary": {
             "requests": runs.len(),

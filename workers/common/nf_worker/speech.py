@@ -1,4 +1,4 @@
-"""Parameter validation, importable without torch so it can be tested on any machine."""
+"""The `synthesize` parameters shared by every speech worker. Needs no ML packages."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
-from nf_worker import WorkerFailure
+from .runtime import WorkerFailure
 
 
 @dataclass(frozen=True)

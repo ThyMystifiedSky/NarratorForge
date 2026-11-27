@@ -36,8 +36,11 @@ export interface GenerationMetrics {
   load_seconds: number | null;
   generate_seconds: number;
   real_time_factor: number;
-  peak_allocated_mib: number;
-  peak_reserved_mib: number;
+  /** Null for engines whose PyTorch memory counters cannot be read. */
+  peak_allocated_mib: number | null;
+  peak_reserved_mib: number | null;
+  device_used_before_mib: number | null;
+  device_used_peak_mib: number | null;
   dtype: string;
 }
 
@@ -144,6 +147,7 @@ export interface SpeechInput {
   cfg_value?: number;
   inference_timesteps?: number;
   seed?: number;
+  provider?: string;
 }
 
 export class ApiError extends Error {

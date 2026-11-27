@@ -32,6 +32,14 @@ pub async fn serve(
     result
 }
 
+/// Whether the Nano-vLLM environment, including its compiled extension, is installed.
+pub fn nanovllm_ready(workers_dir: &std::path::Path) -> bool {
+    use nf_providers::SpeechProvider;
+    nf_providers::VoxCpm2Worker::nanovllm(workers_dir)
+        .availability()
+        .is_ok()
+}
+
 /// The router without a listener, for tests and embedding.
 pub fn router(app: Arc<App>) -> axum::Router {
     api::router(app)

@@ -80,6 +80,9 @@ struct SynthArgs {
     steps: Option<u32>,
     #[arg(long)]
     seed: Option<u32>,
+    /// voxcpm2-native (default) or voxcpm2-nanovllm.
+    #[arg(long)]
+    provider: Option<String>,
     /// Reference recording whose voice to condition on.
     #[arg(long, requires = "i_have_consent")]
     reference: Option<PathBuf>,
@@ -221,6 +224,7 @@ async fn doctor(config: AppConfig) -> anyhow::Result<()> {
         "data_dir": data_dir,
         "workers_dir": config.workers_dir,
         "voxcpm_environment_installed": python.is_file(),
+        "nanovllm_ready": nf_server::nanovllm_ready(&config.workers_dir),
         "web_ui_built": config.web_dir.join("index.html").is_file(),
         "model": models.status(&nf_models::VOXCPM2),
     });
@@ -268,6 +272,7 @@ async fn synth(config: AppConfig, args: SynthArgs) -> anyhow::Result<()> {
         cfg_value: args.cfg,
         inference_timesteps: args.steps,
         seed: args.seed,
+        provider: args.provider,
     };
     let app = start(config).await?;
     let outcome = async {

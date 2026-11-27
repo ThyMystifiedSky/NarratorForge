@@ -18,6 +18,7 @@ persistent state; Python workers only run models.
 ## Commands
 
 - All checks: `scripts/check.ps1` (Windows) or `scripts/check.sh`
+- Nano-vLLM environment: `scripts/build_nanovllm.ps1`
 - Server: `cargo run -p nf-cli -- serve`; web dev server: `npm run dev` in `apps/web`
 
 ## Rules

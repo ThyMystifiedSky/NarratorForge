@@ -19,6 +19,7 @@ updates:
       - dependency-name: torchcodec
       - dependency-name: transformers
       - dependency-name: voxcpm
+  # nanovllm is pinned to a commit and a PyTorch build that match the compiled flash-attn.
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }

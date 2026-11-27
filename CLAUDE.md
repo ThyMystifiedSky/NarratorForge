@@ -7,3 +7,5 @@
 - The published `voxcpm` 2.0.3 differs from its GitHub main branch (no `seed` argument, for
   one). Check the installed package, not the repository.
 - A running `narratorforge.exe` locks the binary and its data directory.
+- In `workers/nanovllm`, `uv sync` or `uv run` can remove the compiled `flash-attn`; call the
+  venv's python directly.

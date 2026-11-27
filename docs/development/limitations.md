@@ -3,18 +3,22 @@
 ## Not built
 Audiobook and ebook ingestion, transcription, alignment, datasets, training, series,
 narrators, characters, LLM integration, production, quality assurance, export, desktop app,
-Docker, Unraid, remote and multi-GPU workers, Nano-vLLM.
+Docker, Unraid, remote and multi-GPU workers.
 
 ## Speech
-- Output quality has **not been judged by a listener** or measured (no ASR check yet). It was
-  checked only for format, level and a speech-like spectrogram.
-- Generation is only about as fast as real time on an idle RTX 5090 (RTF 0.95), and about three
-  times slower than real time while a game shares the GPU.
+- **Both engines sometimes repeat or invent words**: 4 of 180 clips, all on an 11-word
+  sentence. Nothing in the application detects this yet.
+- Narration quality has **not been judged by a listener**. Only word accuracy was checked.
+- The two engines give different audio for the same text and seed. Nano-vLLM decodes audio at
+  float16, the official runtime at float32.
+- Batching, which gives Nano-vLLM its large speed advantage, is not used by the application.
 - Loudness varies between clips (one voice-design clip was about 9 dB quieter than another).
-- No streaming, no long-text chunking: 2000 characters per request, and long requests are
-  untested beyond about 420 characters.
+- No streaming and no long-text chunking: 2000 characters per request; passages beyond about
+  420 characters are untested.
 - Reference cloning is CLI only; similarity is unmeasured.
-- Cancelling during generation kills the worker, so the next request reloads the model.
+- Cancelling reloads the model for the next request.
+- Nano-vLLM setup is Windows-only and needs a compiler and a CUDA 13 toolkit; it was built and
+  run only for an RTX 5090.
 
 ## Observed once, cause unknown
 The very first model load ended with the worker process dying while reading the safetensors

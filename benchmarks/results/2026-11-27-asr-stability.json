@@ -1,0 +1,349 @@
+{
+  "model": "openai/whisper-large-v3-turbo",
+  "reports": {
+    "2026-11-27-stability-nanovllm.json": {
+      "provider": "voxcpm2-nanovllm",
+      "clips": 120,
+      "reference_words": 4640,
+      "word_errors": 30,
+      "word_error_rate": 0.0065,
+      "clips_with_any_difference": 22,
+      "clips_with_3_or_more_word_errors": 2,
+      "flagged": [
+        {
+          "generation_id": "01a21b54-969e-74a0-be12-182a2e68876c",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th"
+          ]
+        },
+        {
+          "generation_id": "01a21b54-dddb-70e5-b6d5-c707b6220b23",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b55-1f0f-746b-8e17-97a05bc8cf2b",
+          "prompt": "short",
+          "word_errors": 1,
+          "extra_words": 1,
+          "differences": [
+            "(nothing) -> ah"
+          ]
+        },
+        {
+          "generation_id": "01a21b56-3d9c-7761-b945-08bdb49a826c",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th"
+          ]
+        },
+        {
+          "generation_id": "01a21b56-81f6-72ad-a9d7-e0ab9e4e2cd1",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th"
+          ]
+        },
+        {
+          "generation_id": "01a21b57-0889-74f0-8db5-83018c2c392c",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th"
+          ]
+        },
+        {
+          "generation_id": "01a21b57-4ef8-701d-be17-808d97fcb7a0",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b57-d5b8-707a-aedf-aa2d55a62bfe",
+          "prompt": "short",
+          "word_errors": 3,
+          "extra_words": 3,
+          "differences": [
+            "(nothing) -> for eda's dress"
+          ]
+        },
+        {
+          "generation_id": "01a21b58-b03b-77be-96a6-9b409b040e60",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b58-f8a9-75dd-8d5b-9b6b54eb8648",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "marta -> marda"
+          ]
+        },
+        {
+          "generation_id": "01a21b59-7547-7276-96fc-6c3f06875c31",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b59-b685-7041-b469-23aea86ffbfe",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th"
+          ]
+        },
+        {
+          "generation_id": "01a21b59-fdec-736a-9b25-39974c52d792",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b5a-4461-756f-9c82-f21d2057948d",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b5a-85cf-729a-9007-b5658a2c7150",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b5b-adf8-732e-864b-1db86b477c3a",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b5b-f65e-74d5-99e6-a5a644a08cc8",
+          "prompt": "medium",
+          "word_errors": 2,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th",
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b5c-3baf-71f0-bb19-7cdbd1cd58ce",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th"
+          ]
+        },
+        {
+          "generation_id": "01a21b5d-d73b-70b4-8725-8e4eaea21b2b",
+          "prompt": "medium",
+          "word_errors": 2,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th",
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b5e-1382-76ff-a61c-538228f4a74e",
+          "prompt": "short",
+          "word_errors": 4,
+          "extra_words": 4,
+          "differences": [
+            "(nothing) -> such are my coat"
+          ]
+        },
+        {
+          "generation_id": "01a21b5e-1ba8-74d6-b2c7-775beed7bd89",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th"
+          ]
+        },
+        {
+          "generation_id": "01a21b5f-36fb-7250-80d3-abb655896c85",
+          "prompt": "medium",
+          "word_errors": 2,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th",
+            "wood -> woods"
+          ]
+        }
+      ]
+    },
+    "2026-11-27-stability-native.json": {
+      "provider": "voxcpm2-native",
+      "clips": 60,
+      "reference_words": 2320,
+      "word_errors": 37,
+      "word_error_rate": 0.0159,
+      "clips_with_any_difference": 13,
+      "clips_with_3_or_more_word_errors": 2,
+      "flagged": [
+        {
+          "generation_id": "01a21b60-475f-7363-923a-838f2dfe1261",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b61-3f98-74bd-8d09-1da6f0b40262",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b61-c700-72e8-a212-af4e6832d66b",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b63-bd21-7681-83e0-07e7e2112d53",
+          "prompt": "medium",
+          "word_errors": 2,
+          "extra_words": 0,
+          "differences": [
+            "marta -> myrda",
+            "seventeenth -> 17th"
+          ]
+        },
+        {
+          "generation_id": "01a21b65-492e-743b-b6c4-79a4bfd376f7",
+          "prompt": "medium",
+          "word_errors": 2,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th",
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b65-c33b-758c-9d62-9d68db9e5055",
+          "prompt": "medium",
+          "word_errors": 2,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th",
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b66-f280-7053-88c7-fe988ff23c57",
+          "prompt": "long",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "by -> but"
+          ]
+        },
+        {
+          "generation_id": "01a21b67-3dd0-73c8-a0e5-c4d8543717e7",
+          "prompt": "short",
+          "word_errors": 11,
+          "extra_words": 11,
+          "differences": [
+            "(nothing) -> the lamp in the window had been dark for three nights"
+          ]
+        },
+        {
+          "generation_id": "01a21b67-5751-7626-9a37-89797d3d8874",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th"
+          ]
+        },
+        {
+          "generation_id": "01a21b67-d367-75aa-ac1a-8c6c99087626",
+          "prompt": "short",
+          "word_errors": 11,
+          "extra_words": 11,
+          "differences": [
+            "(nothing) -> the lamp in the window had been dark for three nights"
+          ]
+        },
+        {
+          "generation_id": "01a21b67-ecc4-74e8-9c65-9fb65656fbf8",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th"
+          ]
+        },
+        {
+          "generation_id": "01a21b68-69ee-711f-93da-d3d9e8059ac6",
+          "prompt": "medium",
+          "word_errors": 2,
+          "extra_words": 0,
+          "differences": [
+            "seventeenth -> 17th",
+            "wood -> woods"
+          ]
+        },
+        {
+          "generation_id": "01a21b68-ed45-711c-95f4-b71c0534939b",
+          "prompt": "medium",
+          "word_errors": 1,
+          "extra_words": 0,
+          "differences": [
+            "wood -> woods"
+          ]
+        }
+      ]
+    }
+  }
+}

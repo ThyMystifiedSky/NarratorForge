@@ -327,6 +327,36 @@ async fn token_protects_the_api() {
 }
 
 #[tokio::test]
+async fn a_chosen_provider_is_used_and_unknown_ones_are_rejected() {
+    let server = server(None, true).await;
+    let unknown = post(
+        &server,
+        "/api/speech",
+        json!({ "text": "x", "provider": "nope" }),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    for provider in ["voxcpm2-native", "voxcpm2-nanovllm", "voxcpm2-native"] {
+        let body = json!({ "text": "A line.", "provider": provider });
+        let reply = post(&server, "/api/speech", body).await;
+        let id = reply.json()["id"].as_str().unwrap().to_string();
+        let job = wait_for(&server, &id, "succeeded").await;
+        // Switching engines unloads the other one, so each of these is a cold start.
+        assert_eq!(job["result"]["metrics"]["cold_start"], true, "{provider}");
+        let loaded: Vec<_> = get(&server, "/api/providers").await.json()["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["loaded"] == true)
+            .map(|p| p["id"].clone())
+            .collect();
+        assert_eq!(loaded, [json!(provider)]);
+    }
+    server.app.shutdown().await;
+}
+
+#[tokio::test]
 async fn leftover_partial_audio_is_removed_at_startup() {
     let dir = tempfile::tempdir().unwrap();
     let audio = dir.path().join("artifacts/audio");

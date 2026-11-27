@@ -53,11 +53,11 @@ def node() -> list[list[str]]:
     return rows
 
 
-def python() -> list[list[str]]:
-    venv = ROOT / "workers" / "voxcpm" / ".venv"
+def python(project: str) -> list[list[str]]:
+    venv = ROOT / "workers" / project / ".venv"
     exe = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     if not exe.is_file():
-        sys.exit("install the VoxCPM environment first: uv sync in workers/voxcpm")
+        sys.exit(f"install the environment first: workers/{project}")
     return json.loads(subprocess.check_output([str(exe), "-I", "-c", PYTHON_PROBE]))
 
 
@@ -80,7 +80,9 @@ def main() -> None:
         "## Web packages",
         table(["Package", "Version", "License", "Use"], node()),
         "## Python packages (VoxCPM2 worker)",
-        table(["Package", "Version", "License"], python()),
+        table(["Package", "Version", "License"], python("voxcpm")),
+        "## Python packages (Nano-vLLM worker)",
+        table(["Package", "Version", "License"], python("nanovllm")),
     ]
     out.write_text("\n\n".join(sections) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {out}")

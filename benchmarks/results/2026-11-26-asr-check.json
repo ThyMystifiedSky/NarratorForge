@@ -1,0 +1,23 @@
+{
+  "model": "openai/whisper-large-v3-turbo",
+  "reports": {
+    "2026-11-26-rtx5090-native.json": {
+      "provider": "voxcpm2-native",
+      "clips": 15,
+      "reference_words": 580,
+      "word_errors": 0,
+      "word_error_rate": 0.0,
+      "worst_clip_error_rate": 0.0,
+      "worst_clip_heard": ""
+    },
+    "2026-11-26-rtx5090-nanovllm.json": {
+      "provider": "voxcpm2-nanovllm",
+      "clips": 15,
+      "reference_words": 580,
+      "word_errors": 0,
+      "word_error_rate": 0.0,
+      "worst_clip_error_rate": 0.0,
+      "worst_clip_heard": ""
+    }
+  }
+}

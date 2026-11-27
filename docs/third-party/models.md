@@ -16,6 +16,14 @@ pickle-format file; it is checksum-pinned and loaded with `weights_only=True`.
 
 The ZipEnhancer denoiser that VoxCPM can load is disabled and not downloaded.
 
+## Used only by benchmark scripts
+
+| Model | Use | Weights license |
+|---|---|---|
+| [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | `benchmarks/asr_check.py` | MIT (model card) |
+
+Not pinned to a revision; it is not part of the application.
+
 ## Candidates, not integrated (verify before use)
 
 | Model | Intended use | Note |
@@ -29,5 +37,6 @@ The ZipEnhancer denoiser that VoxCPM can load is disabled and not downloaded.
 
 ## Packages whose metadata declares no license
 
-`llvmlite` and `kaldiio` show as "NOT DECLARED" in the generated inventory. Confirm their
+`llvmlite`, `kaldiio` and the newer `torchcodec` in the Nano-vLLM environment show as "NOT
+DECLARED" in the generated inventory. Confirm their
 upstream license files before distributing anything that bundles them.

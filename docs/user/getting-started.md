@@ -6,7 +6,9 @@ audiobooks or produce a book.
 1. Install ([setup](../development/setup.md)) and start the server:
    `narratorforge serve`, then open <http://127.0.0.1:7878>.
 2. **Model manager**: download VoxCPM2 (about 5 GB).
-3. **Speech lab**: enter text and generate. Optionally describe a voice, or set a seed.
+3. **Speech lab**: enter text and generate. Optionally describe a voice, or set a seed. If you
+   built [Nano-vLLM](../development/setup.md) you can pick it as the engine: it is about twice as
+   fast and uses more VRAM.
 4. **Job queue**: watch, cancel or retry work.
 
 ## Cloning a voice from a clip (command line)

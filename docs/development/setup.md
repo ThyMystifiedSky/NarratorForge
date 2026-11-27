@@ -23,6 +23,20 @@ Install Visual Studio Build Tools with the C++ workload (for the MSVC linker), t
 .\target\release\narratorforge.exe serve
 ```
 
+### Nano-vLLM, the faster engine (optional)
+
+Needs Visual Studio 2022 with the C++ toolset and a CUDA 13 toolkit (`CUDA_PATH` set).
+
+```powershell
+.\scripts\build_nanovllm.ps1          # or: .\scripts\setup.ps1 -NanoVllm
+```
+
+It creates `workers\nanovllm\.venv`, compiles `flash-attn` from its source for your GPU
+(tens of minutes the first time) and keeps the wheel in
+`%LOCALAPPDATA%\NarratorForge\build\wheels`, so later runs take seconds. Running `uv sync` or
+`uv run` in that folder can remove `flash-attn`; run the script again. See
+[ADR 0005](../decisions/0005-native-windows-first.md).
+
 ## Linux (not yet verified)
 
 Needs a C toolchain, `pkg-config` and OpenSSL development headers.
@@ -56,7 +70,7 @@ before rebuilding.
 
 ## GPU compatibility
 
-The VoxCPM2 environment pins torch 2.10.0 with the cu128 index. Check any change with:
+The official environment pins torch 2.10.0 (cu128); Nano-vLLM pins torch 2.11.0 (cu130). Check any change with:
 
 ```powershell
 cd workers\voxcpm

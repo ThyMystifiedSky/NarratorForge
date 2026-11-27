@@ -75,7 +75,7 @@ pub struct SpeechSynthesis {
     pub db: Db,
     pub models: ModelStore,
     pub model: &'static ModelSpec,
-    pub provider: Arc<dyn SpeechProvider>,
+    pub providers: Vec<Arc<dyn SpeechProvider>>,
     pub hardware: Arc<GpuMonitor>,
     pub artifacts_dir: PathBuf,
 }
@@ -87,6 +87,10 @@ struct DevicePeak {
 }
 
 impl SpeechSynthesis {
+    fn provider(&self, id: &str) -> Option<&Arc<dyn SpeechProvider>> {
+        self.providers.iter().find(|p| p.descriptor().id == id)
+    }
+
     /// Samples whole-device figures, which include other applications on the GPU.
     async fn watch_device(&self, peak: &mut DevicePeak) {
         loop {
@@ -106,6 +110,15 @@ impl SpeechSynthesis {
         model_dir: &Path,
         partial: &Path,
     ) -> Result<SynthesisOutcome, JobError> {
+        let provider = self
+            .provider(&params.provider)
+            .ok_or_else(|| JobError::fatal(format!("unknown provider {}", params.provider)))?;
+        // This job holds the exclusive GPU slot, so no other engine is mid-request.
+        for other in &self.providers {
+            if other.descriptor().id != params.provider {
+                other.unload().await;
+            }
+        }
         let progress = context.progress_channel();
         let events = context.events().clone();
         let job_id = context.job.id;
@@ -120,8 +133,7 @@ impl SpeechSynthesis {
             }
             Update::Metric { .. } => {}
         };
-        let outcome = self
-            .provider
+        let outcome = provider
             .synthesize(
                 &params.request,
                 model_dir,
@@ -152,11 +164,23 @@ impl JobHandler for SpeechSynthesis {
         JobKind::SpeechSynthesis
     }
 
-    async fn requirements(&self, _job: &Job) -> ResourceRequirements {
-        let vram_mib = if self.provider.is_loaded() {
+    async fn requirements(&self, job: &Job) -> ResourceRequirements {
+        let wanted = job.params["provider"].as_str().unwrap_or_default();
+        let target = self.provider(wanted);
+        // Memory held by the other engine is released before this one loads.
+        let reclaimable: u64 = self
+            .providers
+            .iter()
+            .filter(|p| p.is_loaded() && p.descriptor().id != wanted)
+            .map(|p| p.descriptor().estimated_vram_mib)
+            .sum();
+        let vram_mib = if target.is_some_and(|p| p.is_loaded()) {
             LOADED_HEADROOM_MIB
         } else {
-            self.provider.descriptor().estimated_vram_mib
+            let estimate = target.map_or(0, |p| p.descriptor().estimated_vram_mib);
+            estimate
+                .saturating_sub(reclaimable)
+                .max(LOADED_HEADROOM_MIB)
         };
         ResourceRequirements {
             gpu: true,
@@ -232,6 +256,7 @@ impl JobHandler for SpeechSynthesis {
             "peak_allocated_mib": outcome.report.peak_allocated_mib,
             "peak_reserved_mib": outcome.report.peak_reserved_mib,
             "peak_amplitude": outcome.report.peak_amplitude,
+            "first_audio_seconds": outcome.report.first_audio_seconds,
             "device_used_before_mib": before,
             "device_used_peak_mib": peak.used_mib,
             "device_utilization_peak_percent": peak.utilization_percent,

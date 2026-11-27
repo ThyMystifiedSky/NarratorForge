@@ -59,6 +59,9 @@ Every object has a `type`.
 
 Large data never travels in messages; pass file paths.
 
+Nano-vLLM implements the same two methods. Its `load` also takes `inference_timesteps`. It
+returns no torch memory figures and adds `first_audio_seconds` to a synthesis result.
+
 ## Not covered yet
 
 Remote workers will need an authenticated network transport. Streaming audio and training

@@ -7,7 +7,7 @@ import { Link } from "react-router";
 
 import { JobList } from "@/components/job-list";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Textarea } from "@/components/ui/field";
+import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Badge, Card, Empty, ErrorNote, Loading, PageHeader } from "@/components/ui/layout";
 import { api, type Generation } from "@/lib/api";
 import { speechSchema, type SpeechForm } from "@/lib/speech-schema";
@@ -17,6 +17,10 @@ const Waveform = lazy(() => import("@/components/waveform"));
 
 function GenerationItem({ generation }: { generation: Generation }) {
   const { metrics, request } = generation;
+  const deviceGrowth =
+    metrics.device_used_peak_mib !== null && metrics.device_used_before_mib !== null
+      ? Math.max(0, metrics.device_used_peak_mib - metrics.device_used_before_mib)
+      : null;
   return (
     <li className="space-y-2 py-4">
       <p className="text-sm">{request.text}</p>
@@ -29,8 +33,11 @@ function GenerationItem({ generation }: { generation: Generation }) {
       <p className="text-xs text-muted-foreground tabular-nums">
         {formatTime(generation.created_at)} · {formatDuration(generation.duration_secs)} at{" "}
         {generation.sample_rate / 1000} kHz · generated in {formatDuration(metrics.generate_seconds)}{" "}
-        (RTF {metrics.real_time_factor.toFixed(2)}) · peak VRAM {formatMib(metrics.peak_reserved_mib)}{" "}
-        · {metrics.dtype} · seed {request.seed}
+        (RTF {metrics.real_time_factor.toFixed(2)}) ·{" "}
+        {metrics.peak_reserved_mib !== null
+          ? `peak VRAM ${formatMib(metrics.peak_reserved_mib)}`
+          : `VRAM growth ${formatMib(deviceGrowth)}`}{" "}
+        · {generation.provider} · {metrics.dtype} · seed {request.seed}
         {metrics.cold_start && " · cold start"}
       </p>
     </li>
@@ -43,12 +50,14 @@ export default function SpeechPage() {
   const models = useQuery({ queryKey: ["models"], queryFn: api.models });
   const jobs = useQuery({ queryKey: ["jobs"], queryFn: api.jobs });
   const generations = useQuery({ queryKey: ["generations"], queryFn: api.generations });
-  const provider = providers.data?.[0];
+  const available = (providers.data ?? []).filter((p) => p.available);
+  // Only warn when nothing at all can generate.
+  const provider = available.length ? undefined : providers.data?.[0];
   const installed = models.data?.[0]?.installed;
 
   const form = useForm<SpeechForm>({
     resolver: zodResolver(speechSchema),
-    defaultValues: { text: "", voice_description: "", seed: "" },
+    defaultValues: { provider: "", text: "", voice_description: "", seed: "" },
   });
   const submit = useMutation({
     mutationFn: (values: SpeechForm) =>
@@ -56,6 +65,7 @@ export default function SpeechPage() {
         text: values.text,
         voice_description: values.voice_description || undefined,
         seed: values.seed ? Number(values.seed) : undefined,
+        provider: values.provider || undefined,
       }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["jobs"] }),
   });
@@ -74,7 +84,7 @@ export default function SpeechPage() {
       <div className="grid gap-4 xl:grid-cols-5">
         <div className="space-y-4 xl:col-span-2">
           <Card title="New generation">
-            {provider && !provider.available && (
+            {provider && (
               <p role="alert" className="mb-3 text-sm text-warning">
                 {provider.unavailable_reason}
               </p>
@@ -90,6 +100,19 @@ export default function SpeechPage() {
               noValidate
               onSubmit={form.handleSubmit((values) => submit.mutate(values))}
             >
+              {available.length > 1 && (
+                <Field label="Engine" hint="The official runtime is the reference for quality.">
+                  {(a11y) => (
+                    <Select {...a11y} {...form.register("provider")}>
+                      {available.map((option, index) => (
+                        <option key={option.id} value={index === 0 ? "" : option.id}>
+                          {option.display_name}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+              )}
               <Field label="Text" error={errors.text?.message}>
                 {(a11y) => <Textarea {...a11y} {...form.register("text")} />}
               </Field>

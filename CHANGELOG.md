@@ -12,3 +12,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 - REST API, server-sent events, token authentication for network access.
 - React web UI: dashboard, speech lab, model manager, jobs, hardware, settings.
 - `doctor`, `models`, `synth`, `bench` and `serve` commands.
+- Nano-vLLM engine on native Windows, with `flash-attn` compiled from source, selectable per
+  request.
+- Benchmarks for batching, LoRA format compatibility and transcription accuracy.

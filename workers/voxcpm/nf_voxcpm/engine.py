@@ -8,8 +8,7 @@ import time
 from typing import Any
 
 from nf_worker import Context, WorkerFailure
-
-from .request import parse_synthesis
+from nf_worker.speech import parse_synthesis
 
 MIB = 1024 * 1024
 OOM_ADVICE = (

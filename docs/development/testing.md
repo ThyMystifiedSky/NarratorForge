@@ -23,6 +23,10 @@ guards, and the synthesis pipeline end to end with a stand-in worker.
 Run it after changing the worker, the protocol runtime or any GPU dependency. The stand-in
 workers do not import NumPy or PyTorch, so they cannot catch that class of failure.
 
+The Nano-vLLM worker tests run with the already built environment
+(`.venv\Scripts\python.exe -m pytest`), because `uv run` could drop the compiled extension.
+Real-GPU checks for it are in [benchmarking](benchmarking.md).
+
 ## Not covered
 
 Model download against the real network, browser end-to-end tests, GPU tests in CI, and

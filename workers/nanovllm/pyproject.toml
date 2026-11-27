@@ -1,0 +1,48 @@
+[project]
+name = "nf-nanovllm"
+version = "0.1.0"
+description = "NarratorForge worker for the Nano-vLLM VoxCPM engine"
+requires-python = ">=3.11,<3.12"
+# flash-attn is not listed: it is compiled from source by scripts/build_nanovllm.ps1.
+# CUDA 13 builds of PyTorch are used so that it compiles against a CUDA 13.x toolkit.
+dependencies = [
+    "nf-worker",
+    "nano-vllm-voxcpm",
+    "torch==2.11.0",
+    "torchaudio==2.11.0",
+    "einops",
+    "soundfile>=0.13.1",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["nf_nanovllm"]
+
+[tool.uv.sources]
+nf-worker = { path = "../common", editable = true }
+# Not the PyPI 2.0.5 release: its LoRA path crashes with Triton below 3.5, which Windows is
+# held to. The fix is upstream commit c5fdd54, included here.
+nano-vllm-voxcpm = { git = "https://github.com/a710128/nanovllm-voxcpm", rev = "b839543f66a2d3f46550d551da266d9efbe612ac" }
+torch = { index = "pytorch-cu130" }
+torchaudio = { index = "pytorch-cu130" }
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.uv]
+environments = ["sys_platform == 'win32'"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.14"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

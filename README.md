@@ -12,14 +12,16 @@ a book. See [what works](#what-works-today).
 | Area | State |
 |---|---|
 | VoxCPM2 2B speech, unquantized BF16, 48 kHz | Verified on Windows 11 with an RTX 5090, about real-time speed |
+| Word accuracy | Occasionally repeats or invents words on short sentences; not yet caught automatically |
 | Voice design from a description | Verified to generate (quality not evaluated) |
 | Conditioning on a reference clip (CLI only, consent required) | Verified to generate (similarity not measured) |
 | Pinned model download with checksums, Hugging Face cache reuse | Download verified; cache reuse unit-tested |
 | Persistent jobs: priorities, dependencies, cancel, retry, crash recovery | Tested |
 | GPU/host monitoring and VRAM-aware dispatch | Working on one NVIDIA GPU |
 | REST API, live events, web UI, CLI | Working |
+| Nano-vLLM engine, about twice as fast (opt-in, built from source) | Working on Windows with an RTX 5090 |
 | Audiobook/ebook import, datasets, training, characters, production | **Not built** |
-| Nano-vLLM acceleration, desktop app, Docker | **Not built** |
+| Desktop app, Docker | **Not built** |
 
 Details and caveats: [known limitations](docs/development/limitations.md).
 
@@ -29,7 +31,7 @@ Requires Rust, Node 22.12+, [uv](https://docs.astral.sh/uv/), Python, and an NVI
 See [setup](docs/development/setup.md) for versions and other platforms.
 
 ```powershell
-.\scripts\setup.ps1                                   # dependencies, web UI, release build
+.\scripts\setup.ps1                                   # add -NanoVllm for the faster engine
 .\target\release\narratorforge.exe doctor             # check the machine
 .\target\release\narratorforge.exe models download    # about 5 GB, checksum verified
 .\target\release\narratorforge.exe serve              # http://127.0.0.1:7878

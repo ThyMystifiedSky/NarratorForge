@@ -13,6 +13,10 @@ Principal components:
 | VoxCPM (runtime and VoxCPM2 weights) | OpenBMB | Apache-2.0 |
 | PyTorch, torchaudio, torchcodec | PyTorch contributors | BSD-style |
 | Transformers | Hugging Face | Apache-2.0 |
+| Nano-vLLM-VoxCPM | Guoyang Zeng | MIT |
+| FlashAttention (compiled locally, not distributed) | Tri Dao and contributors | BSD-3-Clause |
+| CUTLASS (build time) | NVIDIA | BSD-3-Clause |
+| Triton (triton-windows) | OpenAI and contributors | MIT |
 | Axum, Tokio, Tower | Tokio contributors | MIT |
 | SQLx | LaunchBadge and contributors | MIT or Apache-2.0 |
 | SQLite (bundled by libsqlite3-sys) | SQLite authors | Public domain |

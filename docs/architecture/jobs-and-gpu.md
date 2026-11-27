@@ -29,7 +29,9 @@ Every transition is recorded in `job_transitions`.
 
 - One GPU job at a time; up to two CPU jobs alongside.
 - Before a GPU job starts, free VRAM on GPU 0 must cover the estimate plus a safety margin
-  (default 1024 MiB). VoxCPM2 asks for 9216 MiB cold and 1024 MiB when already loaded.
+  (default 1024 MiB). The official runtime asks for 9216 MiB cold, Nano-vLLM for 13312 MiB,
+  either for 1024 MiB when already loaded.
+- A job for one engine unloads the other inside its GPU slot.
 - A job that does not fit stays queued with an explanation and spends no attempt. Later GPU
   jobs do not overtake it.
 - NarratorForge never terminates processes it did not start.
