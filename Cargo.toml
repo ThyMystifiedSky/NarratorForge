@@ -9,6 +9,8 @@ rust-version = "1.97"
 publish = false
 
 [workspace.dependencies]
+nf-audio = { path = "crates/audio" }
+nf-books = { path = "crates/books" }
 nf-core = { path = "crates/core" }
 nf-database = { path = "crates/database" }
 nf-hardware = { path = "crates/hardware" }
@@ -29,6 +31,7 @@ hound = "3.5"
 nvml-wrapper = "0.13"
 process-wrap = { version = "11", features = ["tokio1"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream"] }
+scraper = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -47,6 +50,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1.29", features = ["serde", "v7"] }
 which = "8"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+roxmltree = "0.21"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
