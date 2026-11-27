@@ -23,6 +23,15 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `GET /generations/{id}/audio` | WAV, with range requests |
 | `GET /settings`, `PUT /settings` | Runtime settings |
 | `GET /events` | Server-sent events |
+| `GET /library/roots` | Folders the API may import from |
+| `GET /library/browse?path=` | Folders and importable files inside a root |
+| `POST /library/import` `{kind, path, copy?, title?}` | Queue an `audio` or `book` import |
+| `GET /library/recordings`, `GET /library/recordings/{id}` | Audiobooks; files and chapters |
+| `PUT /library/recordings/{id}/book` `{book_id}` | Link or unlink an ebook |
+| `DELETE /library/recordings/{id}` | Remove from the library; originals stay |
+| `GET /library/books`, `GET /library/books/{id}` | Ebooks and their sections |
+| `GET /library/books/{id}/chapters/{n}` | One section's text |
+| `DELETE /library/books/{id}` | Remove from the library; the original stays |
 
 ## `POST /speech`
 

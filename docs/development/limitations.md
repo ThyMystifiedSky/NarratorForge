@@ -1,9 +1,14 @@
 # Known limitations
 
 ## Not built
-Audiobook and ebook ingestion, transcription of recordings, alignment, datasets, training, series,
+Transcription of recordings, alignment, datasets, training, series,
 narrators, characters, LLM integration, production, quality assurance, export, desktop app,
 Docker, Unraid, remote and multi-GPU workers.
+
+## Library
+- Tested with generated tones and small books, **not with a real audiobook collection**.
+- No full decode check, no cover art, no VTT/SRT, no front-matter detection, no editing of
+  metadata after import.
 
 ## Speech
 - **Both engines sometimes repeat or invent words.** The word check catches phrases that were

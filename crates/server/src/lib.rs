@@ -5,6 +5,7 @@ mod api;
 mod app;
 mod error;
 mod handlers;
+mod library;
 mod security;
 
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 
 pub use app::{App, AppError, AppOptions, ProviderStatus, SpeechInput};
+pub use library::ImportParams;
 
 /// Serves the API and web UI until `shutdown` resolves, then stops background work.
 pub async fn serve(
@@ -30,6 +32,13 @@ pub async fn serve(
         .await;
     app.shutdown().await;
     result
+}
+
+/// Where FFmpeg was found, including installs not yet on this process's `PATH`.
+pub fn ffmpeg_location() -> Option<std::path::PathBuf> {
+    nf_audio::Ffmpeg::locate()
+        .ok()
+        .map(|f| f.ffmpeg_path().to_path_buf())
 }
 
 /// Whether the Nano-vLLM environment, including its compiled extension, is installed.

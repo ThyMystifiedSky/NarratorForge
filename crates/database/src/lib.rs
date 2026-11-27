@@ -2,6 +2,7 @@
 
 mod generations;
 mod jobs;
+mod library;
 mod settings;
 
 use std::path::Path;
@@ -12,6 +13,9 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 
 pub use generations::{Generation, GenerationStats};
 pub use jobs::{JobTransition, NewJob, TransitionData};
+pub use library::{
+    BookChapter, LibraryBook, LibraryStats, Recording, RecordingChapter, RecordingFile,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {

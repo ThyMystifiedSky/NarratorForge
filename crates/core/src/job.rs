@@ -46,6 +46,8 @@ string_enum!(
         SpeechSynthesis => "speech_synthesis",
         ModelDownload => "model_download",
         ModelVerify => "model_verify",
+        AudioImport => "audio_import",
+        BookImport => "book_import",
     }
 );
 

@@ -17,7 +17,12 @@ the network, malformed or malicious input, and untrusted model files.
 - Workers are started with a fixed program and arguments, never through a shell, with tokens
   removed from their environment.
 - Worker output is size-limited and stripped of control characters.
-- Clients never supply file paths. Audio is served only from recorded artifact paths.
+- The only client-supplied paths are for browsing and importing, and they must resolve inside
+  a configured library folder. One message covers "missing" and "not allowed".
+- Audio is served only from recorded artifact paths.
+- FFmpeg is limited to local files (`-protocol_whitelist file`) and known containers, so a
+  crafted file cannot make it fetch a URL. Ebooks are read in memory with size limits; XML
+  DTDs are refused.
 - The Nano-vLLM build runs upstream build code (`flash-attn`'s `setup.py`) from a pinned commit.
 - Models are pinned by SHA-256; repository Python code is not executed; pickle files are
   loaded with `weights_only=True`.
@@ -28,8 +33,8 @@ the network, malformed or malicious input, and untrusted model files.
 
 TLS (put a reverse proxy in front for anything beyond a trusted network), user accounts,
 login rate limiting beyond a short delay, session expiry (sessions end with the process),
-encrypted credential storage (no provider credentials exist yet), upload validation and
-archive extraction safeguards (no uploads or archives exist yet). Third-party Python
+encrypted credential storage (no provider credentials exist yet), upload validation (there
+are no uploads). Third-party Python
 packages may have their own network behaviour; the worker sets Hugging Face offline mode but
 is not sandboxed.
 

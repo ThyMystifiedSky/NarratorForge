@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::handlers::{
     ModelDownload, ModelVerify, SpeechSynthesis, SynthesisParams, VerificationPlan,
 };
+use crate::library::{AudioImport, BookImport, ImportParams, within};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -173,6 +174,14 @@ impl App {
             Arc::new(probe),
             vec![
                 Arc::new(synthesis),
+                Arc::new(AudioImport {
+                    db: db.clone(),
+                    library_dir: config.library_dir(),
+                }),
+                Arc::new(BookImport {
+                    db: db.clone(),
+                    library_dir: config.library_dir(),
+                }),
                 Arc::new(ModelDownload {
                     store: models.clone(),
                     models: specs.clone(),
@@ -325,6 +334,48 @@ impl App {
             ..NewJob::new(JobKind::SpeechSynthesis, params)
         };
         Ok(self.scheduler.submit(job).await?)
+    }
+
+    /// Queues an import. `restricted` limits it to the configured library folders, which is
+    /// required for anything arriving over HTTP.
+    pub async fn submit_import(
+        &self,
+        kind: JobKind,
+        mut params: ImportParams,
+        restricted: bool,
+    ) -> Result<Job, AppError> {
+        let missing = || AppError::Invalid("that path does not exist or is not allowed".into());
+        if restricted {
+            // One message for both cases, so the API cannot be used to probe the filesystem.
+            params.path = within(&params.path, &self.config.library_roots).ok_or_else(missing)?;
+            params.allowed_roots = Some(self.config.library_roots.clone());
+        } else {
+            params.path = std::fs::canonicalize(&params.path).map_err(|_| missing())?;
+            params.allowed_roots = None;
+        }
+        params.title = params
+            .title
+            .map(|t| {
+                t.trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(300)
+                    .collect()
+            })
+            .filter(|t: &String| !t.is_empty());
+        let params = serde_json::to_value(params).map_err(|e| AppError::Invalid(e.to_string()))?;
+        Ok(self.scheduler.submit(NewJob::new(kind, params)).await?)
+    }
+
+    /// Removes an item from the library. Managed copies are deleted; originals never are.
+    pub async fn remove_managed_copy(&self, id: Uuid) {
+        // The folder name is a parsed UUID, so it cannot point anywhere else.
+        let dir = self.config.library_dir().join(id.to_string());
+        if dir.is_dir()
+            && let Err(error) = tokio::fs::remove_dir_all(&dir).await
+        {
+            tracing::warn!(%error, "could not delete a managed copy");
+        }
     }
 
     pub async fn submit_model_job(&self, kind: JobKind, model_id: &str) -> Result<Job, AppError> {

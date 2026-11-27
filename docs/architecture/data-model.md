@@ -11,6 +11,9 @@ milliseconds, identifiers UUIDv7 text.
 | `job_transitions` | State history |
 | `generations` | Request, model revision, artifact path, audio properties, metrics, word check |
 
-Series, books, recordings, samples, characters, datasets and experiments have no tables yet.
+| `recordings`, `recording_files`, `recording_chapters` | Imported audiobooks |
+| `books`, `book_chapters` | Imported ebooks and their text |
+
+Series, samples, characters, datasets and experiments have no tables yet.
 They arrive as new migrations with their features. The intended sample fields are in
 [planned designs](planned.md).

@@ -37,6 +37,7 @@ const provider = {
 
 const responses: Record<string, unknown> = {
   "/api/dashboard": {
+    library: { recordings: 0, total_duration_secs: 0, books: 0 },
     generations: { count: 0, total_duration_secs: 0 },
     job_counts: { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0 },
     recent_jobs: [],
@@ -69,6 +70,9 @@ const responses: Record<string, unknown> = {
   },
   "/api/models": { models: [model] },
   "/api/jobs?limit=100": { jobs: [] },
+  "/api/library/roots": { roots: ["D:\\Audio"], config_file: "config.toml" },
+  "/api/library/recordings": { recordings: [] },
+  "/api/library/books": { books: [] },
   "/api/generations?limit=25": { generations: [] },
 };
 
@@ -147,6 +151,39 @@ describe("application", () => {
     );
     renderAt("/models");
     expect(await screen.findByText("disk is on fire")).toBeTruthy();
+  });
+});
+
+describe("library", () => {
+  it("browses a library folder and imports a file", async () => {
+    const fetchMock = mockApi((url, init) => {
+      if (url.startsWith("/api/library/browse")) {
+        return Response.json({
+          entries: [{ name: "a.m4b", path: "D:\\Audio\\a.m4b", kind: "audio", size_bytes: 2048 }],
+        });
+      }
+      return init?.method === "POST" ? Response.json({ id: "1" }, { status: 202 }) : undefined;
+    });
+    const { container } = renderAt("/library");
+    fireEvent.click(await screen.findByRole("button", { name: /Audio/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Import: a.m4b" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+        kind: "audio",
+        path: "D:\\Audio\\a.m4b",
+        copy: false,
+      });
+    });
+    expect(await violations(container)).toEqual([]);
+  });
+
+  it("explains how to add folders when there are none", async () => {
+    mockApi((url) =>
+      url === "/api/library/roots" ? Response.json({ roots: [], config_file: "C:/x/config.toml" }) : undefined,
+    );
+    renderAt("/library");
+    expect(await screen.findByText("C:/x/config.toml")).toBeTruthy();
   });
 });
 

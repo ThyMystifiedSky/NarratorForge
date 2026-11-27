@@ -10,6 +10,9 @@ workspace = true
 
 [dependencies]
 nf-core.workspace = true
+nf-audio.workspace = true
+nf-books.workspace = true
+sha2.workspace = true
 nf-database.workspace = true
 nf-hardware.workspace = true
 nf-workers.workspace = true

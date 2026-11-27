@@ -16,6 +16,8 @@
 
 | Path | Responsibility |
 |---|---|
+| `crates/audio` | FFmpeg and FFprobe: inspection and decoding |
+| `crates/books` | EPUB and text parsing |
 | `crates/core` | Domain types, job state machine, configuration, events |
 | `crates/database` | SQLx, migrations, jobs, settings, generations |
 | `crates/hardware` | NVML, host and tool discovery |
@@ -30,7 +32,7 @@
 | `workers/voxcpm` | VoxCPM2 environment and engine |
 | `contracts` | Protocol specification and shared fixtures |
 
-Crates for audio, books, datasets and characters will be added when there is code for them.
+Crates for datasets and characters will be added when there is code for them.
 
 ## Rules
 
@@ -50,6 +52,7 @@ application exists yet** ([ADR 0006](../decisions/0006-desktop-later.md)).
 ```
 <data>/narratorforge.db   narratorforge.lock   config.toml (optional)
 <data>/artifacts/audio/<generation id>.wav
+<data>/library/<item id>/...      copies, only when requested
 <data>/models/<org--repo>/<revision>/...
 ```
 
@@ -57,6 +60,6 @@ One process may use a data directory at a time, enforced by the lock file.
 
 ## Related
 
-[API](api.md) · [jobs and GPU](jobs-and-gpu.md) · [providers and models](providers.md) ·
+[API](api.md) · [library](library.md) · [jobs and GPU](jobs-and-gpu.md) · [providers and models](providers.md) ·
 [data model](data-model.md) · [security](security.md) · [planned designs](planned.md) ·
 [worker protocol](../../contracts/worker-protocol.md)

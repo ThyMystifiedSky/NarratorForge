@@ -40,6 +40,8 @@ struct ConfigFile {
     web_dir: Option<PathBuf>,
     #[serde(default)]
     allowed_hosts: Vec<String>,
+    #[serde(default)]
+    library_roots: Vec<PathBuf>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -50,6 +52,7 @@ pub struct ConfigOverrides {
     pub workers_dir: Option<PathBuf>,
     pub web_dir: Option<PathBuf>,
     pub api_token: Option<String>,
+    pub library_roots: Vec<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -61,6 +64,8 @@ pub struct AppConfig {
     pub bind: SocketAddr,
     /// Extra `Host` header names accepted besides loopback names and the bind address.
     pub allowed_hosts: Vec<String>,
+    /// The only folders the HTTP API may browse and import from. Not changeable over HTTP.
+    pub library_roots: Vec<PathBuf>,
     /// Never serialized or logged.
     pub api_token: Option<String>,
 }
@@ -74,6 +79,7 @@ impl std::fmt::Debug for AppConfig {
             .field("web_dir", &self.web_dir)
             .field("bind", &self.bind)
             .field("allowed_hosts", &self.allowed_hosts)
+            .field("library_roots", &self.library_roots)
             .field("api_token", &self.api_token.as_ref().map(|_| "<redacted>"))
             .finish()
     }
@@ -112,6 +118,11 @@ impl AppConfig {
                 .or(file.bind)
                 .unwrap_or_else(|| SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_PORT)),
             allowed_hosts: file.allowed_hosts,
+            library_roots: file
+                .library_roots
+                .into_iter()
+                .chain(overrides.library_roots)
+                .collect(),
             api_token: overrides.api_token.filter(|t| !t.is_empty()),
             data_dir,
         };
@@ -133,6 +144,11 @@ impl AppConfig {
 
     pub fn database_path(&self) -> PathBuf {
         self.data_dir.join("narratorforge.db")
+    }
+
+    /// Managed copies of imported files.
+    pub fn library_dir(&self) -> PathBuf {
+        self.data_dir.join("library")
     }
 
     pub fn artifacts_dir(&self) -> PathBuf {

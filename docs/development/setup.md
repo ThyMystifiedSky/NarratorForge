@@ -10,7 +10,9 @@
 | Python on PATH | 3.11+ (used by Rust tests) |
 | NVIDIA driver | one supporting CUDA 12.8 or newer |
 
-FFmpeg is not needed yet. A CUDA toolkit is not needed; PyTorch wheels bundle the runtime.
+FFmpeg and FFprobe are needed to import audio (`winget install Gyan.FFmpeg` on Windows,
+or your distribution's package). They are found through `NARRATORFORGE_FFMPEG_DIR`, `PATH`
+or winget's folder. A CUDA toolkit is not needed; PyTorch wheels bundle the runtime.
 
 ## Windows (verified)
 
@@ -22,6 +24,11 @@ Install Visual Studio Build Tools with the C++ workload (for the MSVC linker), t
 .\target\release\narratorforge.exe models download
 .\target\release\narratorforge.exe serve
 ```
+
+### Library folders
+
+To import through the web UI, list your folders in `config.toml` in the data directory
+(`narratorforge doctor` shows it); see `configs/config.example.toml`. Restart afterwards.
 
 ### Word checks
 

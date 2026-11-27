@@ -15,5 +15,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 - Nano-vLLM engine on native Windows, with `flash-attn` compiled from source, selectable per
   request.
 - Benchmarks for batching, LoRA format compatibility and transcription accuracy.
+- Audiobook and ebook import with a library page, restricted to configured folders.
 - Generated speech is checked by transcription and regenerated, within a limit, when words
   were added or lost.

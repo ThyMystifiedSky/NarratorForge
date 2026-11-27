@@ -20,7 +20,8 @@ a book. See [what works](#what-works-today).
 | GPU/host monitoring and VRAM-aware dispatch | Working on one NVIDIA GPU |
 | REST API, live events, web UI, CLI | Working |
 | Nano-vLLM engine, about twice as fast (opt-in, built from source) | Working on Windows with an RTX 5090 |
-| Audiobook/ebook import, datasets, training, characters, production | **Not built** |
+| Audiobook and EPUB import with chapters, metadata, duplicate detection | Tested with generated fixtures; not yet with a real library |
+| Datasets, training, characters, production | **Not built** |
 | Desktop app, Docker | **Not built** |
 
 Details and caveats: [known limitations](docs/development/limitations.md).

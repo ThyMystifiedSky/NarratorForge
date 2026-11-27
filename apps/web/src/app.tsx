@@ -14,12 +14,14 @@ import { navigation, type NavItem } from "@/navigation";
 import DashboardPage from "@/pages/dashboard";
 import HardwarePage from "@/pages/hardware";
 import JobsPage from "@/pages/jobs";
+import LibraryPage from "@/pages/library";
 import ModelsPage from "@/pages/models";
 import SettingsPage from "@/pages/settings";
 import SpeechPage from "@/pages/speech";
 
 const pages: Record<string, () => React.JSX.Element> = {
   "/": DashboardPage,
+  "/library": LibraryPage,
   "/models": ModelsPage,
   "/speech": SpeechPage,
   "/jobs": JobsPage,

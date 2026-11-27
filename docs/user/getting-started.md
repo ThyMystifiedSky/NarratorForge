@@ -21,6 +21,18 @@ audiobooks or produce a book.
 
 A checked clip can still sound wrong: tone, pacing and pronunciation are not judged.
 
+## Adding your audiobooks
+
+Only add recordings and books you have the rights to use.
+
+1. Either list your folders under `library_roots` in `config.toml` and use **Audiobook
+   library** in the web UI, or run `narratorforge import audio <file or folder>` and
+   `narratorforge import book <file.epub>` with the server stopped.
+2. Link each audiobook to its ebook in the library.
+
+Importing records and checks the files. Transcribing and aligning them, which training needs,
+is not built yet.
+
 ## Cloning a voice from a clip (command line)
 
 Only with recordings you have the rights to and the speaker's consent.

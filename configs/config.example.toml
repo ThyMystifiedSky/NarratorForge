@@ -9,3 +9,6 @@
 
 # Extra Host header names to accept when no token is configured.
 # allowed_hosts = []
+
+# Folders the web UI may browse and import from. Nothing else is reachable over HTTP.
+# library_roots = ["D:/Audiobooks", "D:/Ebooks"]

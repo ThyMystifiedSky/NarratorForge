@@ -16,7 +16,7 @@ export default function ModelsPage() {
   const download = useMutation({ mutationFn: api.downloadModel, onSettled: refresh });
   const verify = useMutation({ mutationFn: api.verifyModel, onSettled: refresh });
   const unload = useMutation({ mutationFn: api.unload, onSettled: refresh });
-  const modelJobs = (jobs.data ?? []).filter((j) => j.kind !== "speech_synthesis");
+  const modelJobs = (jobs.data ?? []).filter((j) => j.kind === "model_download" || j.kind === "model_verify");
   const busy = modelJobs.some((j) => j.status === "queued" || j.status === "running");
 
   return (

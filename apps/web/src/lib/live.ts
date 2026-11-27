@@ -14,7 +14,7 @@ export function useLiveEvents(): boolean {
       // Progress events arrive quickly; refetch at most a few times per second.
       pending ??= setTimeout(() => {
         pending = undefined;
-        for (const key of ["jobs", "job", "dashboard", "generations", "models", "providers"]) {
+        for (const key of ["jobs", "job", "dashboard", "generations", "models", "providers", "library"]) {
           void client.invalidateQueries({ queryKey: [key] });
         }
       }, 300);

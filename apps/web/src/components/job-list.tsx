@@ -20,6 +20,8 @@ const kindLabel: Record<Job["kind"], string> = {
   speech_synthesis: "Speech generation",
   model_download: "Model download",
   model_verify: "Model verification",
+  audio_import: "Audiobook import",
+  book_import: "Ebook import",
 };
 
 function History({ id }: { id: string }) {
@@ -48,7 +50,7 @@ function JobRow({ job }: { job: Job }) {
   const retryable = ["failed", "cancelled", "interrupted"].includes(job.status);
   const elapsed =
     job.started_at && job.finished_at ? formatDuration((job.finished_at - job.started_at) / 1000) : null;
-  const text = job.params.request?.text;
+  const text = job.params.request?.text ?? job.params.path?.replace(/^\\\\\?\\/, "");
 
   return (
     <li className="py-3">

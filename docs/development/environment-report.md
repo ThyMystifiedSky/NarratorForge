@@ -23,9 +23,14 @@ git 2.45.1 · rustup with Rust 1.97, 1.98 and 1.99 · Node 26.13.0, npm 11.20.0 
 Python 3.12.10 · CUDA toolkit 13.2 (not required by the PyTorch wheels) · Visual Studio 2022
 Build Tools · Ollama 0.40.15 with `qwen3.8:27b` · GitHub CLI.
 
+## Installed later
+
+FFmpeg 9.1 (Gyan full build, GPL-3.0) through winget, with the owner's approval, on
+2026-11-27.
+
 ## Not present
 
-FFmpeg and FFprobe (needed from phase 3) · Docker · a general-purpose WSL2 distribution (only
+Docker · a general-purpose WSL2 distribution (only
 `salad-enterprise-linux`, which belongs to another application) · llama.cpp server.
 
 ## Model caches

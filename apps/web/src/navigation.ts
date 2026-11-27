@@ -27,12 +27,7 @@ export interface NavItem {
 
 export const navigation: NavItem[] = [
   { path: "/", label: "Dashboard", icon: LayoutDashboard },
-  {
-    path: "/library",
-    label: "Audiobook library",
-    icon: Library,
-    planned: { phase: 3, summary: "Import authorized audiobooks and ebooks without altering the originals." },
-  },
+  { path: "/library", label: "Audiobook library", icon: Library },
   {
     path: "/series",
     label: "Book series",

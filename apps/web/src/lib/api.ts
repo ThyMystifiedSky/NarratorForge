@@ -10,9 +10,9 @@ export type JobStatus =
 
 export interface Job {
   id: string;
-  kind: "speech_synthesis" | "model_download" | "model_verify";
+  kind: "speech_synthesis" | "model_download" | "model_verify" | "audio_import" | "book_import";
   status: JobStatus;
-  params: { request?: { text: string } } & Record<string, unknown>;
+  params: { request?: { text: string }; path?: string } & Record<string, unknown>;
   error: string | null;
   progress: number;
   message: string | null;
@@ -112,7 +112,44 @@ export interface TranscriberStatus {
   loaded: boolean;
 }
 
+export interface Recording {
+  id: string;
+  title: string;
+  author: string | null;
+  narrator: string | null;
+  duration_secs: number;
+  size_bytes: number;
+  managed: boolean;
+  book_id: string | null;
+  imported_at: number;
+}
+
+export interface RecordingChapter {
+  position: number;
+  file_position: number;
+  title: string | null;
+  start_secs: number;
+  end_secs: number;
+}
+
+export interface LibraryBook {
+  id: string;
+  title: string;
+  authors: string[];
+  language: string | null;
+  words: number;
+  chapter_count: number;
+}
+
+export interface BrowseEntry {
+  name: string;
+  path: string;
+  kind: "directory" | "audio" | "book";
+  size_bytes: number | null;
+}
+
 export interface Dashboard {
+  library: { recordings: number; total_duration_secs: number; books: number };
   generations: { count: number; total_duration_secs: number };
   job_counts: Record<JobStatus, number>;
   recent_jobs: Job[];
@@ -231,5 +268,26 @@ export const api = {
   settings: () => request<RuntimeSettings>("/settings"),
   saveSettings: (settings: RuntimeSettings) =>
     request<RuntimeSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),
+  libraryRoots: () => request<{ roots: string[]; config_file: string }>("/library/roots"),
+  browse: (path: string) =>
+    request<{ entries: BrowseEntry[] }>(`/library/browse?path=${encodeURIComponent(path)}`).then(
+      (r) => r.entries,
+    ),
+  importItem: (item: { kind: "audio" | "book"; path: string; copy: boolean }) =>
+    post<Job>("/library/import", item),
+  recordings: () =>
+    request<{ recordings: Recording[] }>("/library/recordings").then((r) => r.recordings),
+  recording: (id: string) =>
+    request<{ recording: Recording; chapters: RecordingChapter[] }>(`/library/recordings/${id}`),
+  linkBook: (id: string, bookId: string | null) =>
+    request<{ ok: boolean }>(`/library/recordings/${id}/book`, {
+      method: "PUT",
+      body: JSON.stringify({ book_id: bookId }),
+    }),
+  deleteRecording: (id: string) =>
+    request<{ ok: boolean }>(`/library/recordings/${id}`, { method: "DELETE" }),
+  books: () => request<{ books: LibraryBook[] }>("/library/books").then((r) => r.books),
+  deleteBook: (id: string) =>
+    request<{ ok: boolean }>(`/library/books/${id}`, { method: "DELETE" }),
   login: (token: string) => post<{ ok: boolean }>("/session", { token }),
 };

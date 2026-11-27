@@ -37,6 +37,9 @@ struct Paths {
     workers_dir: Option<PathBuf>,
     #[arg(long, global = true, env = "NARRATORFORGE_WEB_DIR")]
     web_dir: Option<PathBuf>,
+    /// A folder the web UI may import from. Repeatable; adds to `library_roots` in config.toml.
+    #[arg(long = "library-root", global = true)]
+    library_roots: Vec<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -52,10 +55,29 @@ enum Command {
     /// Manage pinned models.
     #[command(subcommand)]
     Models(ModelsCommand),
+    /// Add an audiobook (a file or a folder of tracks) or an ebook to the library.
+    #[command(subcommand)]
+    Import(ImportCommand),
     /// Generate speech with VoxCPM2.
     Synth(SynthArgs),
     /// Measure load time, memory and generation speed.
     Bench(bench::BenchArgs),
+}
+
+#[derive(Subcommand)]
+enum ImportCommand {
+    Audio(ImportArgs),
+    Book(ImportArgs),
+}
+
+#[derive(Args)]
+struct ImportArgs {
+    path: PathBuf,
+    /// Copy into the NarratorForge library rather than referencing the original.
+    #[arg(long)]
+    copy: bool,
+    #[arg(long)]
+    title: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -123,6 +145,7 @@ async fn main() -> anyhow::Result<()> {
         models_dir: cli.paths.models_dir.clone(),
         workers_dir: cli.paths.workers_dir.clone(),
         web_dir: cli.paths.web_dir.clone(),
+        library_roots: cli.paths.library_roots.clone(),
         bind,
         // Environment only: command lines are visible to other processes.
         api_token: std::env::var("NARRATORFORGE_API_TOKEN").ok(),
@@ -132,6 +155,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Serve { bind } => serve(AppConfig::load(overrides(bind))?).await,
         Command::Doctor => doctor(AppConfig::load(overrides(None))?).await,
         Command::Models(command) => models(AppConfig::load(overrides(None))?, command).await,
+        Command::Import(command) => import(AppConfig::load(overrides(None))?, command).await,
         Command::Synth(args) => synth(AppConfig::load(overrides(None))?, args).await,
         Command::Bench(args) => bench::run(AppConfig::load(overrides(None))?, args).await,
     }
@@ -231,6 +255,8 @@ async fn doctor(config: AppConfig) -> anyhow::Result<()> {
         "gpu": nf_hardware::GpuMonitor::new().snapshot(),
         "host": nf_hardware::host_info(&volume),
         "tools": nf_hardware::tool_report(),
+        "ffmpeg": nf_server::ffmpeg_location(),
+        "library_roots": config.library_roots,
         "data_dir": data_dir,
         "workers_dir": config.workers_dir,
         "voxcpm_environment_installed": python.is_file(),
@@ -265,6 +291,28 @@ async fn models(config: AppConfig, command: ModelsCommand) -> anyhow::Result<()>
     let app = start(config).await?;
     let outcome = async {
         let job = app.submit_model_job(kind, &model).await?;
+        require_success(wait_for_job(&app, job.id).await?)
+    }
+    .await;
+    app.shutdown().await;
+    println!("{}", serde_json::to_string_pretty(&outcome?.result)?);
+    Ok(())
+}
+
+async fn import(config: AppConfig, command: ImportCommand) -> anyhow::Result<()> {
+    let (kind, args) = match command {
+        ImportCommand::Audio(args) => (JobKind::AudioImport, args),
+        ImportCommand::Book(args) => (JobKind::BookImport, args),
+    };
+    let params = nf_server::ImportParams {
+        path: args.path,
+        copy: args.copy,
+        title: args.title,
+        allowed_roots: None,
+    };
+    let app = start(config).await?;
+    let outcome = async {
+        let job = app.submit_import(kind, params, false).await?;
         require_success(wait_for_job(&app, job.id).await?)
     }
     .await;

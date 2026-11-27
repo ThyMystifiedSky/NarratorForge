@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use futures_util::{Stream, StreamExt};
 use nf_core::{JobKind, JobStatus, RuntimeSettings};
@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use crate::app::{App, SpeechInput};
 use crate::error::ApiError;
+use crate::library::{self, ImportParams};
 use crate::security::{Guard, check_origin, create_session, require_auth};
 
 type Shared = State<Arc<App>>;
@@ -67,6 +68,24 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/generations/{id}/audio", get(generation_audio))
         .route("/settings", get(get_settings).put(put_settings))
         .route("/events", get(events))
+        .route("/library/roots", get(library_roots))
+        .route("/library/browse", get(library_browse))
+        .route("/library/import", post(library_import))
+        .route("/library/recordings", get(list_recordings))
+        .route(
+            "/library/recordings/{id}",
+            get(get_recording).merge(delete(delete_recording)),
+        )
+        .route("/library/recordings/{id}/book", put(link_book))
+        .route("/library/books", get(list_books))
+        .route(
+            "/library/books/{id}",
+            get(get_book).merge(delete(delete_book)),
+        )
+        .route(
+            "/library/books/{id}/chapters/{position}",
+            get(get_book_chapter),
+        )
         .route_layer(from_fn_with_state(guard.clone(), require_auth))
         .with_state(app.clone());
 
@@ -105,6 +124,7 @@ async fn dashboard(State(app): Shared) -> ApiResult<Value> {
     }
     Ok(Json(json!({
         "generations": app.db.generation_stats().await?,
+        "library": app.db.library_stats().await?,
         "job_counts": counts,
         "recent_jobs": app.db.recent_jobs(8).await?,
         "models": model_statuses(&app),
@@ -286,4 +306,144 @@ async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<SseEvent, I
         })
         .take_until(app.stop_token().cancelled_owned());
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+async fn library_roots(State(app): Shared) -> Json<Value> {
+    let roots: Vec<String> = app
+        .config
+        .library_roots
+        .iter()
+        .map(|r| library::display_path(r))
+        .collect();
+    Json(json!({
+        "roots": roots,
+        "config_file": app.config.data_dir.join("config.toml"),
+    }))
+}
+
+#[derive(Deserialize)]
+struct BrowseQuery {
+    path: String,
+}
+
+async fn library_browse(State(app): Shared, Query(query): Query<BrowseQuery>) -> ApiResult<Value> {
+    let not_found = || ApiError::not_found();
+    let directory = library::within(FsPath::new(&query.path), &app.config.library_roots)
+        .filter(|p| p.is_dir())
+        .ok_or_else(not_found)?;
+    let entries = tokio::task::spawn_blocking(move || library::browse(&directory))
+        .await
+        .map_err(|_| not_found())?
+        .map_err(|_| not_found())?;
+    Ok(Json(json!({ "entries": entries })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportRequest {
+    /// `audio` or `book`.
+    kind: String,
+    path: String,
+    #[serde(default)]
+    copy: bool,
+    title: Option<String>,
+}
+
+async fn library_import(
+    State(app): Shared,
+    Body(request): Body<ImportRequest>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    let kind = match request.kind.as_str() {
+        "audio" => JobKind::AudioImport,
+        "book" => JobKind::BookImport,
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_request",
+                "kind must be \"audio\" or \"book\"",
+            ));
+        }
+    };
+    let params = ImportParams {
+        path: request.path.into(),
+        copy: request.copy,
+        title: request.title,
+        allowed_roots: None,
+    };
+    let job = app.submit_import(kind, params, true).await?;
+    Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+async fn list_recordings(State(app): Shared) -> ApiResult<Value> {
+    Ok(Json(json!({ "recordings": app.db.recordings().await? })))
+}
+
+async fn get_recording(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
+    let recording = app
+        .db
+        .recording(id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(json!({
+        "recording": recording,
+        "files": app.db.recording_files(id).await?,
+        "chapters": app.db.recording_chapters(id).await?,
+    })))
+}
+
+async fn delete_recording(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
+    if !app.db.delete_recording(id).await? {
+        return Err(ApiError::not_found());
+    }
+    app.remove_managed_copy(id).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BookLink {
+    book_id: Option<Uuid>,
+}
+
+async fn link_book(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(link): Body<BookLink>,
+) -> ApiResult<Value> {
+    if let Some(book) = link.book_id
+        && app.db.book(book).await?.is_none()
+    {
+        return Err(ApiError::not_found());
+    }
+    if !app.db.link_book(id, link.book_id).await? {
+        return Err(ApiError::not_found());
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn list_books(State(app): Shared) -> ApiResult<Value> {
+    Ok(Json(json!({ "books": app.db.books().await? })))
+}
+
+async fn get_book(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
+    let book = app.db.book(id).await?.ok_or_else(ApiError::not_found)?;
+    Ok(Json(
+        json!({ "book": book, "chapters": app.db.book_chapters(id).await? }),
+    ))
+}
+
+async fn get_book_chapter(
+    State(app): Shared,
+    Path((id, position)): Path<(Uuid, i64)>,
+) -> ApiResult<nf_database::BookChapter> {
+    let chapter = app.db.book_chapter(id, position).await?;
+    Ok(Json(chapter.ok_or_else(ApiError::not_found)?))
+}
+
+async fn delete_book(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
+    if !app.db.delete_book(id).await? {
+        return Err(ApiError::not_found());
+    }
+    app.remove_managed_copy(id).await;
+    Ok(Json(json!({ "ok": true })))
 }

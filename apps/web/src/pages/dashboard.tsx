@@ -21,7 +21,13 @@ export default function DashboardPage() {
       {!data && !dashboard.error && <Loading />}
       {data && (
         <div className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <Stat
+              label="Audiobooks"
+              value={String(data.library.recordings)}
+              detail={`${formatDuration(data.library.total_duration_secs)} of narration`}
+            />
+            <Stat label="Ebooks" value={String(data.library.books)} />
             <Stat
               label="Generated clips"
               value={String(data.generations.count)}
@@ -63,8 +69,8 @@ export default function DashboardPage() {
           </div>
           <Card title="Not available yet">
             <p className="text-sm text-muted-foreground">
-              Audiobook import, datasets, training and production statistics will appear here once
-              those features exist. Nothing on this page is sample data.
+              Dataset, training and production statistics will appear here once those features exist.
+              Nothing on this page is sample data.
             </p>
           </Card>
         </div>
