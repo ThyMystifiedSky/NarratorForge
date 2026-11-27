@@ -4,6 +4,8 @@ import { z } from "zod";
 export const speechSchema = z.object({
   /** Empty means the server's default. */
   provider: z.string(),
+  /** `run:step` of a trained voice; empty means the base model. */
+  voice: z.string(),
   text: z.string().trim().min(1, "Enter some text.").max(2000, "At most 2000 characters."),
   voice_description: z
     .string()

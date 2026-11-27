@@ -17,7 +17,7 @@ import time
 from typing import Any
 
 from nf_worker import Cancelled, Context, WorkerFailure
-from nf_worker.speech import parse_synthesis
+from nf_worker.speech import parse_synthesis, read_adapter
 
 # VRAM the engine may plan for, including model weights. Nano-vLLM's own default is 90% of the
 # card, which would leave nothing for other stages or applications.
@@ -31,6 +31,7 @@ class Engine:
     def __init__(self) -> None:
         self._server: Any = None
         self._model_dir: str | None = None
+        self._lora_dir: str | None = None
         self._timesteps = 0
         self._info: dict[str, Any] = {}
 
@@ -39,6 +40,20 @@ class Engine:
         from nanovllm_voxcpm import VoxCPM
 
         self._stop()
+        lora = {}
+        if self._lora_dir:
+            from nanovllm_voxcpm.models.voxcpm2.config import LoRAConfig
+
+            adapter = read_adapter(self._lora_dir)
+            lora["lora_config"] = LoRAConfig(
+                enable_lm=adapter["enable_lm"],
+                enable_dit=adapter["enable_dit"],
+                enable_proj=adapter["enable_proj"],
+                max_loras=1,
+                max_lora_rank=adapter["r"],
+                target_modules_lm=adapter["target_modules_lm"],
+                target_modules_dit=adapter["target_modules_dit"],
+            )
         total_mib = torch.cuda.get_device_properties(0).total_memory / (1024 * 1024)
         try:
             self._server = VoxCPM.from_pretrained(
@@ -48,7 +63,10 @@ class Engine:
                 max_model_len=MAX_MODEL_LEN,
                 gpu_memory_utilization=min(0.9, VRAM_BUDGET_MIB / total_mib),
                 devices=[0],
+                **lora,
             )
+            if self._lora_dir:
+                self._server.register_lora("voice", self._lora_dir)
         except RuntimeError as error:
             message = str(error)
             if "out of memory" in message.lower() or "KV cache" in message:
@@ -67,6 +85,10 @@ class Engine:
         model_dir = params.get("model_dir")
         if not model_dir or not os.path.isdir(model_dir):
             raise WorkerFailure("invalid_request", "model_dir does not exist")
+
+        self._lora_dir = params.get("lora_dir")
+        if self._lora_dir:
+            read_adapter(self._lora_dir)  # fail before the slow start
 
         started = time.perf_counter()
         context.progress(0.05, "importing PyTorch")
@@ -121,6 +143,7 @@ class Engine:
             cfg_value=request.cfg_value,
             seed=request.seed,
             max_generate_length=MAX_GENERATE_STEPS,
+            lora_name="voice" if self._lora_dir else None,
         )
         try:
             for chunk in stream:

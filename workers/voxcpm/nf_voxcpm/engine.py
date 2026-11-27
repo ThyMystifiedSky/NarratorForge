@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from nf_worker import Context, WorkerFailure
-from nf_worker.speech import parse_synthesis
+from nf_worker.speech import parse_synthesis, read_adapter
 
 MIB = 1024 * 1024
 OOM_ADVICE = (
@@ -33,6 +33,9 @@ class Engine:
         if not model_dir or not os.path.isdir(model_dir):
             raise WorkerFailure("invalid_request", "model_dir does not exist")
 
+        lora_dir = params.get("lora_dir")
+        adapter = read_adapter(lora_dir) if lora_dir else None
+
         started = time.perf_counter()
         context.progress(0.05, "importing PyTorch")
         import torch
@@ -43,6 +46,7 @@ class Engine:
         if f"sm_{major}{minor}" not in torch.cuda.get_arch_list():
             raise WorkerFailure("unsupported_gpu", f"this PyTorch build has no kernels for sm_{major}{minor}")
         from voxcpm import VoxCPM
+        from voxcpm.model.voxcpm2 import LoRAConfig
 
         self._torch = torch
         context.check_cancelled()
@@ -56,6 +60,8 @@ class Engine:
                 enable_denoiser=False,
                 optimize=False,
                 device="cuda",
+                lora_config=LoRAConfig(**adapter) if adapter else None,
+                lora_weights_path=lora_dir,
             )
         except torch.cuda.OutOfMemoryError as error:
             raise WorkerFailure("out_of_memory", OOM_ADVICE, retryable=True) from error

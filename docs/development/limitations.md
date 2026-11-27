@@ -1,7 +1,7 @@
 # Known limitations
 
 ## Not built
-Alignment waveform editor, training, series,
+Alignment waveform editor, series,
 narrators, characters, LLM integration, production, quality assurance, export, desktop app,
 Docker, Unraid, remote and multi-GPU workers.
 
@@ -9,7 +9,11 @@ Docker, Unraid, remote and multi-GPU workers.
 See [datasets: limits](../architecture/datasets.md#limits). The pipeline has only seen
 synthetic audio and one real audiobook without its ebook.
 Transcript-only text is unchecked by anything but the recognizer's own probabilities. A
-recording's narrator is a plain name, not yet a profile, and trained models do not exist yet.
+recording's narrator is a plain name, not yet a profile.
+
+## Training
+See [training: limits](../architecture/training.md#limits). No run longer than 40 steps has been
+made, and no trained voice has been judged by a listener.
 
 ## Library
 - Import has been tried with generated files and one real audiobook, **not a whole collection**.

@@ -102,6 +102,10 @@ async fn server() -> Server {
     });
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_voxcpm.py");
     let options = AppOptions {
+        speech_command: Some((
+            PathBuf::from(&python),
+            vec!["-u".into(), script.clone().into()],
+        )),
         hf_hub_dir: Some(None),
         ignore_gpu: true,
         speech_model: Some(&TINY_TTS),
@@ -111,7 +115,6 @@ async fn server() -> Server {
             vec!["-u".into(), script.clone().into()],
         )),
         transcription_command: Some((PathBuf::from(python), vec!["-u".into(), script.into()])),
-        ..Default::default()
     };
     let app = App::start_with(config, options).await.unwrap();
     let router = nf_server::router(app.clone());
@@ -597,6 +600,30 @@ async fn training_runs_are_recorded_cancelled_resumed_and_removed(server: &Serve
         status,
         StatusCode::UNPROCESSABLE_ENTITY,
         "finished: {reply}"
+    );
+
+    // The trained voice can be spoken with, by checkpoint.
+    let speak = |step: Value| json!({ "text": "Hello there.", "voice_run": run, "voice_step": step, "verify": false });
+    let (status, reply) = call(server, "POST", "/api/speech", Some(speak(json!(5)))).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "no such step: {reply}"
+    );
+    let (status, queued) = call(server, "POST", "/api/speech", Some(speak(Value::Null))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{queued}");
+    let job = wait_for(
+        server,
+        queued["id"].as_str().unwrap(),
+        &["succeeded", "failed"],
+    )
+    .await;
+    assert_eq!(job["status"], "succeeded", "{job}");
+    let (_, listing) = call(server, "GET", "/api/generations?limit=1", None).await;
+    let voice = &listing["generations"][0]["request"]["voice"];
+    assert_eq!(
+        (&voice["step"], &voice["name"]),
+        (&json!(999), &json!("A. Reader · First voice"))
     );
 
     let (status, _) = call(server, "DELETE", &detail, None).await;

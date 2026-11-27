@@ -46,6 +46,11 @@ function GenerationItem({ generation }: { generation: Generation }) {
   return (
     <li className="space-y-2 py-4">
       <p className="text-sm">{request.text}</p>
+      {request.voice && (
+        <p className="text-xs text-muted-foreground">
+          Trained voice: {request.voice.name}, step {request.voice.step}
+        </p>
+      )}
       {request.voice_description && (
         <p className="text-xs text-muted-foreground">Voice: {request.voice_description}</p>
       )}
@@ -75,13 +80,15 @@ export default function SpeechPage() {
   const generations = useQuery({ queryKey: ["generations"], queryFn: api.generations });
   const transcriber = useQuery({ queryKey: ["providers", "transcriber"], queryFn: api.transcriber });
   const available = (providers.data ?? []).filter((p) => p.available);
+  const training = useQuery({ queryKey: ["training"], queryFn: api.training });
+  const voices = (training.data?.runs ?? []).filter((r) => r.checkpoints.some((c) => c.step > 0));
   // Only warn when nothing at all can generate.
   const provider = available.length ? undefined : providers.data?.[0];
   const installed = models.data?.[0]?.installed;
 
   const form = useForm<SpeechForm>({
     resolver: zodResolver(speechSchema),
-    defaultValues: { provider: "", text: "", voice_description: "", seed: "" },
+    defaultValues: { provider: "", voice: "", text: "", voice_description: "", seed: "" },
   });
   const submit = useMutation({
     mutationFn: (values: SpeechForm) =>
@@ -90,6 +97,9 @@ export default function SpeechPage() {
         voice_description: values.voice_description || undefined,
         seed: values.seed ? Number(values.seed) : undefined,
         provider: values.provider || undefined,
+        ...(values.voice
+          ? { voice_run: values.voice.split(":")[0], voice_step: Number(values.voice.split(":")[1]) }
+          : {}),
       }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["jobs"] }),
   });
@@ -137,6 +147,26 @@ export default function SpeechPage() {
                         <option key={option.id} value={index === 0 ? "" : option.id}>
                           {option.display_name}
                         </option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+              )}
+              {voices.length > 0 && (
+                <Field label="Trained voice" hint="Use the same seed to compare voices and checkpoints.">
+                  {(a11y) => (
+                    <Select {...a11y} {...form.register("voice")}>
+                      <option value="">None (base model)</option>
+                      {voices.map(({ run, checkpoints }) => (
+                        <optgroup key={run.id} label={`${run.narrator} · ${run.name}`}>
+                          {checkpoints
+                            .filter((c) => c.step > 0)
+                            .map((c) => (
+                              <option key={c.step} value={`${run.id}:${c.step}`}>
+                                {run.name}, step {c.step}
+                              </option>
+                            ))}
+                        </optgroup>
                       ))}
                     </Select>
                   )}

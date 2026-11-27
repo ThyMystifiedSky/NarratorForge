@@ -76,7 +76,7 @@ export default function DashboardPage() {
           </div>
           <Card title="Not available yet">
             <p className="text-sm text-muted-foreground">
-              Training and production statistics will appear here once those features exist. Nothing
+              Production statistics will appear here once that feature exists. Nothing
               on this page is sample data.
             </p>
           </Card>

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nf_core::speech::{ReferenceAudio, SynthesisRequest};
+use nf_core::speech::{ReferenceAudio, SynthesisRequest, Voice};
 use nf_core::training::TrainingConfig;
 use nf_core::{AppConfig, EventBus, Job, JobKind, now_ms};
 use nf_database::{Db, DbError, NewJob, TrainingRun};
@@ -67,6 +67,10 @@ pub struct SpeechInput {
     pub seed: Option<u32>,
     /// Defaults to the official runtime.
     pub provider: Option<String>,
+    /// Speak with the adapter of this training run.
+    pub voice_run: Option<Uuid>,
+    /// Which of its checkpoints; the latest by default.
+    pub voice_step: Option<u32>,
     /// Check the words by transcription. Defaults to the runtime setting; asking for it
     /// explicitly makes an unavailable check an error instead of a skipped one.
     pub verify: Option<bool>,
@@ -336,7 +340,12 @@ impl App {
         reference: Option<ReferenceAudio>,
     ) -> Result<Job, AppError> {
         let settings = self.db.runtime_settings().await?;
+        let voice = match input.voice_run {
+            Some(run) => Some(self.voice(run, input.voice_step).await?),
+            None => None,
+        };
         let request = SynthesisRequest {
+            voice,
             text: input.text,
             voice_description: input.voice_description.filter(|v| !v.trim().is_empty()),
             reference,
@@ -574,6 +583,32 @@ impl App {
             .scheduler
             .submit(NewJob::new(JobKind::DatasetExport, params))
             .await?)
+    }
+
+    /// A trained checkpoint as something to speak with.
+    async fn voice(&self, run_id: Uuid, step: Option<u32>) -> Result<Voice, AppError> {
+        let invalid = |message: &str| AppError::Invalid(message.into());
+        let run = self
+            .db
+            .training_run(run_id)
+            .await?
+            .ok_or_else(|| invalid("no such voice"))?;
+        if run.model_revision != self.speech_model.revision {
+            return Err(invalid(
+                "this voice was trained on a different model version",
+            ));
+        }
+        let checkpoint = self
+            .training_checkpoints(&run)
+            .into_iter()
+            .find(|c| step.is_none_or(|s| s == c.step))
+            .ok_or_else(|| invalid("that checkpoint does not exist"))?;
+        Ok(Voice {
+            run_id,
+            step: checkpoint.step,
+            name: format!("{} · {}", run.narrator, run.name),
+            adapter_dir: checkpoint.path.into(),
+        })
     }
 
     /// `Err` explains why training cannot run here.

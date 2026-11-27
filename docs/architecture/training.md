@@ -23,6 +23,12 @@ projection layers, learning rate 1e-4, batch 2 with 8 accumulation steps, bf16.
 The trainer runs offline. Its dataset caches, which contain dataset text, stay in
 `<data>/training-cache/`.
 
+## Using a trained voice
+
+The Speech lab (or `synth --trained <run id> [--trained-step N]`) speaks with any saved
+checkpoint, in either engine. Use one seed to compare checkpoints with each other and with the
+base model. A voice can only be used with the model revision it was trained on.
+
 ## Measured
 
 RTX 5090, Windows, book 14 dataset (9,853 training clips), desktop otherwise idle:

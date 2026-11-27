@@ -19,11 +19,13 @@ import LibraryPage from "@/pages/library";
 import ModelsPage from "@/pages/models";
 import SettingsPage from "@/pages/settings";
 import SpeechPage from "@/pages/speech";
+import TrainingPage from "@/pages/training";
 
 const pages: Record<string, () => React.JSX.Element> = {
   "/": DashboardPage,
   "/library": LibraryPage,
   "/datasets": DatasetsPage,
+  "/training": TrainingPage,
   "/models": ModelsPage,
   "/speech": SpeechPage,
   "/jobs": JobsPage,

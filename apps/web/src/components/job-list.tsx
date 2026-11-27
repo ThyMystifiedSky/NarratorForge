@@ -25,6 +25,7 @@ const kindLabel: Record<Job["kind"], string> = {
   recording_transcribe: "Transcription",
   dataset_build: "Dataset build",
   dataset_export: "Dataset export",
+  lora_training: "Voice training",
 };
 
 function History({ id }: { id: string }) {

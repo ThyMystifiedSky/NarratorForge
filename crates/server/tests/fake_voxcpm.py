@@ -14,7 +14,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "..", "wo
 from nf_worker import Context, Worker, WorkerFailure  # noqa: E402
 
 
-def load(_params: dict, _context: Context) -> dict:
+def load(params: dict, _context: Context) -> dict:
+    lora = params.get("lora_dir")
+    if lora and not os.path.isfile(os.path.join(lora, "lora_weights.safetensors")):
+        raise WorkerFailure("invalid_request", "the voice has no adapter weights")
     return {
         "load_seconds": 0.01,
         "sample_rate": 48000,

@@ -1,7 +1,7 @@
 # Getting started
 
-NarratorForge can turn a short passage into speech, and turn your audiobooks and ebooks into a
-training dataset. It cannot yet train on that dataset or produce a book.
+NarratorForge can turn a short passage into speech, turn your audiobooks and ebooks into a
+training dataset, and train a voice on it. It cannot yet produce a book.
 
 1. Install the tools ([setup](../development/setup.md)), then on Windows double-click
    **Start NarratorForge.cmd**. It builds what changed, installs the model environments the
@@ -47,7 +47,14 @@ Each audiobook shows what it needs next.
 3. Look through what was held back. Listen, correct text, include or exclude.
 4. **Export** writes the clips and manifests to the data directory.
 
-Training on a dataset is not built yet.
+## Training a voice
+
+1. In **Training studio**, choose an exported dataset, name the run and set the steps. Try 50
+   first. 1,000 steps take about half an hour on an RTX 5090 and use the whole GPU, so close
+   games first; speech and transcription wait until training ends.
+2. Watch the loss, **Stop** whenever you like, and **Resume** later from the last checkpoint.
+3. In **Speech lab**, pick a checkpoint under **Trained voice**. Generate the same sentence
+   with the same seed with and without it, and compare by ear.
 
 ## Cloning a voice from a clip (command line)
 

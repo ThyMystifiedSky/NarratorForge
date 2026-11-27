@@ -8,8 +8,8 @@ NarratorForge**.
 
 | Provider id | Engine | State | Synthesis | Voice design | Reference | Streaming | LoRA | Training |
 |---|---|---|---|---|---|---|---|---|
-| `voxcpm2-native` | Official runtime | Default and quality reference | yes | yes | yes | no | no | no |
-| `voxcpm2-nanovllm` | Nano-vLLM | Working, opt-in | yes | yes | yes | no | no | no |
+| `voxcpm2-native` | Official runtime | Default and quality reference | yes | yes | yes | no | yes | no |
+| `voxcpm2-nanovllm` | Nano-vLLM | Working, opt-in | yes | yes | yes | no | yes | no |
 | | voxcpm-rs, Qwen3-TTS, vLLM-Omni | Research only | | | | | | |
 
 A request names its provider (`provider` in the API, `--provider` on the command line). If it
@@ -30,7 +30,9 @@ engine's model is loaded at a time.
 
 The same text and seed give **different audio** on the two engines.
 
-Upstream supports streaming and LoRA on both engines, and training on the official one; none is
+A trained adapter is given when the engine loads, so changing voices reloads the model.
+Training is a separate job, not a speech provider ([training](training.md)).
+Upstream also supports streaming on both engines; it is not
 wired into NarratorForge yet.
 
 ## Transcription

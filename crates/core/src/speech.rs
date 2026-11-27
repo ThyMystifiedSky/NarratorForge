@@ -16,6 +16,17 @@ pub struct ReferenceAudio {
     pub consent_confirmed: bool,
 }
 
+/// A trained adapter to speak with: one checkpoint of a training run.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Voice {
+    pub run_id: uuid::Uuid,
+    pub step: u32,
+    /// For people: narrator and run name.
+    pub name: String,
+    /// Folder holding the adapter weights and their `lora_config.json`.
+    pub adapter_dir: PathBuf,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SynthesisRequest {
     pub text: String,
@@ -23,6 +34,8 @@ pub struct SynthesisRequest {
     pub voice_description: Option<String>,
     #[serde(default)]
     pub reference: Option<ReferenceAudio>,
+    #[serde(default)]
+    pub voice: Option<Voice>,
     pub cfg_value: f64,
     pub inference_timesteps: u32,
     pub seed: u32,
@@ -74,6 +87,7 @@ mod tests {
             text: "Hello".into(),
             voice_description: None,
             reference: None,
+            voice: None,
             cfg_value: 2.0,
             inference_timesteps: 10,
             seed: 1,

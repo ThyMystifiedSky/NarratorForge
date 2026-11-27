@@ -14,7 +14,8 @@ export interface Job {
     | "book_import"
     | "recording_transcribe"
     | "dataset_build"
-    | "dataset_export";
+    | "dataset_export"
+    | "lora_training";
   status: JobStatus;
   params: { request?: { text: string }; path?: string } & Record<string, unknown>;
   error: string | null;
@@ -69,6 +70,7 @@ export interface Generation {
   request: {
     text: string;
     voice_description: string | null;
+    voice?: { name: string; step: number } | null;
     cfg_value: number;
     inference_timesteps: number;
     seed: number;
@@ -204,6 +206,48 @@ export interface Sample {
 
 export type SampleFilter = "all" | "included" | "excluded";
 
+export interface TrainingConfig {
+  steps: number;
+  batch_size: number;
+  grad_accum_steps: number;
+  learning_rate: number;
+  lora_rank: number;
+  lora_alpha: number;
+  save_interval: number;
+  valid_interval: number;
+}
+
+export interface TrainingRun {
+  id: string;
+  name: string;
+  narrator: string;
+  dataset_id: string;
+  dataset_name: string;
+  config: TrainingConfig;
+  created_at: number;
+}
+
+export interface TrainingMetric {
+  split: string;
+  name: string;
+  step: number;
+  value: number;
+}
+
+export interface TrainingSummary {
+  run: TrainingRun;
+  job: Job | null;
+  checkpoints: { step: number; path: string }[];
+  folder: string;
+}
+
+export interface TrainingListing {
+  runs: TrainingSummary[];
+  available: boolean;
+  unavailable_reason: string | null;
+  defaults: TrainingConfig;
+}
+
 export interface Dashboard {
   library: { recordings: number; total_duration_secs: number; books: number };
   generations: { count: number; total_duration_secs: number };
@@ -265,6 +309,8 @@ export interface SpeechInput {
   inference_timesteps?: number;
   seed?: number;
   provider?: string;
+  voice_run?: string;
+  voice_step?: number;
 }
 
 export class ApiError extends Error {
@@ -359,6 +405,13 @@ export const api = {
   datasets: () => request<{ datasets: Dataset[] }>("/datasets").then((r) => r.datasets),
   createDataset: (input: { name: string; recording_ids: string[]; text_source: TextSource }) =>
     post<Job>("/datasets", input),
+  training: () => request<TrainingListing>("/training"),
+  trainingRun: (id: string) =>
+    request<TrainingSummary & { losses: TrainingMetric[] }>(`/training/${id}`),
+  startTraining: (input: { dataset_id: string; name: string; config: TrainingConfig }) =>
+    post<{ run: TrainingRun; job: Job }>("/training", input),
+  resumeTraining: (id: string) => post<Job>(`/training/${id}/resume`),
+  deleteTraining: (id: string) => request<{ ok: boolean }>(`/training/${id}`, { method: "DELETE" }),
   samples: (id: string, filter: SampleFilter, offset: number, limit: number) =>
     request<{ samples: Sample[] }>(
       `/datasets/${id}/samples?filter=${filter}&offset=${offset}&limit=${limit}`,

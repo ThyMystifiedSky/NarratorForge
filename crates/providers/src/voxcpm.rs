@@ -82,9 +82,9 @@ impl SpeechProvider for VoxCpm2Worker {
             synthesis: true,
             voice_design: true,
             reference_conditioning: true,
-            // Not wired up yet, although both engines have them upstream.
+            // Not wired up yet, although both engines have it upstream.
             streaming: false,
-            lora_inference: false,
+            lora_inference: true,
             training: false,
         };
         let (id, display_name, estimated_vram_mib) = match self.engine {
@@ -141,13 +141,17 @@ impl SpeechProvider for VoxCpm2Worker {
             self.command.as_ref(),
         );
         // Nano-vLLM fixes the step count when it starts, so it is part of what is loaded.
-        let load_params = match self.engine {
+        // So is the adapter: changing voices reloads.
+        let mut load_params = match self.engine {
             Engine::Official => json!({ "model_dir": model_dir }),
             Engine::NanoVllm => json!({
                 "model_dir": model_dir,
                 "inference_timesteps": request.inference_timesteps,
             }),
         };
+        if let Some(voice) = &request.voice {
+            load_params["lora_dir"] = json!(voice.adapter_dir);
+        }
         let reference = request.reference.as_ref();
         let params = json!({
             "text": request.text,

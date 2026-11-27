@@ -53,12 +53,7 @@ export const navigation: NavItem[] = [
     planned: { phase: 3, summary: "Review how ebook text lines up with the recording." },
   },
   { path: "/datasets", label: "Datasets", icon: Database },
-  {
-    path: "/training",
-    label: "Training studio",
-    icon: GraduationCap,
-    planned: { phase: 4, summary: "LoRA fine-tuning of VoxCPM2 with checkpoints and comparisons." },
-  },
+  { path: "/training", label: "Training studio", icon: GraduationCap },
   { path: "/models", label: "Model manager", icon: Boxes },
   { path: "/speech", label: "Speech lab", icon: AudioLines },
   {

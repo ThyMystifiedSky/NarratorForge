@@ -51,8 +51,9 @@ Every object has a `type`.
 
 ## VoxCPM2 methods
 
-- `load { model_dir }` returns load time, sample rate, device, dtypes, library versions and
-  torch memory figures.
+- `load { model_dir, lora_dir? }` returns load time, sample rate, device, dtypes, library
+  versions and torch memory figures. With `lora_dir` the engine speaks with that adapter, using
+  the settings in its `lora_config.json`.
 - `synthesize { text, voice_description?, cfg_value, inference_timesteps, seed,
   reference_path?, prompt_text?, output_path }` writes a 32-bit float WAV to `output_path`
   and returns sample count, timing and peak memory. The host chooses the path.

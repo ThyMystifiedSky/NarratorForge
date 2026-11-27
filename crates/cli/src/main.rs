@@ -174,6 +174,12 @@ struct SynthArgs {
     /// voxcpm2-native (default) or voxcpm2-nanovllm.
     #[arg(long)]
     provider: Option<String>,
+    /// Id of a training run whose voice to use.
+    #[arg(long)]
+    trained: Option<uuid::Uuid>,
+    /// Which checkpoint of that run; the latest by default.
+    #[arg(long, requires = "trained")]
+    trained_step: Option<u32>,
     /// Do not transcribe the result to check its words.
     #[arg(long)]
     no_verify: bool,
@@ -532,6 +538,8 @@ async fn synth(config: AppConfig, args: SynthArgs) -> anyhow::Result<()> {
         inference_timesteps: args.steps,
         seed: args.seed,
         provider: args.provider,
+        voice_run: args.trained,
+        voice_step: args.trained_step,
         verify: args.no_verify.then_some(false),
     };
     let app = start(config).await?;

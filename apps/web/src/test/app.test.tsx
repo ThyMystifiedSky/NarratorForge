@@ -74,6 +74,21 @@ const responses: Record<string, unknown> = {
   "/api/library/recordings": { recordings: [] },
   "/api/library/books": { books: [] },
   "/api/datasets": { datasets: [] },
+  "/api/training": {
+    runs: [],
+    available: true,
+    unavailable_reason: null,
+    defaults: {
+      steps: 1000,
+      batch_size: 2,
+      grad_accum_steps: 8,
+      learning_rate: 0.0001,
+      lora_rank: 32,
+      lora_alpha: 32,
+      save_interval: 250,
+      valid_interval: 100,
+    },
+  },
   "/api/generations?limit=25": { generations: [] },
 };
 
@@ -109,13 +124,13 @@ describe("application", () => {
     mockApi();
     const { container } = renderAt("/");
     expect(await screen.findByText("Not installed")).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Training studios*soon/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Production studio\s*soon/ })).toBeTruthy();
     expect(await violations(container)).toEqual([]);
   });
 
   it("marks a planned page as not built", async () => {
     mockApi();
-    renderAt("/training");
+    renderAt("/production");
     expect(await screen.findByText("Not built yet")).toBeTruthy();
   });
 
@@ -312,6 +327,122 @@ describe("datasets", () => {
   });
 });
 
+describe("trained voices", () => {
+  it("speaks with a chosen checkpoint", async () => {
+    const run = { id: "t1", name: "First", narrator: "A. Reader", config: { steps: 100 } };
+    const checkpoints = [100, 50, 0].map((step) => ({ step, path: "x" }));
+    const fetchMock = mockApi((url, init) => {
+      if (url === "/api/training") {
+        return Response.json({ runs: [{ run, job: null, checkpoints, folder: "x" }], defaults: {} });
+      }
+      return init?.method === "POST" ? Response.json({ id: "j" }, { status: 202 }) : undefined;
+    });
+    renderAt("/speech");
+    const voice = await screen.findByLabelText("Trained voice");
+    expect(screen.queryByRole("option", { name: "First, step 0" })).toBeNull();
+    fireEvent.change(voice, { target: { value: "t1:50" } });
+    fireEvent.change(screen.getByLabelText("Text"), { target: { value: "Hello." } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate speech" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+        text: "Hello.",
+        voice_run: "t1",
+        voice_step: 50,
+      });
+    });
+  });
+});
+
+describe("training", () => {
+  const dataset = {
+    id: "d1",
+    name: "Book 14",
+    narrator: "A. Reader",
+    text_source: "transcript",
+    sources: [],
+    exported_at: 1,
+    included_secs: 3600,
+    created_at: 0,
+    samples: 1,
+    included: 1,
+    validation_secs: 0,
+  };
+
+  it("asks before taking the GPU, then starts with the shown settings", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    const fetchMock = mockApi((url, init) => {
+      if (url === "/api/datasets") return Response.json({ datasets: [dataset] });
+      return init?.method === "POST" ? Response.json({ run: {}, job: {} }, { status: 202 }) : undefined;
+    });
+    const { container } = renderAt("/training");
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "First" } });
+    fireEvent.change(screen.getByLabelText("Steps"), { target: { value: "50" } });
+    expect(screen.getByText(/names may be misspelled/)).toBeTruthy();
+    expect(await violations(container)).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Start training" }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("50 steps"));
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Start training" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+      const body = JSON.parse(String(call?.[1]?.body));
+      expect([body.dataset_id, body.name, body.config.steps, body.config.lora_rank]).toEqual([
+        "d1",
+        "First",
+        50,
+        32,
+      ]);
+    });
+  });
+
+  it("shows a stopped run with its losses and offers to resume it", async () => {
+    const run = {
+      id: "t1",
+      name: "First",
+      narrator: "A. Reader",
+      dataset_id: "d1",
+      dataset_name: "Book 14",
+      config: { steps: 100, lora_rank: 32 },
+      created_at: 0,
+    };
+    const summary = {
+      run,
+      job: { id: "j", status: "cancelled", progress: 0.2, message: null, error: null },
+      checkpoints: [{ step: 20, path: "x" }],
+      folder: "D:/voices/A. Reader/First",
+    };
+    const fetchMock = mockApi((url, init) => {
+      if (url === "/api/training") {
+        return Response.json({ runs: [summary], available: true, unavailable_reason: null, defaults: {} });
+      }
+      if (url === "/api/training/t1") {
+        return Response.json({
+          ...summary,
+          losses: [
+            { split: "train", name: "loss/diff", step: 0, value: 1.2 },
+            { split: "val", name: "loss/diff", step: 0, value: 1.25 },
+          ],
+        });
+      }
+      return init?.method === "POST" ? Response.json({ id: "j2" }, { status: 202 }) : undefined;
+    });
+    const { container } = renderAt("/training");
+    expect(await screen.findByText("Steps 20")).toBeTruthy();
+    expect(screen.getByRole("img", { name: /Diffusion loss/ })).toBeTruthy();
+    expect(screen.getByText("1.250")).toBeTruthy();
+    expect(await violations(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([url]) => url === "/api/training/t1/resume")).toBe(true);
+    });
+  });
+});
+
 describe("word check", () => {
   const clip = (verification: object) => ({
     id: "g1",
@@ -381,7 +512,7 @@ describe("helpers", () => {
   });
 
   it("mirrors the server's input limits", () => {
-    const base = { provider: "", text: "x", voice_description: "", seed: "" };
+    const base = { provider: "", voice: "", text: "x", voice_description: "", seed: "" };
     expect(speechSchema.safeParse(base).success).toBe(true);
     expect(speechSchema.safeParse({ ...base, voice_description: "(no)" }).success).toBe(false);
     expect(speechSchema.safeParse({ ...base, seed: "4294967296" }).success).toBe(false);

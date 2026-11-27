@@ -4,6 +4,8 @@
 
 :root {
   color-scheme: light;
+  --chart-1: #257de0;
+  --chart-2: #f47230;
   --background: #f7f5f2;
   --foreground: #1c1917;
   --card: #ffffff;
@@ -19,6 +21,8 @@
 }
 
 .dark {
+  --chart-1: #338ced;
+  --chart-2: #e76624;
   color-scheme: dark;
   --background: #12100e;
   --foreground: #f5f1ea;

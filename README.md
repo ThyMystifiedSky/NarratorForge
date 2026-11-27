@@ -5,9 +5,9 @@ producing new audiobooks with it. Rust application core, Python only for machine
 
 On Windows, double-click **Start NarratorForge.cmd** ([getting started](docs/user/getting-started.md)).
 
-**Status: early foundation.** NarratorForge can generate speech with VoxCPM2 on an NVIDIA GPU
-and build training datasets from audiobooks and ebooks. It cannot yet train on them or produce a
-book. See [what works](#what-works-today).
+**Status: early foundation.** NarratorForge can generate speech with VoxCPM2 on an NVIDIA GPU,
+build training datasets from audiobooks and ebooks, and run LoRA training on them. Whether a
+trained voice sounds good is **not yet known**, and it cannot yet produce a book. See [what works](#what-works-today).
 
 ## What works today
 
@@ -24,7 +24,8 @@ book. See [what works](#what-works-today).
 | Nano-vLLM engine, about twice as fast (opt-in, built from source) | Working on Windows with an RTX 5090 |
 | Audiobook and EPUB import with chapters, metadata, duplicate detection | Tested with generated fixtures; not yet with a real library |
 | Transcription, ebook alignment, training datasets with review and export | Ebook alignment verified on synthetic audio; transcript-only path run on one real 32 h audiobook ([details](docs/architecture/datasets.md)) |
-| Training, characters, production | **Not built** |
+| LoRA training with stop and resume; speaking with a trained checkpoint | Runs of up to 40 steps verified, in both engines ([details](docs/architecture/training.md)); quality not evaluated |
+| Characters, production | **Not built** |
 | Desktop app, Docker | **Not built** |
 
 Details and caveats: [known limitations](docs/development/limitations.md).
