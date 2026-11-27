@@ -12,6 +12,7 @@ publish = false
 nf-audio = { path = "crates/audio" }
 nf-books = { path = "crates/books" }
 nf-core = { path = "crates/core" }
+nf-datasets = { path = "crates/datasets" }
 nf-database = { path = "crates/database" }
 nf-hardware = { path = "crates/hardware" }
 nf-workers = { path = "crates/workers" }

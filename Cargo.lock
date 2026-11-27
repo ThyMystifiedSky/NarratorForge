@@ -1413,6 +1413,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nf-datasets"
+version = "0.1.0"
+dependencies = [
+ "nf-core",
+ "serde",
+]
+
+[[package]]
 name = "nf-hardware"
 version = "0.1.0"
 dependencies = [

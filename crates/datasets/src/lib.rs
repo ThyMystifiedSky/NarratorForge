@@ -1,0 +1,24 @@
+//! Turning an ebook and a timed transcript of its narration into training samples.
+//! Pure functions: no files, database or models.
+
+mod align;
+mod segment;
+mod sentences;
+
+use serde::{Deserialize, Serialize};
+
+pub use align::align;
+pub use segment::{Difference, Rejection, Sample, SegmentOptions, SentenceMatch, segment};
+pub use sentences::{Sentence, sentences};
+
+/// One transcribed word, timed within its audio file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpokenWord {
+    pub text: String,
+    pub file: u32,
+    /// The audio chapter it was transcribed from.
+    pub chapter: u32,
+    pub start_secs: f64,
+    pub end_secs: f64,
+    pub confidence: Option<f64>,
+}

@@ -71,28 +71,44 @@ fn is_unspaced(c: char) -> bool {
     matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}')
 }
 
-fn tokens(text: &str) -> Vec<String> {
+/// Lower-case words with the byte range each came from, ignoring punctuation.
+pub fn token_spans(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
     let mut tokens = Vec::new();
     let mut word = String::new();
-    for c in text.chars().flat_map(char::to_lowercase) {
-        let apostrophe = matches!(c, '\'' | '\u{2019}');
-        if c.is_alphanumeric() && !is_unspaced(c) {
-            word.push(c);
-        } else if apostrophe && !word.is_empty() {
-            // "don't" and "dont" are the same word.
-        } else {
-            if !word.is_empty() {
-                tokens.push(std::mem::take(&mut word));
-            }
-            if is_unspaced(c) {
-                tokens.push(c.to_string());
+    let (mut start, mut end) = (0, 0);
+    for (at, original) in text.char_indices() {
+        let after = at + original.len_utf8();
+        for c in original.to_lowercase() {
+            let apostrophe = matches!(c, '\'' | '\u{2019}');
+            if c.is_alphanumeric() && !is_unspaced(c) {
+                if word.is_empty() {
+                    start = at;
+                }
+                word.push(c);
+                end = after;
+            } else if apostrophe && !word.is_empty() {
+                // "don't" and "dont" are the same word.
+            } else {
+                if !word.is_empty() {
+                    tokens.push((std::mem::take(&mut word), start..end));
+                }
+                if is_unspaced(c) {
+                    tokens.push((c.to_string(), at..after));
+                }
             }
         }
     }
     if !word.is_empty() {
-        tokens.push(word);
+        tokens.push((word, start..end));
     }
     tokens
+}
+
+fn tokens(text: &str) -> Vec<String> {
+    token_spans(text)
+        .into_iter()
+        .map(|(word, _)| word)
+        .collect()
 }
 
 /// Word-level edit alignment, counted by kind.
