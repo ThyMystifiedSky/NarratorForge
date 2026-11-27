@@ -262,7 +262,18 @@ impl Ffmpeg {
             source,
             start_secs,
             end_secs,
-            &["-ac", "1", "-c:a", "flac", "-f", "flac"],
+            // Seeking can yield a first frame shorter than the smallest FLAC block, so samples
+            // are regrouped first. None are added or changed.
+            &[
+                "-ac",
+                "1",
+                "-af",
+                "asetnsamples=n=4096:p=0",
+                "-c:a",
+                "flac",
+                "-f",
+                "flac",
+            ],
             target,
             cancel,
         )
@@ -505,6 +516,16 @@ mod tests {
         book
     }
 
+    impl Ffmpeg {
+        /// The length of a FLAC file from its stream header, whatever it is named.
+        async fn probe_flac_secs(&self, path: &Path) -> f64 {
+            let named = path.with_extension("flac");
+            std::fs::copy(path, &named).unwrap();
+            let info = self.probe(&named, &CancellationToken::new()).await;
+            info.unwrap().duration_secs
+        }
+    }
+
     #[tokio::test]
     async fn reads_duration_format_chapters_and_tags() {
         let Some(tools) = ffmpeg() else { return };
@@ -545,6 +566,33 @@ mod tests {
         // 1.5 s of 16 kHz mono 16-bit audio plus a header.
         assert!((47_000..50_000).contains(&bytes.len()), "{}", bytes.len());
         assert_eq!(std::fs::read(&book).unwrap(), before);
+    }
+
+    /// Seeking in AAC can leave a first decoded frame of only a few samples, which the FLAC
+    /// encoder refuses as a block size. Seen on a real audiobook.
+    #[tokio::test]
+    async fn cuts_a_flac_clip_wherever_the_seek_lands_inside_a_frame() {
+        let Some(tools) = ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let book = fixture(&tools, dir.path()).await;
+        let clip = dir.path().join("clip.partial");
+        let cancel = CancellationToken::new();
+        // Millisecond starts that leave 2 to 12 samples of a 1024-sample frame.
+        let starts = (500_u32..1_500)
+            .map(|ms| f64::from(ms) / 1000.0)
+            .filter(|s| (2..=12).contains(&(1024 - (s * 22_050.0).round() as u64 % 1024)))
+            .take(4);
+        let mut tried = 0;
+        for start in starts {
+            tools
+                .extract_clip(&book, start, start + 1.0, &clip, &cancel)
+                .await
+                .unwrap();
+            let seconds = tools.probe_flac_secs(&clip).await;
+            assert!((seconds - 1.0).abs() < 0.01, "{start}: {seconds}");
+            tried += 1;
+        }
+        assert_eq!(tried, 4);
     }
 
     #[tokio::test]
