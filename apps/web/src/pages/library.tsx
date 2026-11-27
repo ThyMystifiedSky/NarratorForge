@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { JobList } from "@/components/job-list";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/field";
+import { Input, Select } from "@/components/ui/field";
 import { Badge, Card, Empty, ErrorNote, Loading, PageHeader } from "@/components/ui/layout";
 import { api, type BrowseEntry, type LibraryBook, type Recording } from "@/lib/api";
 import { formatBytes, formatDuration } from "@/lib/utils";
@@ -131,6 +131,43 @@ function Importer() {
   );
 }
 
+function NarratorForm({ recording }: { recording: Recording }) {
+  const client = useQueryClient();
+  const [name, setName] = useState(recording.narrator ?? "");
+  const save = useMutation({
+    mutationFn: () => api.setNarrator(recording.id, name),
+    onSettled: () => client.invalidateQueries({ queryKey: ["library"] }),
+  });
+
+  return (
+    <form
+      className="ml-11 flex flex-wrap items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate();
+      }}
+    >
+      <Input
+        className="w-56"
+        aria-label={`Narrator of ${recording.title}`}
+        placeholder="Narrator"
+        maxLength={300}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+      />
+      <Button
+        type="submit"
+        variant="outline"
+        size="sm"
+        disabled={save.isPending || name.trim() === (recording.narrator ?? "")}
+      >
+        Save narrator
+      </Button>
+      <ErrorNote error={save.error} />
+    </form>
+  );
+}
+
 function RecordingRow({ recording, books }: { recording: Recording; books: LibraryBook[] }) {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -171,6 +208,7 @@ function RecordingRow({ recording, books }: { recording: Recording; books: Libra
             {(recording.author || recording.narrator) && " · "}
             {formatDuration(recording.duration_secs)} · {formatBytes(recording.size_bytes)} ·{" "}
             {recording.managed ? "copied" : "referenced"}
+            {!recording.narrator && " · narrator not set"}
           </p>
         </div>
         {recording.transcribed ? (
@@ -213,6 +251,7 @@ function RecordingRow({ recording, books }: { recording: Recording; books: Libra
         </Button>
       </div>
       <ErrorNote error={link.error ?? remove.error ?? detail.error ?? transcribe.error} />
+      {open && <NarratorForm key={recording.narrator} recording={recording} />}
       {open && (
         <ol className="ml-11 space-y-0.5 text-xs text-muted-foreground">
           {detail.data?.chapters.map((chapter) => (

@@ -8,6 +8,8 @@ Docker, Unraid, remote and multi-GPU workers.
 ## Datasets
 See [datasets: limits](../architecture/datasets.md#limits). The pipeline has only seen
 synthetic audio.
+Transcript-only text is unchecked by anything but the recognizer's own probabilities. A
+recording's narrator is a plain name, not yet a profile, and trained models do not exist yet.
 
 ## Library
 - Tested with generated tones and small books, **not with a real audiobook collection**.

@@ -31,8 +31,9 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `DELETE /library/recordings/{id}` | Remove from the library; originals stay |
 | `GET /library/books`, `GET /library/books/{id}` | Ebooks and their sections |
 | `GET /library/books/{id}/chapters/{n}` | One section's text |
+| `PATCH /library/recordings/{id}` `{narrator?, author?}` | Correct the credits; empty clears one |
 | `POST /library/recordings/{id}/transcribe` | Queue transcription (202) |
-| `GET /datasets`, `POST /datasets` `{name, recording_ids, min_secs?, max_secs?, min_confidence?}` | List; queue a build |
+| `GET /datasets`, `POST /datasets` `{name, recording_ids, text_source?, min_secs?, max_secs?, min_confidence?}` | List; queue a build |
 | `GET /datasets/{id}`, `DELETE /datasets/{id}` | One dataset; delete it and its export |
 | `GET /datasets/{id}/samples?filter=&offset=&limit=` | `all`, `included` or `excluded` |
 | `PATCH /samples/{id}` `{included?, corrected?}` | Review; empty `corrected` clears it |

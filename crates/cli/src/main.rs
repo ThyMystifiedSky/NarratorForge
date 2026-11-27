@@ -58,6 +58,9 @@ enum Command {
     /// Add an audiobook (a file or a folder of tracks) or an ebook to the library.
     #[command(subcommand)]
     Import(ImportCommand),
+    /// List the library, or correct a recording's details.
+    #[command(subcommand)]
+    Library(LibraryCommand),
     /// Transcribe a library recording (resumes where it stopped).
     Transcribe { recording: uuid::Uuid },
     /// Build and export training datasets.
@@ -83,15 +86,39 @@ struct ImportArgs {
     copy: bool,
     #[arg(long)]
     title: Option<String>,
+    /// Audiobooks only: used instead of whatever the tags say.
+    #[arg(long)]
+    narrator: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum LibraryCommand {
+    /// Recordings and ebooks with their ids.
+    List,
+    /// Change a recording's narrator, author or linked ebook.
+    Set {
+        recording: uuid::Uuid,
+        #[arg(long)]
+        narrator: Option<String>,
+        #[arg(long)]
+        author: Option<String>,
+        /// Id of the ebook this recording narrates.
+        #[arg(long)]
+        book: Option<uuid::Uuid>,
+    },
 }
 
 #[derive(Subcommand)]
 enum DatasetCommand {
-    /// Align recordings with their linked ebooks and cut samples.
+    /// Cut samples from recordings of one narrator.
     Build {
         #[arg(long)]
         name: String,
-        /// Recording ids; see `library`.
+        /// Take the text from the transcript instead of a linked ebook. Less accurate: use it
+        /// only when the ebook is not available.
+        #[arg(long)]
+        from_transcript: bool,
+        /// Recording ids; see `library list`.
         #[arg(required = true)]
         recordings: Vec<uuid::Uuid>,
     },
@@ -182,12 +209,22 @@ async fn main() -> anyhow::Result<()> {
             })
             .await
         }
-        Command::Dataset(DatasetCommand::Build { name, recordings }) => {
+        Command::Library(command) => library(AppConfig::load(overrides(None))?, command).await,
+        Command::Dataset(DatasetCommand::Build {
+            name,
+            from_transcript,
+            recordings,
+        }) => {
             let config = AppConfig::load(overrides(None))?;
             let build = nf_server::BuildParams {
                 name,
                 recording_ids: recordings,
                 options: Default::default(),
+                text_source: if from_transcript {
+                    nf_server::TextSource::Transcript
+                } else {
+                    nf_server::TextSource::Ebook
+                },
             };
             run_job(config, |app| async move { app.submit_dataset(build).await }).await
         }
@@ -351,6 +388,7 @@ async fn import(config: AppConfig, command: ImportCommand) -> anyhow::Result<()>
         path: args.path,
         copy: args.copy,
         title: args.title,
+        narrator: args.narrator,
         allowed_roots: None,
     };
     let app = start(config).await?;
@@ -361,6 +399,36 @@ async fn import(config: AppConfig, command: ImportCommand) -> anyhow::Result<()>
     .await;
     app.shutdown().await;
     println!("{}", serde_json::to_string_pretty(&outcome?.result)?);
+    Ok(())
+}
+
+async fn library(config: AppConfig, command: LibraryCommand) -> anyhow::Result<()> {
+    let app = start(config).await?;
+    let outcome = async {
+        match command {
+            LibraryCommand::List => Ok(serde_json::json!({
+                "recordings": app.db.recordings().await?,
+                "books": app.db.books().await?,
+            })),
+            LibraryCommand::Set {
+                recording,
+                narrator,
+                author,
+                book,
+            } => {
+                if let Some(book) = book {
+                    app.db.book(book).await?.context("no such ebook")?;
+                    app.db.link_book(recording, Some(book)).await?;
+                }
+                app.set_credits(recording, narrator, author).await?;
+                let found = app.db.recording(recording).await?;
+                anyhow::Ok(serde_json::to_value(found.context("no such recording")?)?)
+            }
+        }
+    }
+    .await;
+    app.shutdown().await;
+    println!("{}", serde_json::to_string_pretty(&outcome?)?);
     Ok(())
 }
 

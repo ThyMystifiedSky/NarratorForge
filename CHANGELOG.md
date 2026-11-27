@@ -17,5 +17,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 - Benchmarks for batching, LoRA format compatibility and transcription accuracy.
 - Audiobook and ebook import with a library page, restricted to configured folders.
 - Resumable transcription, ebook alignment, reviewable training datasets and FLAC export.
+- Datasets belong to a narrator and are stored under that name; narrator and author can be
+  corrected; `library list` and `library set` commands.
+- Optional transcript-only datasets for narration without an ebook.
 - Generated speech is checked by transcription and regenerated, within a limit, when words
   were added or lost.

@@ -9,8 +9,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nf_audio::{AudioError, Ffmpeg};
 use nf_core::{Job, JobKind, ResourceRequirements, now_ms};
-use nf_database::{Dataset, Db, RecordingChapter, SampleFilter, SampleRow};
-use nf_datasets::{SegmentOptions, Silence, SpokenWord, segment, snap_to_silence};
+use nf_database::{Dataset, Db, Recording, RecordingChapter, SampleFilter, SampleRow};
+use nf_datasets::{
+    SegmentOptions, Silence, SpokenWord, segment, segment_transcript, snap_to_silence,
+};
 use nf_models::{ModelError, ModelSpec, ModelStore};
 use nf_providers::{ProviderError, TimedWord, TranscribeOptions, Transcriber};
 use nf_scheduler::{JobContext, JobError, JobHandler};
@@ -33,9 +35,96 @@ pub struct TranscribeParams {
     pub recording_id: Uuid,
 }
 
+/// Where sample text comes from. The ebook is the better source; the transcript is for
+/// narration whose ebook is not available, and is never chosen silently.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextSource {
+    #[default]
+    Ebook,
+    Transcript,
+}
+
+impl TextSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Ebook => "ebook",
+            Self::Transcript => "transcript",
+        }
+    }
+}
+
+/// The narrator all the recordings share, or why there is none. Spelling may differ in case.
+pub(crate) fn common_narrator(recordings: &[Recording]) -> Result<String, String> {
+    let mut found: Option<&str> = None;
+    for recording in recordings {
+        let narrator = recording
+            .narrator
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .ok_or_else(|| format!("set the narrator of \"{}\" first", recording.title))?;
+        match found {
+            Some(first) if first.to_lowercase() != narrator.to_lowercase() => {
+                return Err(format!(
+                    "a dataset is for one narrator, but these are read by {first} and {narrator}"
+                ));
+            }
+            Some(_) => {}
+            None => found = Some(narrator),
+        }
+    }
+    found
+        .map(String::from)
+        .ok_or_else(|| "no recordings were chosen".into())
+}
+
+/// A name made safe to use as one folder on Windows and Linux.
+fn folder_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -_.,'".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(80)
+        .collect();
+    let cleaned = cleaned.trim_matches([' ', '.']);
+    let stem = cleaned.split('.').next().unwrap_or_default().trim();
+    let reserved = ["con", "prn", "aux", "nul"].contains(&stem.to_lowercase().as_str())
+        || (stem.len() == 4
+            && (stem[..3].eq_ignore_ascii_case("com") || stem[..3].eq_ignore_ascii_case("lpt"))
+            && stem.ends_with(|c: char| c.is_ascii_digit()));
+    match cleaned {
+        "" => "unnamed".into(),
+        _ if reserved => format!("_{cleaned}"),
+        _ => cleaned.into(),
+    }
+}
+
+/// `<datasets>/<narrator>/<name>-<id>`, so each voice's training data is kept together.
+pub(crate) fn export_dir(datasets_dir: &Path, dataset: &Dataset) -> PathBuf {
+    match &dataset.narrator {
+        Some(narrator) => {
+            let id = dataset.id.simple().to_string();
+            // The end of a version 7 UUID is its random part.
+            let short = &id[id.len() - 8..];
+            datasets_dir
+                .join(folder_name(narrator))
+                .join(format!("{}-{short}", folder_name(&dataset.name)))
+        }
+        None => datasets_dir.join(dataset.id.to_string()),
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct BuildParams {
     pub name: String,
+    #[serde(default)]
+    pub text_source: TextSource,
     pub recording_ids: Vec<Uuid>,
     pub options: SegmentOptions,
 }
@@ -290,25 +379,29 @@ impl JobHandler for DatasetBuild {
         let mut sources = Vec::new();
         let mut chapter_keys: Vec<(Uuid, i64)> = Vec::new();
 
-        for (index, &recording_id) in params.recording_ids.iter().enumerate() {
+        let mut recordings = Vec::with_capacity(params.recording_ids.len());
+        for &id in &params.recording_ids {
+            recordings.push(
+                self.db
+                    .recording(id)
+                    .await
+                    .map_err(fail)?
+                    .ok_or_else(|| fail("a recording is no longer in the library"))?,
+            );
+        }
+        let narrator = common_narrator(&recordings).map_err(fail)?;
+
+        for (index, recording) in recordings.iter().enumerate() {
+            let recording_id = recording.id;
             if context.cancel.is_cancelled() {
                 return Err(JobError::Cancelled);
             }
             context
                 .progress(
-                    index as f64 / params.recording_ids.len() as f64,
-                    "aligning text and audio",
+                    index as f64 / recordings.len() as f64,
+                    "preparing text and audio",
                 )
                 .await;
-            let recording = self
-                .db
-                .recording(recording_id)
-                .await
-                .map_err(fail)?
-                .ok_or_else(|| fail("a recording is no longer in the library"))?;
-            let book_id = recording.book_id.ok_or_else(|| {
-                JobError::fatal(format!("link an ebook to \"{}\" first", recording.title))
-            })?;
             let chapters = self
                 .db
                 .recording_chapters(recording_id)
@@ -345,21 +438,53 @@ impl JobHandler for DatasetBuild {
                 }));
                 chapter_keys.push((recording_id, chapter.position));
             }
-            let mut sections = Vec::new();
-            for chapter in self.db.book_chapters(book_id).await.map_err(fail)? {
-                let full = self
-                    .db
-                    .book_chapter(book_id, chapter.position)
-                    .await
-                    .map_err(fail)?;
-                sections.push(full.and_then(|c| c.text).unwrap_or_default());
-            }
             let options = params.options;
+            let mut source = json!({
+                "recording_id": recording_id,
+                "title": recording.title,
+                "transcription_revision": self.model.revision,
+            });
             // Alignment is CPU work that can take a while on a long book.
-            let (sentences, mut samples) =
-                tokio::task::spawn_blocking(move || segment(&sections, &spoken, options))
-                    .await
-                    .map_err(fail)?;
+            let mut samples = match params.text_source {
+                TextSource::Ebook => {
+                    let book_id = recording.book_id.ok_or_else(|| {
+                        JobError::fatal(format!("link an ebook to \"{}\" first", recording.title))
+                    })?;
+                    let book = self
+                        .db
+                        .book(book_id)
+                        .await
+                        .map_err(fail)?
+                        .ok_or_else(|| fail("the linked ebook is gone"))?;
+                    let mut sections = Vec::new();
+                    for chapter in self.db.book_chapters(book_id).await.map_err(fail)? {
+                        let full = self
+                            .db
+                            .book_chapter(book_id, chapter.position)
+                            .await
+                            .map_err(fail)?;
+                        sections.push(full.and_then(|c| c.text).unwrap_or_default());
+                    }
+                    let (sentences, samples) =
+                        tokio::task::spawn_blocking(move || segment(&sections, &spoken, options))
+                            .await
+                            .map_err(fail)?;
+                    source["book_id"] = json!(book_id);
+                    source["book_sha256"] = json!(book.sha256);
+                    source["sentences"] = json!(sentences.len());
+                    source["sentences_found"] =
+                        json!(sentences.iter().filter(|s| s.time.is_some()).count());
+                    samples
+                }
+                TextSource::Transcript => tokio::task::spawn_blocking(move || {
+                    spoken
+                        .chunk_by(|a, b| a.chapter == b.chapter)
+                        .flat_map(|chapter| segment_transcript(chapter, options))
+                        .collect()
+                })
+                .await
+                .map_err(fail)?,
+            };
 
             context
                 .progress(
@@ -380,23 +505,9 @@ impl JobHandler for DatasetBuild {
             }
             snap_to_silence(&mut samples, &silences);
 
-            let book = self
-                .db
-                .book(book_id)
-                .await
-                .map_err(fail)?
-                .ok_or_else(|| fail("the linked ebook is gone"))?;
             let files = self.db.recording_files(recording_id).await.map_err(fail)?;
-            sources.push(json!({
-                "recording_id": recording_id,
-                "title": recording.title,
-                "audio_sha256": files.iter().map(|f| f.sha256.as_str()).collect::<Vec<_>>(),
-                "book_id": book_id,
-                "book_sha256": book.sha256,
-                "transcription_revision": self.model.revision,
-                "sentences": sentences.len(),
-                "sentences_found": sentences.iter().filter(|s| s.time.is_some()).count(),
-            }));
+            source["audio_sha256"] = json!(files.iter().map(|f| &f.sha256).collect::<Vec<_>>());
+            sources.push(source);
             for sample in samples {
                 let rejection = sample
                     .rejection
@@ -424,9 +535,12 @@ impl JobHandler for DatasetBuild {
             }
         }
         if rows.is_empty() {
-            return Err(fail(
-                "no sentence of the book was found in the audio; check that the right ebook is linked",
-            ));
+            return Err(fail(match params.text_source {
+                TextSource::Ebook => {
+                    "no sentence of the book was found in the audio; check that the right ebook is linked"
+                }
+                TextSource::Transcript => "the transcript holds no sentences",
+            }));
         }
         let held = validation_chapters(&chapter_keys);
         for row in &mut rows {
@@ -438,6 +552,8 @@ impl JobHandler for DatasetBuild {
         let dataset = Dataset {
             id: dataset_id,
             name: params.name,
+            narrator: Some(narrator.clone()),
+            text_source: params.text_source.as_str().into(),
             options: serde_json::to_value(params.options).map_err(fail)?,
             sources: Value::Array(sources),
             created_at: now_ms(),
@@ -453,6 +569,7 @@ impl JobHandler for DatasetBuild {
             .map_err(fail)?;
         Ok(json!({
             "dataset_id": dataset_id,
+            "narrator": narrator,
             "samples": rows.len(),
             "included": included,
             "validation_chapters": held.len(),
@@ -541,6 +658,8 @@ impl DatasetExport {
         let card = json!({
             "dataset_id": dataset.id,
             "name": dataset.name,
+            "narrator": dataset.narrator,
+            "text_source": dataset.text_source,
             "options": dataset.options,
             "sources": dataset.sources,
             "train_clips": counts[0],
@@ -568,9 +687,16 @@ impl JobHandler for DatasetExport {
 
     async fn run(&self, context: JobContext) -> Result<Value, JobError> {
         let params: ExportParams = parse(&context)?;
-        let target = self.datasets_dir.join(params.dataset_id.to_string());
+        let dataset = self
+            .db
+            .require_dataset(params.dataset_id)
+            .await
+            .map_err(fail)?;
+        let target = export_dir(&self.datasets_dir, &dataset);
         // Written beside the target and swapped in, so a failure keeps the previous export.
-        let staging = target.with_extension("partial");
+        let mut staging = target.clone().into_os_string();
+        staging.push(".partial");
+        let staging = PathBuf::from(staging);
         let _ = tokio::fs::remove_dir_all(&staging).await;
         let written = self.write(&context, params.dataset_id, &staging).await;
         let (train, validation) = match written {
@@ -608,6 +734,17 @@ mod tests {
             end_secs: start + 0.4,
             confidence: None,
         }
+    }
+
+    #[test]
+    fn narrator_names_become_single_safe_folders() {
+        assert_eq!(folder_name("Ada MacKenna"), "Ada MacKenna");
+        assert_eq!(folder_name("Zoë O'Brien, Jr."), "Zoë O'Brien, Jr");
+        assert_eq!(folder_name("../..\\etc"), "_.._etc");
+        assert_eq!(folder_name(".."), "unnamed");
+        assert_eq!(folder_name("CON"), "_CON");
+        assert_eq!(folder_name("com1.txt"), "_com1.txt");
+        assert_eq!(folder_name("Conrad"), "Conrad");
     }
 
     #[test]

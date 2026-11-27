@@ -155,9 +155,13 @@ export interface BrowseEntry {
   size_bytes: number | null;
 }
 
+export type TextSource = "ebook" | "transcript";
+
 export interface Dataset {
   id: string;
   name: string;
+  narrator: string | null;
+  text_source: TextSource;
   created_at: number;
   exported_at: number | null;
   samples: number;
@@ -322,7 +326,8 @@ export const api = {
     ),
   transcribe: (id: string) => post<Job>(`/library/recordings/${id}/transcribe`),
   datasets: () => request<{ datasets: Dataset[] }>("/datasets").then((r) => r.datasets),
-  createDataset: (input: { name: string; recording_ids: string[] }) => post<Job>("/datasets", input),
+  createDataset: (input: { name: string; recording_ids: string[]; text_source: TextSource }) =>
+    post<Job>("/datasets", input),
   samples: (id: string, filter: SampleFilter, offset: number, limit: number) =>
     request<{ samples: Sample[] }>(
       `/datasets/${id}/samples?filter=${filter}&offset=${offset}&limit=${limit}`,
@@ -334,6 +339,11 @@ export const api = {
   deleteDataset: (id: string) => request<{ ok: boolean }>(`/datasets/${id}`, { method: "DELETE" }),
   recording: (id: string) =>
     request<{ recording: Recording; chapters: RecordingChapter[] }>(`/library/recordings/${id}`),
+  setNarrator: (id: string, narrator: string) =>
+    request<Recording>(`/library/recordings/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ narrator }),
+    }),
   linkBook: (id: string, bookId: string | null) =>
     request<{ ok: boolean }>(`/library/recordings/${id}/book`, {
       method: "PUT",

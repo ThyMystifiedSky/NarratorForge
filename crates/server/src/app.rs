@@ -18,7 +18,8 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::datasets::{
-    BuildParams, DatasetBuild, DatasetExport, ExportParams, RecordingTranscribe, TranscribeParams,
+    BuildParams, DatasetBuild, DatasetExport, ExportParams, RecordingTranscribe, TextSource,
+    TranscribeParams, common_narrator, export_dir,
 };
 use crate::handlers::{
     ModelDownload, ModelVerify, SpeechSynthesis, SynthesisParams, VerificationPlan,
@@ -109,6 +110,15 @@ pub struct App {
     stop: CancellationToken,
     /// Held for the lifetime of the app: one process owns a data directory.
     _lock: File,
+}
+
+/// A title or person's name as typed: trimmed, without control characters, not endless.
+fn clean_name(text: &str) -> String {
+    text.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(300)
+        .collect()
 }
 
 impl App {
@@ -375,14 +385,12 @@ impl App {
         }
         params.title = params
             .title
-            .map(|t| {
-                t.trim()
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(300)
-                    .collect()
-            })
-            .filter(|t: &String| !t.is_empty());
+            .map(|t| clean_name(&t))
+            .filter(|t| !t.is_empty());
+        params.narrator = params
+            .narrator
+            .map(|n| clean_name(&n))
+            .filter(|n| !n.is_empty());
         let params = serde_json::to_value(params).map_err(|e| AppError::Invalid(e.to_string()))?;
         Ok(self.scheduler.submit(NewJob::new(kind, params)).await?)
     }
@@ -396,6 +404,21 @@ impl App {
         {
             tracing::warn!(%error, "could not delete a managed copy");
         }
+    }
+
+    /// Corrects a recording's narrator or author. An empty string clears the field.
+    pub async fn set_credits(
+        &self,
+        id: Uuid,
+        narrator: Option<String>,
+        author: Option<String>,
+    ) -> Result<bool, AppError> {
+        let narrator = narrator.map(|n| clean_name(&n));
+        let author = author.map(|a| clean_name(&a));
+        Ok(self
+            .db
+            .set_recording_credits(id, narrator.as_deref(), author.as_deref())
+            .await?)
     }
 
     pub async fn submit_transcription(&self, recording_id: Uuid) -> Result<Job, AppError> {
@@ -441,19 +464,22 @@ impl App {
                 "sample lengths must be 0.5 to 30 s and confidence 0.5 to 1",
             ));
         }
+        let mut recordings = Vec::with_capacity(build.recording_ids.len());
         for &id in &build.recording_ids {
             let recording = self
                 .db
                 .recording(id)
                 .await?
                 .ok_or_else(|| invalid("no such recording"))?;
-            if recording.book_id.is_none() {
+            if build.text_source == TextSource::Ebook && recording.book_id.is_none() {
                 return Err(AppError::Invalid(format!(
-                    "link an ebook to \"{}\" first",
+                    "link an ebook to \"{}\" first, or build from the transcript",
                     recording.title
                 )));
             }
+            recordings.push(recording);
         }
+        common_narrator(&recordings).map_err(AppError::Invalid)?;
         let params = serde_json::to_value(build).map_err(|e| AppError::Invalid(e.to_string()))?;
         Ok(self
             .scheduler
@@ -476,14 +502,22 @@ impl App {
 
     /// Deletes a dataset's records and its export. Source recordings are not involved.
     pub async fn delete_dataset(&self, id: Uuid) -> Result<bool, AppError> {
+        let Some(dataset) = self.db.dataset(id).await? else {
+            return Ok(false);
+        };
         if !self.db.delete_dataset(id).await? {
             return Ok(false);
         }
-        let export = self.config.datasets_dir().join(id.to_string());
+        let datasets = self.config.datasets_dir();
+        let export = export_dir(&datasets, &dataset);
         if export.is_dir()
             && let Err(error) = tokio::fs::remove_dir_all(&export).await
         {
             tracing::warn!(%error, "could not delete a dataset export");
+        }
+        // The narrator's folder goes too once empty; this fails harmlessly while it is not.
+        if let Some(parent) = export.parent().filter(|p| *p != datasets) {
+            let _ = tokio::fs::remove_dir(parent).await;
         }
         Ok(true)
     }

@@ -9,6 +9,10 @@ use crate::{Db, DbError, Result, parse_json, parse_uuid};
 pub struct Dataset {
     pub id: Uuid,
     pub name: String,
+    /// Whose voice this is. Absent only on datasets built before narrators were recorded.
+    pub narrator: Option<String>,
+    /// `ebook` or `transcript`.
+    pub text_source: String,
     pub options: serde_json::Value,
     pub sources: serde_json::Value,
     pub created_at: i64,
@@ -64,6 +68,8 @@ fn dataset(row: &SqliteRow) -> Result<Dataset> {
     Ok(Dataset {
         id: parse_uuid(&id)?,
         name: row.try_get("name")?,
+        narrator: row.try_get("narrator")?,
+        text_source: row.try_get("text_source")?,
         options: parse_json(&options)?,
         sources: parse_json(&sources)?,
         created_at: row.try_get("created_at")?,
@@ -162,10 +168,13 @@ impl Db {
     pub async fn insert_dataset(&self, dataset: &Dataset, samples: &[SampleRow]) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
-            "INSERT INTO datasets (id, name, options, sources, created_at) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO datasets (id, name, narrator, text_source, options, sources, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(dataset.id.to_string())
         .bind(dataset.name.as_str())
+        .bind(dataset.narrator.as_deref())
+        .bind(dataset.text_source.as_str())
         .bind(dataset.options.to_string())
         .bind(dataset.sources.to_string())
         .bind(dataset.created_at)

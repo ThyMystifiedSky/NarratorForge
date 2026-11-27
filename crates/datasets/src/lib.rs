@@ -4,6 +4,7 @@
 mod align;
 mod segment;
 mod sentences;
+mod transcript;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,7 @@ pub use segment::{
     Difference, Rejection, Sample, SegmentOptions, SentenceMatch, Silence, segment, snap_to_silence,
 };
 pub use sentences::{Sentence, sentences};
+pub use transcript::{MIN_WORD_PROBABILITY, segment_transcript};
 
 /// One transcribed word, timed within its audio file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

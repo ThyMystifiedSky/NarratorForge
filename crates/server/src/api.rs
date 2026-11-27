@@ -76,7 +76,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/library/recordings", get(list_recordings))
         .route(
             "/library/recordings/{id}",
-            get(get_recording).merge(delete(delete_recording)),
+            get(get_recording)
+                .merge(delete(delete_recording))
+                .merge(patch(update_recording)),
         )
         .route("/library/recordings/{id}/book", put(link_book))
         .route(
@@ -362,6 +364,7 @@ struct ImportRequest {
     #[serde(default)]
     copy: bool,
     title: Option<String>,
+    narrator: Option<String>,
 }
 
 async fn library_import(
@@ -383,6 +386,7 @@ async fn library_import(
         path: request.path.into(),
         copy: request.copy,
         title: request.title,
+        narrator: request.narrator,
         allowed_roots: None,
     };
     let job = app.submit_import(kind, params, true).await?;
@@ -417,6 +421,24 @@ async fn delete_recording(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult
     }
     app.remove_managed_copy(id).await;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Credits {
+    narrator: Option<String>,
+    author: Option<String>,
+}
+
+async fn update_recording(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(credits): Body<Credits>,
+) -> ApiResult<nf_database::Recording> {
+    app.set_credits(id, credits.narrator, credits.author)
+        .await?;
+    let recording = app.db.recording(id).await?;
+    Ok(Json(recording.ok_or_else(ApiError::not_found)?))
 }
 
 #[derive(Deserialize)]
@@ -489,6 +511,8 @@ struct DatasetRequest {
     max_secs: Option<f64>,
     #[serde(default)]
     min_confidence: Option<f64>,
+    #[serde(default)]
+    text_source: crate::datasets::TextSource,
 }
 
 async fn create_dataset(
@@ -501,6 +525,7 @@ async fn create_dataset(
     options.min_confidence = request.min_confidence.unwrap_or(options.min_confidence);
     let build = BuildParams {
         name: request.name,
+        text_source: request.text_source,
         recording_ids: request.recording_ids,
         options,
     };

@@ -34,8 +34,9 @@ Only add recordings and books you have the rights to use.
 
 1. In the library, press **Transcribe** on an audiobook. It uses the GPU and takes a while for
    a long book; you can stop and resume.
-2. Link the audiobook to its ebook.
-3. In **Datasets**, name it, choose the audiobooks and build.
+2. Check the narrator (open the audiobook's row) and link it to its ebook.
+3. In **Datasets**, name it, choose audiobooks read by one narrator and build. Without an ebook,
+   choose **The transcript** as the text source; it is less accurate.
 4. Look through what was held back. Listen, correct text, include or exclude.
 5. **Export** writes the clips and manifests to the data directory.
 

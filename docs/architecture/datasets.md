@@ -2,6 +2,21 @@
 
 From an imported audiobook and its ebook to training clips. English only for now.
 
+## One dataset, one narrator
+
+A dataset trains one voice. Every recording in it must name the same narrator (case aside),
+and exports are kept under that name: `<data>/datasets/<narrator>/<name>-<id>/`. The narrator
+comes from the `narrator` or `composer` tag, or is set by you (library page, `library set`,
+`import --narrator`).
+
+## Text without an ebook
+
+When the ebook is not available you can choose to take the text from the transcript
+(`text_source: "transcript"`, `--from-transcript`). It is never the default. Nothing checks
+such text, so a sample holding any word the recognizer rated under 50% probable is held back,
+and `confidence` is that lowest probability. Expect misspelled invented names, and numbers
+written as digits. Use the ebook when you have it.
+
 ## Steps
 
 1. **Transcribe** (`recording_transcribe`, GPU). Each audio chapter is decoded to 16 kHz and
@@ -17,7 +32,7 @@ From an imported audiobook and its ebook to training clips. English only for now
    - Join short sentences into samples of 3 to 15 s, never across audio chapters.
    - Move each cut into a measured pause (FFmpeg `silencedetect`, below -40 dB for 80 ms).
 3. **Review** in the Datasets page: listen, include or exclude, correct the text.
-4. **Export** (`dataset_export`): `<data>/datasets/<id>/` with `audio/*.flac` (mono, source
+4. **Export** (`dataset_export`): the dataset's folder, with `audio/*.flac` (mono, source
    sample rate, no filtering or level changes), `train.jsonl`, `validation.jsonl`
    (`audio`, `text`, `duration`; paths relative to the folder) and `dataset.json` with the
    settings and source hashes.
@@ -30,7 +45,7 @@ From an imported audiobook and its ebook to training clips. English only for now
 | `uncertain_boundary` | The first or last word did not match, or there is no pause to cut in |
 | `too_short`, `too_long` | Outside 3 to 15 s |
 
-The text used is the book's, or your correction.
+The text used is the book's (or the transcript's, if chosen), or your correction.
 
 ## Why cuts use measured pauses
 

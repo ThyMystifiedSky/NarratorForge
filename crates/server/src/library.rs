@@ -27,6 +27,9 @@ pub struct ImportParams {
     pub copy: bool,
     #[serde(default)]
     pub title: Option<String>,
+    /// Used instead of whatever the file's tags say.
+    #[serde(default)]
+    pub narrator: Option<String>,
     /// Set for requests from the API: every file read must resolve inside one of these.
     #[serde(default)]
     pub allowed_roots: Option<Vec<PathBuf>>,
@@ -365,8 +368,12 @@ impl AudioImport {
                 .or(from_tags)
                 .or(stem)
                 .unwrap_or_else(|| "Untitled".into()),
-            author: tag(first, &["album_artist", "artist", "author"]),
-            narrator: tag(first, &["narrator", "composer"]),
+            // Some publishers put the narrator in "album_artist", so "artist" comes first.
+            author: tag(first, &["artist", "author", "album_artist"]),
+            narrator: params
+                .narrator
+                .clone()
+                .or_else(|| tag(first, &["narrator", "composer"])),
             duration_secs: probed.iter().map(|i| i.duration_secs).sum(),
             size_bytes: files.iter().map(|f| f.size_bytes).sum(),
             managed: params.copy,

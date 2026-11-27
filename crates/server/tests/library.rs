@@ -391,12 +391,30 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
             .unwrap()
             .to_string();
 
-    // A dataset needs a linked book and a transcript.
+    // A dataset needs a narrator, and a linked book unless the transcript is chosen.
     let request = json!({ "name": "Crossing", "recording_ids": [recording] });
     let (status, reply) = call(&server, "POST", "/api/datasets", Some(request.clone())).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
     let link = format!("/api/library/recordings/{recording}/book");
     call(&server, "PUT", &link, Some(json!({ "book_id": book }))).await;
+    let (status, reply) = call(&server, "POST", "/api/datasets", Some(request.clone())).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "no narrator yet: {reply}"
+    );
+    let details = format!("/api/library/recordings/{recording}");
+    let (status, changed) = call(
+        &server,
+        "PATCH",
+        &details,
+        Some(json!({ "narrator": "  A. Reader  " })),
+    )
+    .await;
+    assert_eq!(
+        (status, &changed["narrator"]),
+        (StatusCode::OK, &json!("A. Reader"))
+    );
 
     let transcribe = format!("/api/library/recordings/{recording}/transcribe");
     let first = finish(
@@ -492,6 +510,17 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
     )
     .await;
     let folder = PathBuf::from(exported["path"].as_str().unwrap());
+    // Training data is kept under the narrator's name.
+    let narrator_folder = folder.parent().unwrap().to_path_buf();
+    assert_eq!(narrator_folder.file_name().unwrap(), "A. Reader");
+    assert!(
+        folder
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("Crossing-")
+    );
     let manifest = |name: &str| -> Vec<Value> {
         std::fs::read_to_string(folder.join(name))
             .unwrap()
@@ -516,6 +545,35 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
 
     call(&server, "DELETE", &format!("/api/datasets/{dataset}"), None).await;
     assert!(!folder.exists());
+    assert!(
+        !narrator_folder.exists(),
+        "an empty narrator folder is removed"
+    );
     assert!(audio.is_file());
+
+    // Without an ebook the text can come from the transcript, only when asked for.
+    call(&server, "PUT", &link, Some(json!({ "book_id": null }))).await;
+    let request = json!({ "name": "Heard", "recording_ids": [recording] });
+    let (status, _) = call(&server, "POST", "/api/datasets", Some(request)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let request =
+        json!({ "name": "Heard", "recording_ids": [recording], "text_source": "transcript" });
+    let built = finish(
+        &server,
+        call(&server, "POST", "/api/datasets", Some(request)).await,
+    )
+    .await;
+    assert!(built["included"].as_u64().unwrap() >= 3, "{built}");
+    let (_, heard) = call(
+        &server,
+        "GET",
+        &format!("/api/datasets/{}", built["dataset_id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (&heard["text_source"], &heard["narrator"]),
+        (&json!("transcript"), &json!("A. Reader"))
+    );
     server.app.shutdown().await;
 }

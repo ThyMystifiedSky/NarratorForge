@@ -7,7 +7,7 @@ import { JobList } from "@/components/job-list";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
 import { Badge, Card, Empty, ErrorNote, Loading, PageHeader } from "@/components/ui/layout";
-import { api, type Dataset, type Sample, type SampleFilter } from "@/lib/api";
+import { api, type Dataset, type Sample, type SampleFilter, type TextSource } from "@/lib/api";
 import { formatDuration, formatTime } from "@/lib/utils";
 
 const PAGE = 50;
@@ -24,21 +24,24 @@ function NewDataset() {
   const recordings = useQuery({ queryKey: ["library", "recordings"], queryFn: api.recordings });
   const [name, setName] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
+  const [source, setSource] = useState<TextSource>("ebook");
+  const transcribed = recordings.data?.filter((r) => r.transcribed && r.narrator) ?? [];
+  const usable = source === "ebook" ? transcribed.filter((r) => r.book_id) : transcribed;
+  const selected = chosen.filter((id) => usable.some((r) => r.id === id));
   const create = useMutation({
-    mutationFn: () => api.createDataset({ name, recording_ids: chosen }),
+    mutationFn: () => api.createDataset({ name, recording_ids: selected, text_source: source }),
     onSuccess: () => {
       setName("");
       setChosen([]);
       void client.invalidateQueries({ queryKey: ["jobs"] });
     },
   });
-  const usable = recordings.data?.filter((r) => r.book_id && r.transcribed) ?? [];
 
-  if (recordings.data && usable.length === 0) {
+  if (recordings.data && transcribed.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
-        A dataset needs an audiobook with a linked ebook and a finished transcript. Set that up in
-        the <Link to="/library" className="underline">audiobook library</Link>.
+        A dataset needs an audiobook with a narrator and a finished transcript. Set that up in the{" "}
+        <Link to="/library" className="underline">audiobook library</Link>.
       </p>
     );
   }
@@ -53,32 +56,45 @@ function NewDataset() {
       <Field label="Name">
         {(a11y) => <Input {...a11y} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />}
       </Field>
+      <Field label="Text from">
+        {(a11y) => (
+          <Select {...a11y} value={source} onChange={(e) => setSource(e.target.value as TextSource)}>
+            <option value="ebook">The linked ebook</option>
+            <option value="transcript">The transcript (no ebook, less accurate)</option>
+          </Select>
+        )}
+      </Field>
       <fieldset className="space-y-1">
         <legend className="text-sm font-medium">Audiobooks</legend>
+        {usable.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            None of the transcribed audiobooks has a linked ebook.
+          </p>
+        )}
         {usable.map((recording) => (
           <label key={recording.id} className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
-              checked={chosen.includes(recording.id)}
+              checked={selected.includes(recording.id)}
               onChange={(e) =>
                 setChosen((now) =>
                   e.target.checked ? [...now, recording.id] : now.filter((id) => id !== recording.id),
                 )
               }
             />
-            {recording.title} ({formatDuration(recording.duration_secs)})
+            {recording.title} ({recording.narrator}, {formatDuration(recording.duration_secs)})
           </label>
         ))}
       </fieldset>
       <ErrorNote error={create.error ?? recordings.error} />
-      <Button type="submit" disabled={!name.trim() || chosen.length === 0 || create.isPending}>
+      <Button type="submit" disabled={!name.trim() || selected.length === 0 || create.isPending}>
         Build dataset
       </Button>
     </form>
   );
 }
 
-function SampleRow({ sample }: { sample: Sample }) {
+function SampleRow({ sample, source }: { sample: Sample; source: TextSource }) {
   const client = useQueryClient();
   const [playing, setPlaying] = useState(false);
   const [text, setText] = useState(sample.corrected ?? sample.text);
@@ -102,10 +118,14 @@ function SampleRow({ sample }: { sample: Sample }) {
         </label>
         <span>
           chapter {sample.chapter + 1} · {formatDuration(sample.end_secs - sample.start_secs)} ·{" "}
-          {Math.round(sample.confidence * 100)}% match
+          {Math.round(sample.confidence * 100)}% {source === "ebook" ? "match" : "certainty"}
         </span>
         {sample.split === "validation" && <Badge tone="primary">validation</Badge>}
-        {sample.rejection && <Badge tone="warning">{rejectionLabels[sample.rejection] ?? sample.rejection}</Badge>}
+        {sample.rejection && <Badge tone="warning">{
+          source === "transcript" && sample.rejection === "low_confidence"
+            ? "a word is uncertain"
+            : (rejectionLabels[sample.rejection] ?? sample.rejection)
+        }</Badge>}
         {sample.corrected !== null && <Badge>corrected</Badge>}
       </div>
       <div className="flex gap-2">
@@ -185,6 +205,10 @@ function DatasetDetail({ dataset }: { dataset: Dataset }) {
       }
     >
       <p className="text-sm text-muted-foreground">
+        {dataset.narrator ? `Read by ${dataset.narrator}` : "Narrator not recorded"} · text from{" "}
+        {dataset.text_source === "ebook" ? "the ebook" : "the transcript"}
+      </p>
+      <p className="text-sm text-muted-foreground">
         {dataset.included} of {dataset.samples} samples included · {formatDuration(dataset.included_secs)}{" "}
         ({formatDuration(dataset.validation_secs)} held out) ·{" "}
         {dataset.exported_at ? `exported ${formatTime(dataset.exported_at)}` : "not exported"}
@@ -220,7 +244,7 @@ function DatasetDetail({ dataset }: { dataset: Dataset }) {
       {samples.data?.length === 0 && <Empty>No samples here.</Empty>}
       <ul className="divide-y divide-border">
         {samples.data?.map((sample) => (
-          <SampleRow key={sample.id} sample={sample} />
+          <SampleRow key={sample.id} sample={sample} source={dataset.text_source} />
         ))}
       </ul>
     </Card>
@@ -258,7 +282,9 @@ export default function DatasetsPage() {
                     className="w-full justify-between"
                     onClick={() => setSelected(dataset.id)}
                   >
-                    <span className="truncate">{dataset.name}</span>
+                    <span className="truncate">
+                      {dataset.narrator ? `${dataset.narrator} · ${dataset.name}` : dataset.name}
+                    </span>
                     <span className="text-xs text-muted-foreground">
                       {formatDuration(dataset.included_secs)}
                     </span>

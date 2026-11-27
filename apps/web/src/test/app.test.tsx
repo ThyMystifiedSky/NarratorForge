@@ -192,6 +192,8 @@ describe("datasets", () => {
   const dataset = {
     id: "d1",
     name: "Series",
+    narrator: "A Reader",
+    text_source: "ebook",
     created_at: 0,
     exported_at: null,
     samples: 1,

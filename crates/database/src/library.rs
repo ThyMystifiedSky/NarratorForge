@@ -253,6 +253,30 @@ impl Db {
         Ok(changed > 0)
     }
 
+    /// Corrects what the file's tags said. `None` leaves a field, `Some("")` clears it.
+    pub async fn set_recording_credits(
+        &self,
+        id: Uuid,
+        narrator: Option<&str>,
+        author: Option<&str>,
+    ) -> Result<bool> {
+        let changed = sqlx::query(
+            "UPDATE recordings SET \
+             narrator = CASE WHEN ? IS NULL THEN narrator ELSE NULLIF(?, '') END, \
+             author = CASE WHEN ? IS NULL THEN author ELSE NULLIF(?, '') END \
+             WHERE id = ?",
+        )
+        .bind(narrator)
+        .bind(narrator)
+        .bind(author)
+        .bind(author)
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(changed > 0)
+    }
+
     pub async fn delete_recording(&self, id: Uuid) -> Result<bool> {
         let changed = sqlx::query("DELETE FROM recordings WHERE id = ?")
             .bind(id.to_string())
