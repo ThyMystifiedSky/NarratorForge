@@ -17,6 +17,7 @@ import HardwarePage from "@/pages/hardware";
 import JobsPage from "@/pages/jobs";
 import LibraryPage from "@/pages/library";
 import ModelsPage from "@/pages/models";
+import ProductionPage from "@/pages/production";
 import SettingsPage from "@/pages/settings";
 import SpeechPage from "@/pages/speech";
 import TrainingPage from "@/pages/training";
@@ -26,6 +27,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/library": LibraryPage,
   "/datasets": DatasetsPage,
   "/training": TrainingPage,
+  "/production": ProductionPage,
   "/models": ModelsPage,
   "/speech": SpeechPage,
   "/jobs": JobsPage,

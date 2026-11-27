@@ -23,6 +23,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 - Library folders can be added in the app on a local server; batch import, bulk narrator,
   ebook match suggestions, transcribe-all and a next step shown for each audiobook.
 - `Start NarratorForge.cmd` launcher and `serve --open`.
+- Production studio: ebooks become audiobooks passage by passage, with review, retakes and
+  chaptered M4B, MP3 and FLAC export labelled as synthetic.
 - LoRA training with the official trainer: durable runs stored per narrator, stop and resume,
   loss charts in the Training studio, and speaking with any checkpoint in either engine.
 - Fixed: a partly transcribed audiobook was shown as transcribed with no way to continue, and

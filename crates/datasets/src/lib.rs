@@ -2,6 +2,7 @@
 //! Pure functions: no files, database or models.
 
 mod align;
+mod chunks;
 mod segment;
 mod sentences;
 mod transcript;
@@ -9,6 +10,7 @@ mod transcript;
 use serde::{Deserialize, Serialize};
 
 pub use align::align;
+pub use chunks::{Chunk, chunks};
 pub use segment::{
     Difference, Rejection, Sample, SegmentOptions, SentenceMatch, Silence, segment, snap_to_silence,
 };

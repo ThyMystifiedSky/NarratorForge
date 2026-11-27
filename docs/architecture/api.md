@@ -36,6 +36,12 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `PATCH /library/recordings/{id}` `{narrator?, author?}` | Correct the credits; empty clears one |
 | `POST /library/recordings/{id}/transcribe` | Queue transcription (202) |
 | `POST /speech` also takes `voice_run`, `voice_step?` | Speak with a trained checkpoint |
+| `GET /productions`, `POST /productions` `{book_id, chapters?, provider?, voice_run?, voice_description?, reference_sample_id?, consent?, ...}` | List; prepare a book (201) |
+| `GET /productions/{id}`, `DELETE /productions/{id}` | Progress, jobs and exported files; delete with its audio |
+| `POST /productions/{id}/render`, `POST /productions/{id}/export` `{format}` | Generate missing passages; export `m4b`, `mp3` or `flac` (202) |
+| `GET /productions/{id}/segments?status=&offset=&limit=` | Passages |
+| `PATCH /productions/{id}/segments/{segment}` `{text?}`, `GET .../audio` | Redo a passage; its audio |
+| `GET /productions/{id}/files/{format}/{name}` | Download an exported file |
 | `GET /training`, `POST /training` `{dataset_id, name, config?}` | Runs, availability and default settings; start a run (202) |
 | `GET /training/{id}`, `DELETE /training/{id}` | Run, job, checkpoints and loss curves; delete with its files |
 | `POST /training/{id}/resume` | Continue from the last checkpoint (202) |

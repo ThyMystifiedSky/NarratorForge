@@ -1,7 +1,7 @@
 # Getting started
 
 NarratorForge can turn a short passage into speech, turn your audiobooks and ebooks into a
-training dataset, and train a voice on it. It cannot yet produce a book.
+training dataset, train a voice on it, and turn an ebook into a chaptered audiobook.
 
 1. Install the tools ([setup](../development/setup.md)), then on Windows double-click
    **Start NarratorForge.cmd**. It builds what changed, installs the model environments the
@@ -55,6 +55,19 @@ Each audiobook shows what it needs next.
 2. Watch the loss, **Stop** whenever you like, and **Resume** later from the last checkpoint.
 3. In **Speech lab**, pick a checkpoint under **Trained voice**. Generate the same sentence
    with the same seed with and without it, and compare by ear.
+
+## Producing an audiobook
+
+1. Import the ebook, then open **Production studio**.
+2. Choose the ebook and untick sections you do not want read, such as the copyright page.
+3. Choose a voice. A trained voice or a reference clip keeps it steadier from passage to
+   passage.
+4. **Prepare audiobook**, then **Generate**. A whole book takes many hours of GPU time; Stop
+   and Continue whenever you like.
+5. Filter by **needs review** or **failed**, listen, rewrite or redo.
+6. Export M4B, MP3 or FLAC and download it.
+
+Try a single short section before committing to a whole book.
 
 ## Cloning a voice from a clip (command line)
 

@@ -1,0 +1,271 @@
+use serde::Serialize;
+use sqlx::Row;
+use sqlx::sqlite::SqliteRow;
+use uuid::Uuid;
+
+use crate::{Db, Result, parse_json, parse_uuid};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Production {
+    pub id: Uuid,
+    pub title: String,
+    pub author: Option<String>,
+    pub narrator: String,
+    pub settings: serde_json::Value,
+    pub render_job: Option<Uuid>,
+    pub export_job: Option<Uuid>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Segment {
+    pub id: Uuid,
+    pub production_id: Uuid,
+    pub position: i64,
+    pub chapter: i64,
+    pub chapter_title: String,
+    pub ends_paragraph: bool,
+    pub text: String,
+    /// `pending`, `passed`, `needs_review`, `not_checked` or `failed`.
+    pub status: String,
+    pub audio: Option<String>,
+    pub duration_secs: Option<f64>,
+    pub heard: Option<String>,
+    pub error: Option<String>,
+    pub takes_asked: i64,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct SegmentCounts {
+    pub total: i64,
+    pub pending: i64,
+    pub passed: i64,
+    pub needs_review: i64,
+    pub not_checked: i64,
+    pub failed: i64,
+    pub duration_secs: f64,
+    /// Characters still to be generated.
+    pub pending_chars: i64,
+}
+
+fn production(row: &SqliteRow) -> Result<Production> {
+    let id: String = row.try_get("id")?;
+    let settings: String = row.try_get("settings")?;
+    let render: Option<String> = row.try_get("render_job")?;
+    let export: Option<String> = row.try_get("export_job")?;
+    Ok(Production {
+        id: parse_uuid(&id)?,
+        title: row.try_get("title")?,
+        author: row.try_get("author")?,
+        narrator: row.try_get("narrator")?,
+        settings: parse_json(&settings)?,
+        render_job: render.as_deref().map(parse_uuid).transpose()?,
+        export_job: export.as_deref().map(parse_uuid).transpose()?,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
+fn segment(row: &SqliteRow) -> Result<Segment> {
+    let id: String = row.try_get("id")?;
+    let production_id: String = row.try_get("production_id")?;
+    Ok(Segment {
+        id: parse_uuid(&id)?,
+        production_id: parse_uuid(&production_id)?,
+        position: row.try_get("position")?,
+        chapter: row.try_get("chapter")?,
+        chapter_title: row.try_get("chapter_title")?,
+        ends_paragraph: row.try_get::<i64, _>("ends_paragraph")? != 0,
+        text: row.try_get("text")?,
+        status: row.try_get("status")?,
+        audio: row.try_get("audio")?,
+        duration_secs: row.try_get("duration_secs")?,
+        heard: row.try_get("heard")?,
+        error: row.try_get("error")?,
+        takes_asked: row.try_get("takes_asked")?,
+    })
+}
+
+impl Db {
+    pub async fn insert_production(
+        &self,
+        production: &Production,
+        segments: &[Segment],
+    ) -> Result<()> {
+        let id = production.id.to_string();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query(
+            "INSERT INTO productions (id, title, author, narrator, settings, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id.as_str())
+        .bind(production.title.as_str())
+        .bind(production.author.as_deref())
+        .bind(production.narrator.as_str())
+        .bind(production.settings.to_string())
+        .bind(production.created_at)
+        .execute(&mut *tx)
+        .await?;
+        for s in segments {
+            sqlx::query(
+                "INSERT INTO segments (id, production_id, position, chapter, chapter_title, \
+                 ends_paragraph, text, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')",
+            )
+            .bind(s.id.to_string())
+            .bind(id.as_str())
+            .bind(s.position)
+            .bind(s.chapter)
+            .bind(s.chapter_title.as_str())
+            .bind(i64::from(s.ends_paragraph))
+            .bind(s.text.as_str())
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn productions(&self) -> Result<Vec<Production>> {
+        let rows = sqlx::query("SELECT * FROM productions ORDER BY created_at DESC, id DESC")
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter().map(production).collect()
+    }
+
+    pub async fn production(&self, id: Uuid) -> Result<Option<Production>> {
+        let row = sqlx::query("SELECT * FROM productions WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        row.as_ref().map(production).transpose()
+    }
+
+    pub async fn set_render_job(&self, id: Uuid, job: Uuid) -> Result<()> {
+        sqlx::query("UPDATE productions SET render_job = ? WHERE id = ?")
+            .bind(job.to_string())
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_export_job(&self, id: Uuid, job: Uuid) -> Result<()> {
+        sqlx::query("UPDATE productions SET export_job = ? WHERE id = ?")
+            .bind(job.to_string())
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_production(&self, id: Uuid) -> Result<bool> {
+        let changed = sqlx::query("DELETE FROM productions WHERE id = ?")
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+        Ok(changed > 0)
+    }
+
+    pub async fn segment_counts(&self, production_id: Uuid) -> Result<SegmentCounts> {
+        let row = sqlx::query(
+            "SELECT COUNT(*) AS total, \
+             COUNT(*) FILTER (WHERE status = 'pending') AS pending, \
+             COUNT(*) FILTER (WHERE status = 'passed') AS passed, \
+             COUNT(*) FILTER (WHERE status = 'needs_review') AS needs_review, \
+             COUNT(*) FILTER (WHERE status = 'not_checked') AS not_checked, \
+             COUNT(*) FILTER (WHERE status = 'failed') AS failed, \
+             TOTAL(duration_secs) AS duration_secs, \
+             CAST(TOTAL(CASE WHEN status = 'pending' THEN LENGTH(text) END) AS INTEGER) AS pending_chars \
+             FROM segments WHERE production_id = ?",
+        )
+        .bind(production_id.to_string())
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(SegmentCounts {
+            total: row.try_get("total")?,
+            pending: row.try_get("pending")?,
+            passed: row.try_get("passed")?,
+            needs_review: row.try_get("needs_review")?,
+            not_checked: row.try_get("not_checked")?,
+            failed: row.try_get("failed")?,
+            duration_secs: row.try_get("duration_secs")?,
+            pending_chars: row.try_get("pending_chars")?,
+        })
+    }
+
+    /// Segments in reading order. `status` of `None` means all of them.
+    pub async fn segments(
+        &self,
+        production_id: Uuid,
+        status: Option<&str>,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<Segment>> {
+        let rows = sqlx::query(
+            "SELECT * FROM segments WHERE production_id = ?1 AND (?2 IS NULL OR status = ?2) \
+             ORDER BY position LIMIT ?3 OFFSET ?4",
+        )
+        .bind(production_id.to_string())
+        .bind(status)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(segment).collect()
+    }
+
+    pub async fn segment(&self, id: Uuid) -> Result<Option<Segment>> {
+        let row = sqlx::query("SELECT * FROM segments WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        row.as_ref().map(segment).transpose()
+    }
+
+    /// Records the outcome of generating a segment, unless it was changed meanwhile.
+    pub async fn finish_segment(&self, segment: &Segment) -> Result<bool> {
+        let changed = sqlx::query(
+            "UPDATE segments SET status = ?, audio = ?, duration_secs = ?, heard = ?, error = ? \
+             WHERE id = ? AND status = 'pending' AND text = ? AND takes_asked = ?",
+        )
+        .bind(segment.status.as_str())
+        .bind(segment.audio.as_deref())
+        .bind(segment.duration_secs)
+        .bind(segment.heard.as_deref())
+        .bind(segment.error.as_deref())
+        .bind(segment.id.to_string())
+        .bind(segment.text.as_str())
+        .bind(segment.takes_asked)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(changed > 0)
+    }
+
+    /// Marks a segment to be generated again, optionally with new text.
+    pub async fn redo_segment(&self, id: Uuid, text: Option<&str>) -> Result<bool> {
+        let changed = sqlx::query(
+            "UPDATE segments SET status = 'pending', text = COALESCE(?, text), audio = NULL, \
+             duration_secs = NULL, heard = NULL, error = NULL, takes_asked = takes_asked + 1 \
+             WHERE id = ?",
+        )
+        .bind(text)
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(changed > 0)
+    }
+
+    /// Queues every failed segment again.
+    pub async fn retry_failed_segments(&self, production_id: Uuid) -> Result<u64> {
+        Ok(sqlx::query(
+            "UPDATE segments SET status = 'pending', error = NULL \
+             WHERE production_id = ? AND status = 'failed'",
+        )
+        .bind(production_id.to_string())
+        .execute(&self.pool)
+        .await?
+        .rows_affected())
+    }
+}

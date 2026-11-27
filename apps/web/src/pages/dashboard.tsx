@@ -74,12 +74,6 @@ export default function DashboardPage() {
             </Card>
             <GpuCard />
           </div>
-          <Card title="Not available yet">
-            <p className="text-sm text-muted-foreground">
-              Production statistics will appear here once that feature exists. Nothing
-              on this page is sample data.
-            </p>
-          </Card>
         </div>
       )}
     </>

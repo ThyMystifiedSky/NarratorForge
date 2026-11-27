@@ -52,6 +52,8 @@ string_enum!(
         DatasetBuild => "dataset_build",
         DatasetExport => "dataset_export",
         LoraTraining => "lora_training",
+        ProductionRender => "production_render",
+        ProductionExport => "production_export",
     }
 );
 

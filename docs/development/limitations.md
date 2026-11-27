@@ -2,7 +2,7 @@
 
 ## Not built
 Alignment waveform editor, series,
-narrators, characters, LLM integration, production, quality assurance, export, desktop app,
+narrators, characters, LLM integration, quality assurance, desktop app,
 Docker, Unraid, remote and multi-GPU workers.
 
 ## Datasets
@@ -10,6 +10,9 @@ See [datasets: limits](../architecture/datasets.md#limits). The pipeline has onl
 synthetic audio and one real audiobook without its ebook.
 Transcript-only text is unchecked by anything but the recognizer's own probabilities. A
 recording's narrator is a plain name, not yet a profile.
+
+## Production
+See [production: not done](../architecture/production.md#not-done).
 
 ## Training
 See [training: limits](../architecture/training.md#limits). No run longer than 40 steps has been

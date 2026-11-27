@@ -56,12 +56,7 @@ export const navigation: NavItem[] = [
   { path: "/training", label: "Training studio", icon: GraduationCap },
   { path: "/models", label: "Model manager", icon: Boxes },
   { path: "/speech", label: "Speech lab", icon: AudioLines },
-  {
-    path: "/production",
-    label: "Production studio",
-    icon: Clapperboard,
-    planned: { phase: 6, summary: "Turn a new ebook into a chaptered audiobook." },
-  },
+  { path: "/production", label: "Production studio", icon: Clapperboard },
   {
     path: "/quality",
     label: "Quality review",

@@ -1,5 +1,7 @@
 //! Audio inspection and decoding through FFmpeg and FFprobe. Source files are only ever read.
 
+mod assemble;
+
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -8,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
+
+pub use assemble::{BookTags, ChapterAudio, Passage, join};
 
 /// Containers accepted for import. Playlists and other reference formats are deliberately
 /// absent: FFmpeg would follow them to other files or URLs.

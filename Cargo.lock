@@ -1343,6 +1343,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 name = "nf-audio"
 version = "0.1.0"
 dependencies = [
+ "hound",
  "serde",
  "serde_json",
  "tempfile",

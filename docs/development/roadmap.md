@@ -8,7 +8,7 @@
 | 3 | Ingestion and dataset preparation | Transcript-only path run on a real audiobook; ebook alignment needs a real ebook; noise handling |
 | 4 | LoRA training | Training, resume and trained voices work; no long run evaluated yet |
 | 5 | Character intelligence | Not started |
-| 6 | Audiobook production and export | Word check and bounded regeneration done; the rest not started |
+| 6 | Audiobook production and export | Chaptered production and export work on a test book; no full book yet |
 | 7 | Desktop, Docker, Unraid, remote workers, optimization | Not started |
 
 ## Next, in order
@@ -18,5 +18,5 @@
 3. Listen to both engines and choose the production default.
 4. Detect music, noise and clipping in samples.
 5. Batched requests for Nano-vLLM, with an accuracy check under batching.
-6. Production studio: chaptered books and export.
+6. Produce a whole book; add pronunciation, continuity and quality checks.
 7. Series, narrator and character profiles.

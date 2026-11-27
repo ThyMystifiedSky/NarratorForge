@@ -15,7 +15,9 @@ export interface Job {
     | "recording_transcribe"
     | "dataset_build"
     | "dataset_export"
-    | "lora_training";
+    | "lora_training"
+    | "production_render"
+    | "production_export";
   status: JobStatus;
   params: { request?: { text: string }; path?: string } & Record<string, unknown>;
   error: string | null;
@@ -248,6 +250,63 @@ export interface TrainingListing {
   defaults: TrainingConfig;
 }
 
+export type SegmentStatus = "pending" | "passed" | "needs_review" | "not_checked" | "failed";
+
+export interface Segment {
+  id: string;
+  production_id: string;
+  position: number;
+  chapter_title: string;
+  text: string;
+  status: SegmentStatus;
+  audio: string | null;
+  duration_secs: number | null;
+  heard: string | null;
+  error: string | null;
+  takes_asked: number;
+}
+
+export interface Production {
+  id: string;
+  title: string;
+  narrator: string;
+  settings: { provider: string; voice: { name: string; step: number } | null };
+  created_at: number;
+}
+
+export interface ProductionSummary {
+  production: Production;
+  counts: {
+    total: number;
+    pending: number;
+    needs_review: number;
+    failed: number;
+    duration_secs: number;
+    pending_chars: number;
+  };
+  render_job: Job | null;
+  export_job: Job | null;
+  files: { format: string; name: string; size_bytes: number }[];
+  folder: string;
+}
+
+export interface ProductionInput {
+  book_id: string;
+  chapters?: number[];
+  provider?: string;
+  voice_run?: string;
+  voice_step?: number;
+  voice_description?: string;
+  reference_sample_id?: string;
+  consent?: boolean;
+}
+
+export interface BookSection {
+  position: number;
+  title: string | null;
+  words: number;
+}
+
 export interface Dashboard {
   library: { recordings: number; total_duration_secs: number; books: number };
   generations: { count: number; total_duration_secs: number };
@@ -405,6 +464,29 @@ export const api = {
   datasets: () => request<{ datasets: Dataset[] }>("/datasets").then((r) => r.datasets),
   createDataset: (input: { name: string; recording_ids: string[]; text_source: TextSource }) =>
     post<Job>("/datasets", input),
+  bookChapters: (id: string) =>
+    request<{ chapters: BookSection[] }>(`/library/books/${id}`).then((r) => r.chapters),
+  productions: () =>
+    request<{ productions: ProductionSummary[] }>("/productions").then((r) => r.productions),
+  createProduction: (input: ProductionInput) => post<Production>("/productions", input),
+  renderProduction: (id: string) => post<Job>(`/productions/${id}/render`),
+  exportProduction: (id: string, format: string) =>
+    post<Job>(`/productions/${id}/export`, { format }),
+  deleteProduction: (id: string) =>
+    request<{ ok: boolean }>(`/productions/${id}`, { method: "DELETE" }),
+  segments: (id: string, status: string, offset: number, limit: number) =>
+    request<{ segments: Segment[] }>(
+      `/productions/${id}/segments?offset=${offset}&limit=${limit}${status ? `&status=${status}` : ""}`,
+    ).then((r) => r.segments),
+  redoSegment: (production: string, segment: string, change: { text?: string }) =>
+    request<Segment>(`/productions/${production}/segments/${segment}`, {
+      method: "PATCH",
+      body: JSON.stringify(change),
+    }),
+  segmentAudioUrl: (segment: Segment) =>
+    `/api/productions/${segment.production_id}/segments/${segment.id}/audio?take=${segment.takes_asked}`,
+  productionFileUrl: (id: string, format: string, name: string) =>
+    `/api/productions/${id}/files/${format}/${encodeURIComponent(name)}`,
   training: () => request<TrainingListing>("/training"),
   trainingRun: (id: string) =>
     request<TrainingSummary & { losses: TrainingMetric[] }>(`/training/${id}`),

@@ -74,6 +74,7 @@ const responses: Record<string, unknown> = {
   "/api/library/recordings": { recordings: [] },
   "/api/library/books": { books: [] },
   "/api/datasets": { datasets: [] },
+  "/api/productions": { productions: [] },
   "/api/training": {
     runs: [],
     available: true,
@@ -124,13 +125,13 @@ describe("application", () => {
     mockApi();
     const { container } = renderAt("/");
     expect(await screen.findByText("Not installed")).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Production studio\s*soon/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Quality review\s*soon/ })).toBeTruthy();
     expect(await violations(container)).toEqual([]);
   });
 
   it("marks a planned page as not built", async () => {
     mockApi();
-    renderAt("/production");
+    renderAt("/quality");
     expect(await screen.findByText("Not built yet")).toBeTruthy();
   });
 
@@ -324,6 +325,74 @@ describe("datasets", () => {
       ]);
     });
     expect(await violations(container)).toEqual([]);
+  });
+});
+
+describe("production", () => {
+  const book = { id: "b1", title: "Tide", authors: [], language: "en", words: 9, chapter_count: 2 };
+  const sections = [
+    { position: 0, title: "Copyright", words: 5 },
+    { position: 1, title: "One", words: 4 },
+  ];
+
+  it("prepares a book without the sections that were left out", async () => {
+    const fetchMock = mockApi((url, init) => {
+      if (url === "/api/library/books") return Response.json({ books: [book] });
+      if (url === "/api/library/books/b1") return Response.json({ book, chapters: sections });
+      return init?.method === "POST" ? Response.json({ id: "p1" }, { status: 201 }) : undefined;
+    });
+    const { container } = renderAt("/production");
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Copyright/ }));
+    expect(screen.getByText(/voice can change/)).toBeTruthy();
+    expect(await violations(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Prepare audiobook" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ book_id: "b1", chapters: [1], consent: false });
+    });
+  });
+
+  it("lets a flagged passage be rewritten and redone, and blocks export meanwhile", async () => {
+    const summary = {
+      production: { id: "p1", title: "Tide", narrator: "x", settings: { voice: null }, created_at: 0 },
+      counts: { total: 2, pending: 0, needs_review: 1, failed: 1, duration_secs: 3, pending_chars: 0 },
+      render_job: null,
+      export_job: null,
+      files: [],
+      folder: "D:/p",
+    };
+    const segment = {
+      id: "s1",
+      production_id: "p1",
+      position: 0,
+      chapter_title: "One",
+      text: "It turned.",
+      status: "needs_review",
+      audio: "a.wav",
+      duration_secs: 1,
+      heard: "It turned. It turned.",
+      error: null,
+      takes_asked: 0,
+    };
+    const fetchMock = mockApi((url, init) => {
+      if (url === "/api/productions") return Response.json({ productions: [summary] });
+      if (url.startsWith("/api/productions/p1/segments?")) return Response.json({ segments: [segment] });
+      return init?.method === "PATCH" ? Response.json(segment) : undefined;
+    });
+    const { container } = renderAt("/production");
+    expect(await screen.findByText("Heard: It turned. It turned.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "M4B" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
+    expect(await violations(container)).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Text of passage 1"), { target: { value: "It turned back." } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and redo" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
+      expect([call?.[0], JSON.parse(String(call?.[1]?.body))]).toEqual([
+        "/api/productions/p1/segments/s1",
+        { text: "It turned back." },
+      ]);
+    });
   });
 });
 

@@ -27,6 +27,7 @@ use crate::app::{App, SpeechInput};
 use crate::datasets::BuildParams;
 use crate::error::ApiError;
 use crate::library::{self, ImportParams};
+use crate::production;
 use crate::security::{Guard, check_origin, create_session, require_auth};
 
 type Shared = State<Arc<App>>;
@@ -90,6 +91,26 @@ pub fn router(app: Arc<App>) -> Router {
         .route(
             "/library/recordings/{id}/transcribe",
             post(transcribe_recording),
+        )
+        .route(
+            "/productions",
+            get(list_productions).post(create_production),
+        )
+        .route(
+            "/productions/{id}",
+            get(get_production).merge(delete(delete_production)),
+        )
+        .route("/productions/{id}/render", post(render_production))
+        .route("/productions/{id}/export", post(export_production))
+        .route("/productions/{id}/segments", get(list_segments))
+        .route("/productions/{id}/segments/{segment}", patch(redo_segment))
+        .route(
+            "/productions/{id}/segments/{segment}/audio",
+            get(segment_audio),
+        )
+        .route(
+            "/productions/{id}/files/{format}/{name}",
+            get(production_file),
         )
         .route("/training", get(list_training).post(create_training))
         .route(
@@ -618,6 +639,179 @@ async fn create_dataset(
         options,
     };
     Ok((StatusCode::ACCEPTED, Json(app.submit_dataset(build).await?)))
+}
+
+async fn production_summary(
+    app: &App,
+    production: nf_database::Production,
+) -> Result<Value, ApiError> {
+    let job = |id: Option<Uuid>| async move {
+        match id {
+            Some(id) => app.db.job(id).await.map(Some),
+            None => Ok(None),
+        }
+    };
+    let render_job = job(production.render_job).await?;
+    let export_job = job(production.export_job).await?;
+    let counts = app.db.segment_counts(production.id).await?;
+    let folder = app.production_folder(production.id);
+    Ok(json!({
+        "counts": counts,
+        "render_job": render_job,
+        "export_job": export_job,
+        "files": production::exported_files(&folder),
+        "folder": library::display_path(&folder),
+        "production": production,
+    }))
+}
+
+async fn list_productions(State(app): Shared) -> ApiResult<Value> {
+    let mut found = Vec::new();
+    for production in app.db.productions().await? {
+        found.push(production_summary(&app, production).await?);
+    }
+    Ok(Json(json!({ "productions": found })))
+}
+
+async fn create_production(
+    State(app): Shared,
+    Body(input): Body<crate::app::ProductionInput>,
+) -> Result<(StatusCode, Json<nf_database::Production>), ApiError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(app.create_production(input).await?),
+    ))
+}
+
+async fn get_production(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
+    let production = app
+        .db
+        .production(id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(production_summary(&app, production).await?))
+}
+
+async fn delete_production(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
+    if !app.delete_production(id).await? {
+        return Err(ApiError::not_found());
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn render_production(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    Ok((StatusCode::ACCEPTED, Json(app.render_production(id).await?)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportRequest {
+    format: String,
+}
+
+async fn export_production(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(request): Body<ExportRequest>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    let job = app.export_production(id, &request.format).await?;
+    Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+#[derive(Deserialize)]
+struct SegmentQuery {
+    status: Option<String>,
+    offset: Option<u32>,
+    limit: Option<u32>,
+}
+
+async fn list_segments(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Query(query): Query<SegmentQuery>,
+) -> ApiResult<Value> {
+    let segments = app
+        .db
+        .segments(
+            id,
+            query.status.as_deref(),
+            query.offset.unwrap_or(0),
+            query.limit.unwrap_or(50).min(200),
+        )
+        .await?;
+    Ok(Json(json!({ "segments": segments })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SegmentChange {
+    text: Option<String>,
+}
+
+async fn redo_segment(
+    State(app): Shared,
+    Path((id, segment)): Path<(Uuid, Uuid)>,
+    Body(change): Body<SegmentChange>,
+) -> ApiResult<nf_database::Segment> {
+    let updated = app.redo_segment(id, segment, change.text).await?;
+    Ok(Json(updated.ok_or_else(ApiError::not_found)?))
+}
+
+async fn serve_file(path: std::path::PathBuf, request: Request) -> Result<Response, ApiError> {
+    match ServeFile::new(path).oneshot(request).await {
+        Ok(response) => Ok(response.into_response()),
+        Err(never) => match never {},
+    }
+}
+
+async fn segment_audio(
+    State(app): Shared,
+    Path((id, segment)): Path<(Uuid, Uuid)>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let segment = app
+        .db
+        .segment(segment)
+        .await?
+        .filter(|s| s.production_id == id)
+        .ok_or_else(ApiError::not_found)?;
+    // The name was written by NarratorForge, never by a client.
+    let audio = segment.audio.ok_or_else(ApiError::not_found)?;
+    serve_file(
+        app.production_folder(id).join("segments").join(audio),
+        request,
+    )
+    .await
+}
+
+async fn production_file(
+    State(app): Shared,
+    Path((id, format, name)): Path<(Uuid, String, String)>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    app.db
+        .production(id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let folder = app.production_folder(id);
+    // Only a file that is in the listing can be named.
+    let listed = production::exported_files(&folder)
+        .into_iter()
+        .find(|f| f.format == format && f.name == name)
+        .ok_or_else(ApiError::not_found)?;
+    let path = folder
+        .join("exports")
+        .join(&listed.format)
+        .join(&listed.name);
+    let mut response = serve_file(path, request).await?;
+    response.headers_mut().insert(
+        axum::http::header::CONTENT_DISPOSITION,
+        axum::http::HeaderValue::from_static("attachment"),
+    );
+    Ok(response)
 }
 
 async fn training_summary(app: &App, run: nf_database::TrainingRun) -> Result<Value, ApiError> {

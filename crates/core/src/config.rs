@@ -158,6 +158,11 @@ impl AppConfig {
         self.data_dir.join("voices")
     }
 
+    /// Generated audiobooks: passages and exports, one folder per production.
+    pub fn productions_dir(&self) -> PathBuf {
+        self.data_dir.join("productions")
+    }
+
     /// Caches made while training. They hold copies of dataset text, so they stay here.
     pub fn training_cache_dir(&self) -> PathBuf {
         self.data_dir.join("training-cache")

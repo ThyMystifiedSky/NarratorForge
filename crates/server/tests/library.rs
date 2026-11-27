@@ -845,3 +845,134 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
     );
     server.app.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_book_becomes_a_chaptered_audiobook_that_can_be_corrected() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    let server = server().await;
+    let text = server.dir.path().join("media/tide.txt");
+    std::fs::write(
+        &text,
+        "Chapter One\n\nThe tide turned. Nobody saw it.\n\nThis part will stutter always.\n\n\
+         Chapter Two\n\nIt turned back, please fail.",
+    )
+    .unwrap();
+    let book =
+        import(&server, json!({ "kind": "book", "path": text })).await["result"]["book_id"].clone();
+
+    let request = json!({ "book_id": book, "narrator": "Test Voice", "seed": 100 });
+    let (status, production) = call(&server, "POST", "/api/productions", Some(request)).await;
+    assert_eq!(status, StatusCode::CREATED, "{production}");
+    let id = production["id"].as_str().unwrap().to_string();
+    let base = format!("/api/productions/{id}");
+    let segments = format!("{base}/segments");
+    let (_, listed) = call(&server, "GET", &segments, None).await;
+    let texts: Vec<&str> = listed["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts[0], "Chapter One");
+    assert!(
+        texts.contains(&"The tide turned. Nobody saw it."),
+        "{texts:?}"
+    );
+
+    let render = format!("{base}/render");
+    let export = format!("{base}/export");
+    let m4b = || Some(json!({ "format": "m4b" }));
+    let (status, _) = call(&server, "POST", &export, m4b()).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "nothing generated yet"
+    );
+    let result = finish(
+        &server,
+        call(&server, "POST", &render, Some(json!({}))).await,
+    )
+    .await;
+    assert_eq!(
+        (&result["needs_review"], &result["failed"]),
+        (&json!(1), &json!(1)),
+        "{result}"
+    );
+    let (status, reply) = call(&server, "POST", &export, m4b()).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "one failed: {reply}"
+    );
+
+    // Rewrite the passage that failed; only it is generated again.
+    let (_, failed) = call(&server, "GET", &format!("{segments}?status=failed"), None).await;
+    let failed = &failed["segments"][0];
+    assert!(
+        failed["error"].as_str().unwrap().contains("memory"),
+        "{failed}"
+    );
+    let one = format!("{segments}/{}", failed["id"].as_str().unwrap());
+    let (_, changed) = call(
+        &server,
+        "PATCH",
+        &one,
+        Some(json!({ "text": "It turned back." })),
+    )
+    .await;
+    assert_eq!(
+        (&changed["status"], &changed["takes_asked"]),
+        (&json!("pending"), &json!(1))
+    );
+    let result = finish(
+        &server,
+        call(&server, "POST", &render, Some(json!({}))).await,
+    )
+    .await;
+    assert_eq!(
+        (&result["generated"], &result["failed"]),
+        (&json!(1), &json!(0))
+    );
+    let (status, _) = call(&server, "POST", &render, Some(json!({}))).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "nothing left to do"
+    );
+
+    let exported = finish(&server, call(&server, "POST", &export, m4b()).await).await;
+    assert_eq!(exported["files"], json!(["tide.m4b"]), "{exported}");
+    let folder = PathBuf::from(exported["folder"].as_str().unwrap());
+    let tools = nf_audio::Ffmpeg::locate().unwrap();
+    assert_eq!(tools.ffmpeg_path(), ffmpeg.as_path());
+    let info = tools
+        .probe(&folder.join("tide.m4b"), &Default::default())
+        .await
+        .unwrap();
+    let chapters: Vec<_> = info
+        .chapters
+        .iter()
+        .filter_map(|c| c.title.clone())
+        .collect();
+    assert_eq!(chapters, ["Chapter One", "Chapter Two"]);
+    assert_eq!(info.tags["composer"], "Test Voice");
+    assert!(info.tags["comment"].starts_with("Synthetic speech"));
+
+    let (_, summary) = call(&server, "GET", &base, None).await;
+    assert_eq!(summary["files"][0]["name"], "tide.m4b");
+    for (file, expected) in [("tide.m4b", 200), ("..%2F..%2Fsecrets", 404)] {
+        let request = Request::builder()
+            .uri(format!("{base}/files/m4b/{file}"))
+            .header(header::HOST, "127.0.0.1:7878")
+            .body(Body::empty())
+            .unwrap();
+        let response = server.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status().as_u16(), expected, "{file}");
+    }
+
+    let production_folder = PathBuf::from(summary["folder"].as_str().unwrap());
+    let (status, _) = call(&server, "DELETE", &base, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!production_folder.exists());
+    server.app.shutdown().await;
+}

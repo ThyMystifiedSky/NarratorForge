@@ -42,7 +42,7 @@ pub struct VerificationPlan {
     pub max_regenerations: u32,
 }
 
-fn model_error(error: ModelError) -> JobError {
+pub(crate) fn model_error(error: ModelError) -> JobError {
     match error {
         ModelError::Cancelled => JobError::Cancelled,
         other => JobError::Failed {
@@ -95,6 +95,8 @@ pub struct SpeechSynthesis {
     pub transcription_model: &'static ModelSpec,
     pub hardware: Arc<GpuMonitor>,
     pub artifacts_dir: PathBuf,
+    /// Leave progress to the caller, which is doing something larger.
+    pub quiet: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -133,7 +135,11 @@ impl SpeechSynthesis {
         let events = context.events().clone();
         let job_id = context.job.id;
         let mut on_update = |update: Update| match update {
-            Update::Progress { fraction, message } => progress.send(fraction, message),
+            Update::Progress { fraction, message } => {
+                if !self.quiet {
+                    progress.send(fraction, message);
+                }
+            }
             Update::Log { level, message } => {
                 events.publish(Event::WorkerLog {
                     job_id: Some(job_id),
@@ -181,7 +187,9 @@ impl SpeechSynthesis {
     ) -> Result<Transcription, ProviderError> {
         let progress = context.progress_channel();
         let mut on_update = |update: Update| {
-            if let Update::Progress { fraction, message } = update {
+            if let Update::Progress { fraction, message } = update
+                && !self.quiet
+            {
                 progress.send(fraction, message);
             }
         };
@@ -202,7 +210,7 @@ impl SpeechSynthesis {
 
     /// Generates takes until one says what the text says or the retake budget is spent,
     /// and returns the one to keep. `partials` collects every file written, for cleanup.
-    async fn best_take(
+    pub(crate) async fn best_take(
         &self,
         context: &JobContext,
         params: &SynthesisParams,
@@ -312,13 +320,13 @@ impl SpeechSynthesis {
 }
 
 /// A take on disk that has not been published yet.
-struct Candidate {
-    partial: PathBuf,
+pub(crate) struct Candidate {
+    pub(crate) partial: PathBuf,
     seed: u32,
     outcome: SynthesisOutcome,
     sample_rate: u32,
     channels: u16,
-    duration: f64,
+    pub(crate) duration: f64,
     device_before_mib: Option<u64>,
     peak: DevicePeak,
 }

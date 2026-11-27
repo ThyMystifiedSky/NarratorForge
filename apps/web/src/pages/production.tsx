@@ -1,0 +1,282 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, Play, RotateCcw, Square, Trash2 } from "lucide-react";
+import { useState } from "react";
+
+import { NewProduction } from "@/components/production/new-production";
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/field";
+import { Badge, Card, Empty, ErrorNote, Loading, Meter, PageHeader, type Tone } from "@/components/ui/layout";
+import { api, type ProductionSummary, type Segment, type SegmentStatus } from "@/lib/api";
+import { formatBytes, formatDuration } from "@/lib/utils";
+
+const PAGE = 25;
+/** English narration runs at roughly this many characters per second. */
+const CHARS_PER_SECOND = 15;
+
+const statuses: Record<SegmentStatus, { label: string; tone: Tone }> = {
+  pending: { label: "not generated", tone: "neutral" },
+  passed: { label: "words checked", tone: "success" },
+  needs_review: { label: "needs review", tone: "warning" },
+  not_checked: { label: "not checked", tone: "neutral" },
+  failed: { label: "failed", tone: "danger" },
+};
+
+function SegmentRow({ segment }: { segment: Segment }) {
+  const client = useQueryClient();
+  const [text, setText] = useState(segment.text);
+  const [playing, setPlaying] = useState(false);
+  const redo = useMutation({
+    mutationFn: () =>
+      api.redoSegment(segment.production_id, segment.id, text === segment.text ? {} : { text }),
+    onSettled: () => client.invalidateQueries({ queryKey: ["productions"] }),
+  });
+  const status = statuses[segment.status];
+  const changed = text !== segment.text;
+
+  return (
+    <li className="space-y-1.5 py-3">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <Badge tone={status.tone}>{status.label}</Badge>
+        <span>
+          {segment.chapter_title}
+          {segment.duration_secs !== null && ` · ${formatDuration(segment.duration_secs)}`}
+        </span>
+      </div>
+      <textarea
+        aria-label={`Text of passage ${segment.position + 1}`}
+        className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
+        rows={Math.min(5, Math.ceil(text.length / 70) || 1)}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      {segment.status === "needs_review" && segment.heard && (
+        <p className="text-xs text-muted-foreground">Heard: {segment.heard}</p>
+      )}
+      {segment.error && <p className="text-xs text-danger">{segment.error}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {segment.audio &&
+          (playing ? (
+            // eslint-disable-next-line jsx-a11y/media-has-caption -- the text is shown above
+            <audio controls autoPlay src={api.segmentAudioUrl(segment)} className="h-8 w-full" />
+          ) : (
+            <Button variant="outline" size="sm" onClick={() => setPlaying(true)}>
+              <Play /> Listen
+            </Button>
+          ))}
+        {(segment.status !== "pending" || changed) && (
+          <Button variant="outline" size="sm" disabled={redo.isPending} onClick={() => redo.mutate()}>
+            <RotateCcw /> {changed ? "Save and redo" : "Redo"}
+          </Button>
+        )}
+      </div>
+      <ErrorNote error={redo.error} />
+    </li>
+  );
+}
+
+function Segments({ id }: { id: string }) {
+  const [status, setStatus] = useState<SegmentStatus | "">("");
+  const [offset, setOffset] = useState(0);
+  const segments = useQuery({
+    queryKey: ["productions", id, "segments", status, offset],
+    queryFn: () => api.segments(id, status, offset, PAGE),
+  });
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          className="w-44"
+          aria-label="Show passages"
+          value={status}
+          onChange={(e) => {
+            setStatus(e.target.value as SegmentStatus | "");
+            setOffset(0);
+          }}
+        >
+          <option value="">All passages</option>
+          {Object.entries(statuses).map(([value, { label }]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </Select>
+        <Button variant="outline" size="sm" disabled={offset === 0} onClick={() => setOffset(offset - PAGE)}>
+          Previous
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={(segments.data?.length ?? 0) < PAGE}
+          onClick={() => setOffset(offset + PAGE)}
+        >
+          Next
+        </Button>
+      </div>
+      <ErrorNote error={segments.error} />
+      {segments.data?.length === 0 && <Empty>No passages here.</Empty>}
+      <ul className="divide-y divide-border">
+        {segments.data?.map((segment) => (
+          // A new take replaces the row, so its text and player start afresh.
+          <SegmentRow key={`${segment.id}-${segment.takes_asked}-${segment.status}`} segment={segment} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Detail({ summary }: { summary: ProductionSummary }) {
+  const client = useQueryClient();
+  const { production, counts, render_job: render, export_job: exporting, files } = summary;
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: ["productions"] });
+    void client.invalidateQueries({ queryKey: ["jobs"] });
+  };
+  const generate = useMutation({ mutationFn: () => api.renderProduction(production.id), onSettled: refresh });
+  const cancel = useMutation({ mutationFn: api.cancelJob, onSettled: refresh });
+  const encode = useMutation({
+    mutationFn: (format: string) => api.exportProduction(production.id, format),
+    onSettled: refresh,
+  });
+  const remove = useMutation({ mutationFn: () => api.deleteProduction(production.id), onSettled: refresh });
+
+  const active = (status?: string) => status === "queued" || status === "running";
+  const rendering = active(render?.status);
+  const unfinished = counts.pending + counts.failed;
+  const made = counts.total - counts.pending;
+  const left = formatDuration(counts.pending_chars / CHARS_PER_SECOND);
+
+  return (
+    <Card
+      title={production.title}
+      actions={
+        <div className="flex gap-2">
+          {rendering && render ? (
+            <Button size="sm" variant="outline" onClick={() => cancel.mutate(render.id)}>
+              <Square /> Stop
+            </Button>
+          ) : (
+            unfinished > 0 && (
+              <Button size="sm" disabled={generate.isPending} onClick={() => generate.mutate()}>
+                <Play /> {made > 0 ? "Continue" : "Generate"}
+              </Button>
+            )
+          )}
+          <Button
+            size="icon"
+            variant="ghost"
+            disabled={rendering}
+            aria-label={`Delete ${production.title}`}
+            onClick={() => {
+              if (window.confirm(`Delete "${production.title}" with its audio and exports?`)) remove.mutate();
+            }}
+          >
+            <Trash2 />
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          {made} of {counts.total} passages · {formatDuration(counts.duration_secs)} generated
+          {counts.pending > 0 && ` · about ${left} of audio to go`}
+          {production.settings.voice && ` · voice ${production.settings.voice.name}`}
+        </p>
+        <Meter label="Passages generated" value={made} max={counts.total} />
+        {counts.needs_review + counts.failed > 0 && (
+          <p className="flex gap-2">
+            {counts.needs_review > 0 && <Badge tone="warning">{counts.needs_review} to review</Badge>}
+            {counts.failed > 0 && <Badge tone="danger">{counts.failed} failed</Badge>}
+          </p>
+        )}
+        {render && render.status !== "succeeded" && (
+          <p className="text-xs text-muted-foreground">
+            {render.status}
+            {render.message && ` · ${render.message}`}
+          </p>
+        )}
+        {render?.error && <p className="break-words text-xs text-danger">{render.error}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">Export</span>
+          {["m4b", "mp3", "flac"].map((format) => (
+            <Button
+              key={format}
+              size="sm"
+              variant="outline"
+              disabled={unfinished > 0 || active(exporting?.status)}
+              onClick={() => encode.mutate(format)}
+            >
+              {format.toUpperCase()}
+            </Button>
+          ))}
+          {unfinished > 0 && <span className="text-xs text-muted-foreground">after every passage has audio</span>}
+          {active(exporting?.status) && <span className="text-xs text-muted-foreground">{exporting?.message}</span>}
+        </div>
+        {exporting?.error && <p className="break-words text-xs text-danger">{exporting.error}</p>}
+        {files.length > 0 && (
+          <ul className="max-h-40 space-y-1 overflow-y-auto">
+            {files.map((file) => (
+              <li key={`${file.format}/${file.name}`}>
+                <a
+                  className="inline-flex items-center gap-1.5 text-primary underline"
+                  href={api.productionFileUrl(production.id, file.format, file.name)}
+                  download={file.name}
+                >
+                  <Download className="size-3.5" aria-hidden />
+                  <span className="break-all">{file.name}</span>
+                </a>{" "}
+                <span className="text-xs text-muted-foreground">{formatBytes(file.size_bytes)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="break-all text-xs text-muted-foreground">{summary.folder}</p>
+        <ErrorNote error={generate.error ?? cancel.error ?? encode.error ?? remove.error} />
+        <Segments id={production.id} />
+      </div>
+    </Card>
+  );
+}
+
+export default function ProductionPage() {
+  const productions = useQuery({ queryKey: ["productions"], queryFn: api.productions });
+  const [selected, setSelected] = useState<string | null>(null);
+  const list = productions.data ?? [];
+  const current = list.find((p) => p.production.id === selected) ?? list[0];
+
+  return (
+    <>
+      <PageHeader title="Production studio" description="Turn an ebook into a chaptered audiobook." />
+      <ErrorNote error={productions.error} />
+      <div className="grid gap-4 xl:grid-cols-5">
+        <div className="min-w-0 space-y-4 xl:col-span-2">
+          <Card title="New audiobook">
+            <NewProduction onCreated={setSelected} />
+          </Card>
+          <Card title="Audiobooks in production">
+            {!productions.data && !productions.error && <Loading />}
+            {productions.data?.length === 0 && <Empty>None yet.</Empty>}
+            <ul className="space-y-1">
+              {list.map(({ production, counts }) => (
+                <li key={production.id}>
+                  <Button
+                    variant={current?.production.id === production.id ? "outline" : "ghost"}
+                    className="w-full justify-between"
+                    onClick={() => setSelected(production.id)}
+                  >
+                    <span className="truncate">{production.title}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {counts.total - counts.pending}/{counts.total}
+                    </span>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </div>
+        <div className="min-w-0 xl:col-span-3">
+          {current && <Detail key={current.production.id} summary={current} />}
+        </div>
+      </div>
+    </>
+  );
+}

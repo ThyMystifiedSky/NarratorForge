@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nf_core::speech::{ReferenceAudio, SynthesisRequest, Voice};
+use nf_audio::Ffmpeg;
+use nf_core::speech::{MAX_TEXT_CHARS, ReferenceAudio, SynthesisRequest, Voice};
 use nf_core::training::TrainingConfig;
-use nf_core::{AppConfig, EventBus, Job, JobKind, now_ms};
-use nf_database::{Db, DbError, NewJob, TrainingRun};
+use nf_core::{AppConfig, EventBus, Job, JobKind, RuntimeSettings, now_ms};
+use nf_database::{Db, DbError, NewJob, Production, Segment, TrainingRun};
+use nf_datasets::chunks;
 use nf_hardware::GpuMonitor;
 use nf_models::{ModelSpec, ModelStore};
 use nf_providers::{LoraTrainer, NATIVE_ID, ProviderDescriptor, SpeechProvider, VoxCpm2Worker};
@@ -26,6 +28,9 @@ use crate::handlers::{
     ModelDownload, ModelVerify, SpeechSynthesis, SynthesisParams, VerificationPlan,
 };
 use crate::library::{AudioImport, BookImport, ImportParams, display_path, within};
+use crate::production::{
+    CHUNK_CHARS, FORMATS, ProductionExport, ProductionRender, ProductionSettings, production_dir,
+};
 use crate::training::{Checkpoint, LoraTraining, TrainingParams, checkpoints, run_dir};
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +59,29 @@ pub struct AppOptions {
     pub transcription_command: Option<(PathBuf, Vec<OsString>)>,
     pub training_command: Option<(PathBuf, Vec<OsString>)>,
     pub ignore_gpu: bool,
+}
+
+/// What a client sends to set up an audiobook.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductionInput {
+    pub book_id: Uuid,
+    pub title: Option<String>,
+    /// Positions of the book's sections to include; all by default.
+    pub chapters: Option<Vec<i64>>,
+    pub provider: Option<String>,
+    pub voice_run: Option<Uuid>,
+    pub voice_step: Option<u32>,
+    pub voice_description: Option<String>,
+    /// A training sample every passage is conditioned on.
+    pub reference_sample_id: Option<Uuid>,
+    /// Rights and speaker consent, required with a reference sample.
+    #[serde(default)]
+    pub consent: bool,
+    /// Who the export names as narrator.
+    pub narrator: Option<String>,
+    pub seed: Option<u32>,
+    pub verify: Option<bool>,
 }
 
 /// What a client sends to generate speech. Omitted settings come from `RuntimeSettings`.
@@ -196,6 +224,7 @@ impl App {
             transcription_model,
             hardware: hardware.clone(),
             artifacts_dir: config.artifacts_dir(),
+            quiet: false,
         };
         let scheduler = Scheduler::start(
             db.clone(),
@@ -209,6 +238,24 @@ impl App {
                     model: transcription_model,
                     transcriber: transcriber.clone(),
                     temp_dir: config.temp_dir(),
+                }),
+                Arc::new(ProductionRender {
+                    speech: SpeechSynthesis {
+                        db: db.clone(),
+                        models: models.clone(),
+                        model: speech_model,
+                        providers: providers.clone(),
+                        transcriber: transcriber.clone(),
+                        transcription_model,
+                        hardware: hardware.clone(),
+                        artifacts_dir: config.artifacts_dir(),
+                        quiet: true,
+                    },
+                    productions_dir: config.productions_dir(),
+                }),
+                Arc::new(ProductionExport {
+                    db: db.clone(),
+                    productions_dir: config.productions_dir(),
                 }),
                 Arc::new(LoraTraining {
                     db: db.clone(),
@@ -359,28 +406,8 @@ impl App {
                 .unwrap_or_else(|| Uuid::now_v7().as_u128() as u32),
         };
         request.validate().map_err(AppError::Invalid)?;
-        let (verification, unchecked_reason) = if !input.verify.unwrap_or(settings.verify_speech) {
-            (None, Some("checking was turned off".to_string()))
-        } else {
-            match self.transcription_ready() {
-                Ok(()) => (
-                    Some(VerificationPlan {
-                        max_regenerations: settings.max_regenerations,
-                    }),
-                    None,
-                ),
-                Err(reason) if input.verify == Some(true) => return Err(AppError::Invalid(reason)),
-                Err(reason) => (None, Some(reason)),
-            }
-        };
-        let wanted = input.provider.as_deref().unwrap_or(NATIVE_ID);
-        let provider = self
-            .providers
-            .iter()
-            .find(|p| p.descriptor().id == wanted)
-            .ok_or_else(|| AppError::Invalid(format!("unknown provider {wanted}")))?;
-        // Never substitute another engine silently: output differs between them.
-        provider.availability().map_err(AppError::Invalid)?;
+        let (verification, unchecked_reason) = self.verification_plan(input.verify, &settings)?;
+        let provider = self.speech_provider(input.provider.as_deref())?;
         let params = SynthesisParams {
             provider: provider.descriptor().id.to_string(),
             model_id: self.speech_model.id.to_string(),
@@ -396,6 +423,335 @@ impl App {
             ..NewJob::new(JobKind::SpeechSynthesis, params)
         };
         Ok(self.scheduler.submit(job).await?)
+    }
+
+    /// How generated words will be checked, or why they will not be.
+    fn verification_plan(
+        &self,
+        asked: Option<bool>,
+        settings: &RuntimeSettings,
+    ) -> Result<(Option<VerificationPlan>, Option<String>), AppError> {
+        if !asked.unwrap_or(settings.verify_speech) {
+            return Ok((None, Some("checking was turned off".to_string())));
+        }
+        match self.transcription_ready() {
+            Ok(()) => Ok((
+                Some(VerificationPlan {
+                    max_regenerations: settings.max_regenerations,
+                }),
+                None,
+            )),
+            Err(reason) if asked == Some(true) => Err(AppError::Invalid(reason)),
+            Err(reason) => Ok((None, Some(reason))),
+        }
+    }
+
+    /// Never substitutes another engine silently: output differs between them.
+    fn speech_provider(&self, wanted: Option<&str>) -> Result<&Arc<dyn SpeechProvider>, AppError> {
+        let wanted = wanted.unwrap_or(NATIVE_ID);
+        let provider = self
+            .providers
+            .iter()
+            .find(|p| p.descriptor().id == wanted)
+            .ok_or_else(|| AppError::Invalid(format!("unknown provider {wanted}")))?;
+        provider.availability().map_err(AppError::Invalid)?;
+        Ok(provider)
+    }
+
+    pub fn production_folder(&self, id: Uuid) -> PathBuf {
+        production_dir(&self.config.productions_dir(), id)
+    }
+
+    async fn require_production(&self, id: Uuid) -> Result<Production, AppError> {
+        self.db
+            .production(id)
+            .await?
+            .ok_or_else(|| AppError::Invalid("no such production".into()))
+    }
+
+    /// Divides a book into passages. Nothing is generated until `render_production`.
+    pub async fn create_production(&self, input: ProductionInput) -> Result<Production, AppError> {
+        let invalid = |message: &str| AppError::Invalid(message.into());
+        let book = self
+            .db
+            .book(input.book_id)
+            .await?
+            .ok_or_else(|| invalid("no such ebook"))?;
+        let settings = self.db.runtime_settings().await?;
+        let voice = match input.voice_run {
+            Some(run) => Some(self.voice(run, input.voice_step).await?),
+            None => None,
+        };
+        let (verification, _) = self.verification_plan(input.verify, &settings)?;
+        let provider = self.speech_provider(input.provider.as_deref())?;
+        let description = input
+            .voice_description
+            .map(|d| clean_name(&d))
+            .filter(|d| !d.is_empty());
+
+        let mut passages = Vec::new();
+        for chapter in self.db.book_chapters(book.id).await? {
+            if input
+                .chapters
+                .as_ref()
+                .is_some_and(|wanted| !wanted.contains(&chapter.position))
+            {
+                continue;
+            }
+            let full = self.db.book_chapter(book.id, chapter.position).await?;
+            let text = full.and_then(|c| c.text).unwrap_or_default();
+            let found = chunks(&text, CHUNK_CHARS);
+            let Some(first) = found.first() else { continue };
+            let title = chapter
+                .title
+                .as_deref()
+                .map(clean_name)
+                .filter(|t| !t.is_empty());
+            let position = chapter.position;
+            // The heading is read out, unless the text already begins with it.
+            if let Some(title) = &title
+                && !first.text.to_lowercase().starts_with(&title.to_lowercase())
+            {
+                passages.push((position, title.clone(), title.clone(), true));
+            }
+            let name = title.unwrap_or_else(|| format!("Section {}", position + 1));
+            passages.extend(
+                found
+                    .into_iter()
+                    .map(|c| (position, name.clone(), c.text, c.ends_paragraph)),
+            );
+            if passages.len() > 100_000 {
+                return Err(invalid("that is too much text for one production"));
+            }
+        }
+        if passages.is_empty() {
+            return Err(invalid("the chosen chapters hold no text"));
+        }
+
+        let id = Uuid::now_v7();
+        let folder = self.production_folder(id);
+        let reference = match input.reference_sample_id {
+            Some(sample) => Some(
+                self.reference_from_sample(sample, input.consent, &folder)
+                    .await?,
+            ),
+            None => None,
+        };
+        let credit = input
+            .narrator
+            .map(|n| clean_name(&n))
+            .filter(|n| !n.is_empty())
+            .or_else(|| {
+                voice
+                    .as_ref()
+                    .and_then(|v| v.name.split(" · ").next().map(String::from))
+            })
+            .unwrap_or_else(|| "Synthetic voice".into());
+        let production = Production {
+            id,
+            title: input
+                .title
+                .map(|t| clean_name(&t))
+                .filter(|t| !t.is_empty())
+                .unwrap_or(book.title),
+            author: book.authors.first().cloned(),
+            narrator: credit,
+            settings: serde_json::to_value(ProductionSettings {
+                provider: provider.descriptor().id.to_string(),
+                model_revision: self.speech_model.revision.to_string(),
+                voice,
+                voice_description: description,
+                reference,
+                cfg_value: settings.default_cfg_value,
+                inference_timesteps: settings.default_inference_timesteps,
+                seed: input
+                    .seed
+                    .unwrap_or_else(|| Uuid::now_v7().as_u128() as u32),
+                verification,
+            })
+            .map_err(|e| AppError::Invalid(e.to_string()))?,
+            render_job: None,
+            export_job: None,
+            created_at: now_ms(),
+        };
+        let segments: Vec<Segment> = (0_i64..)
+            .zip(passages)
+            .map(
+                |(position, (chapter, chapter_title, text, ends_paragraph))| Segment {
+                    id: Uuid::now_v7(),
+                    production_id: id,
+                    position,
+                    chapter,
+                    chapter_title,
+                    ends_paragraph,
+                    text,
+                    status: "pending".into(),
+                    audio: None,
+                    duration_secs: None,
+                    heard: None,
+                    error: None,
+                    takes_asked: 0,
+                },
+            )
+            .collect();
+        self.db.insert_production(&production, &segments).await?;
+        Ok(production)
+    }
+
+    /// A training sample, copied into the production, to condition every passage on.
+    async fn reference_from_sample(
+        &self,
+        sample_id: Uuid,
+        consent: bool,
+        folder: &Path,
+    ) -> Result<ReferenceAudio, AppError> {
+        let invalid = |message: &str| AppError::Invalid(message.into());
+        if !consent {
+            return Err(invalid(
+                "confirm that you have the rights and the speaker's consent",
+            ));
+        }
+        let sample = self
+            .db
+            .sample(sample_id)
+            .await?
+            .ok_or_else(|| invalid("no such sample"))?;
+        let source = self
+            .db
+            .recording_files(sample.recording_id)
+            .await?
+            .into_iter()
+            .find(|f| f.position == sample.file_position)
+            .ok_or_else(|| invalid("the sample's recording is no longer in the library"))?;
+        let tools = Ffmpeg::locate().map_err(|e| AppError::Invalid(e.to_string()))?;
+        tokio::fs::create_dir_all(folder).await?;
+        let path = folder.join("reference.flac");
+        tools
+            .extract_clip(
+                Path::new(&source.path),
+                sample.start_secs,
+                sample.end_secs,
+                &path,
+                &self.stop,
+            )
+            .await
+            .map_err(|e| AppError::Invalid(e.to_string()))?;
+        Ok(ReferenceAudio {
+            path,
+            transcript: Some(sample.corrected.unwrap_or(sample.text)),
+            consent_confirmed: true,
+        })
+    }
+
+    async fn unfinished_for(
+        &self,
+        kind: JobKind,
+        production: Uuid,
+    ) -> Result<Option<Job>, AppError> {
+        Ok(self
+            .db
+            .unfinished_job(kind, "production_id", production)
+            .await?)
+    }
+
+    /// Generates every passage that has no audio yet, including ones that failed before.
+    pub async fn render_production(&self, id: Uuid) -> Result<Job, AppError> {
+        let production = self.require_production(id).await?;
+        self.speech_provider(production.settings["provider"].as_str())?;
+        let _queueing = self.queueing.lock().await;
+        if let Some(job) = self.unfinished_for(JobKind::ProductionRender, id).await? {
+            return Ok(job);
+        }
+        self.db.retry_failed_segments(id).await?;
+        if self.db.segment_counts(id).await?.pending == 0 {
+            return Err(AppError::Invalid("every passage already has audio".into()));
+        }
+        let job = NewJob {
+            // Finished passages are kept, so a retry continues.
+            max_attempts: 2,
+            ..NewJob::new(
+                JobKind::ProductionRender,
+                serde_json::json!({ "production_id": id }),
+            )
+        };
+        let job = self.scheduler.submit(job).await?;
+        self.db.set_render_job(id, job.id).await?;
+        Ok(job)
+    }
+
+    pub async fn export_production(&self, id: Uuid, format: &str) -> Result<Job, AppError> {
+        self.require_production(id).await?;
+        if !FORMATS.contains(&format) {
+            return Err(AppError::Invalid(
+                "the format must be m4b, mp3 or flac".into(),
+            ));
+        }
+        let counts = self.db.segment_counts(id).await?;
+        if counts.pending > 0 || counts.failed > 0 {
+            return Err(AppError::Invalid(format!(
+                "{} passages have no audio yet",
+                counts.pending + counts.failed
+            )));
+        }
+        let _queueing = self.queueing.lock().await;
+        if let Some(job) = self.unfinished_for(JobKind::ProductionExport, id).await? {
+            return Ok(job);
+        }
+        let params = serde_json::json!({ "production_id": id, "format": format });
+        let job = self
+            .scheduler
+            .submit(NewJob::new(JobKind::ProductionExport, params))
+            .await?;
+        self.db.set_export_job(id, job.id).await?;
+        Ok(job)
+    }
+
+    /// Asks for another take of one passage, with new text if given.
+    pub async fn redo_segment(
+        &self,
+        production: Uuid,
+        segment: Uuid,
+        text: Option<String>,
+    ) -> Result<Option<Segment>, AppError> {
+        let found = self.db.segment(segment).await?;
+        let Some(old) = found.filter(|s| s.production_id == production) else {
+            return Ok(None);
+        };
+        let text = text
+            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|t| *t != old.text);
+        if let Some(text) = &text
+            && (text.is_empty() || text.chars().count() > MAX_TEXT_CHARS)
+        {
+            return Err(AppError::Invalid(format!(
+                "a passage needs 1 to {MAX_TEXT_CHARS} characters"
+            )));
+        }
+        self.db.redo_segment(segment, text.as_deref()).await?;
+        if let Some(audio) = old.audio {
+            let path = self
+                .production_folder(production)
+                .join("segments")
+                .join(audio);
+            let _ = tokio::fs::remove_file(path).await;
+        }
+        Ok(self.db.segment(segment).await?)
+    }
+
+    pub async fn delete_production(&self, id: Uuid) -> Result<bool, AppError> {
+        if self.db.production(id).await?.is_none() {
+            return Ok(false);
+        }
+        for kind in [JobKind::ProductionRender, JobKind::ProductionExport] {
+            if self.unfinished_for(kind, id).await?.is_some() {
+                return Err(AppError::Invalid("cancel its job first".into()));
+            }
+        }
+        let folder = self.production_folder(id);
+        if folder.is_dir() {
+            tokio::fs::remove_dir_all(&folder).await?;
+        }
+        Ok(self.db.delete_production(id).await?)
     }
 
     /// Queues an import. `restricted` limits it to the configured library folders, which is

@@ -4,6 +4,7 @@ mod datasets;
 mod generations;
 mod jobs;
 mod library;
+mod productions;
 mod settings;
 mod training;
 
@@ -19,6 +20,7 @@ pub use jobs::{JobTransition, NewJob, TransitionData};
 pub use library::{
     BookChapter, LibraryBook, LibraryStats, Recording, RecordingChapter, RecordingFile,
 };
+pub use productions::{Production, Segment, SegmentCounts};
 pub use training::{TrainingMetric, TrainingRun};
 
 #[derive(Debug, thiserror::Error)]

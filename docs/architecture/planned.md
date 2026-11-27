@@ -23,9 +23,9 @@ alignment and acoustic evidence. Speaker diarization cannot separate characters 
 one narrator. "Unknown" is a valid answer. Compare conditioning strategies before training
 per-character adapters.
 
-## Production and quality (phases 6)
+## Production and quality: remaining work
 
-A persistent manifest of segments, each resumable. Verify output with ASR for missing,
-repeated or invented words; check pacing, loudness and continuity; retry a bounded number of
-times, then flag for review. Export WAV, FLAC, MP3 and chaptered M4B with metadata and a
-synthetic-audio label.
+Chaptered production and export exist ([production](production.md)). Still intended: cover art
+and series metadata, a pronunciation dictionary, continuity between passages, pacing and
+loudness measurements, audio noise and discontinuity checks, side-by-side comparisons and a
+quality review screen.

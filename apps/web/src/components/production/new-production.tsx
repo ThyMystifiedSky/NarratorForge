@@ -1,0 +1,231 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link } from "react-router";
+
+import { Button } from "@/components/ui/button";
+import { Field, Input, Select } from "@/components/ui/field";
+import { ErrorNote, Loading } from "@/components/ui/layout";
+import { api, type ProductionInput } from "@/lib/api";
+
+/** Chooses a clip from a dataset to hold the voice steady across passages. */
+function ReferencePicker({ chosen, onChoose }: { chosen: string; onChoose: (id: string) => void }) {
+  const datasets = useQuery({ queryKey: ["datasets"], queryFn: api.datasets });
+  const [datasetId, setDatasetId] = useState("");
+  const [playing, setPlaying] = useState("");
+  const samples = useQuery({
+    queryKey: ["datasets", datasetId, "samples", "included", 0],
+    queryFn: () => api.samples(datasetId, "included", 0, 6),
+    enabled: datasetId !== "",
+  });
+
+  return (
+    <div className="space-y-2">
+      <Field label="Reference clip from a dataset (optional)" hint="Keeps one voice from passage to passage.">
+        {(a11y) => (
+          <Select
+            {...a11y}
+            value={datasetId}
+            onChange={(e) => {
+              setDatasetId(e.target.value);
+              onChoose("");
+            }}
+          >
+            <option value="">No reference clip</option>
+            {datasets.data?.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.narrator ? `${d.narrator} · ${d.name}` : d.name}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+      <ul className="space-y-2">
+        {samples.data?.map((sample) => (
+          <li key={sample.id} className="space-y-1 text-sm">
+            <label className="flex items-start gap-2">
+              <input
+                type="radio"
+                name="reference"
+                className="mt-1"
+                checked={chosen === sample.id}
+                onChange={() => onChoose(sample.id)}
+              />
+              <span>{sample.corrected ?? sample.text}</span>
+            </label>
+            {playing === sample.id ? (
+              // eslint-disable-next-line jsx-a11y/media-has-caption -- the text is shown above
+              <audio controls autoPlay src={api.sampleAudioUrl(sample.id)} className="h-8 w-full" />
+            ) : (
+              <Button variant="outline" size="sm" onClick={() => setPlaying(sample.id)}>
+                Listen
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function NewProduction({ onCreated }: { onCreated: (id: string) => void }) {
+  const client = useQueryClient();
+  const books = useQuery({ queryKey: ["library", "books"], queryFn: api.books });
+  const providers = useQuery({ queryKey: ["providers"], queryFn: api.providers });
+  const training = useQuery({ queryKey: ["training"], queryFn: api.training });
+  const [bookId, setBookId] = useState("");
+  const [skipped, setSkipped] = useState<number[]>([]);
+  const [provider, setProvider] = useState("");
+  const [voice, setVoice] = useState("");
+  const [description, setDescription] = useState("");
+  const [reference, setReference] = useState("");
+  const [consent, setConsent] = useState(false);
+
+  const book = books.data?.find((b) => b.id === bookId) ?? books.data?.[0];
+  const chapters = useQuery({
+    queryKey: ["library", "book", book?.id],
+    queryFn: () => api.bookChapters(book?.id ?? ""),
+    enabled: book !== undefined,
+  });
+  const included = (chapters.data ?? []).filter((c) => !skipped.includes(c.position));
+  const available = (providers.data ?? []).filter((p) => p.available);
+  const voices = (training.data?.runs ?? []).filter((r) => r.checkpoints.some((c) => c.step > 0));
+
+  const create = useMutation({
+    mutationFn: () => {
+      const [run, step] = voice.split(":");
+      const input: ProductionInput = {
+        book_id: book?.id ?? "",
+        chapters: included.map((c) => c.position),
+        provider: provider || undefined,
+        voice_run: run || undefined,
+        voice_step: step ? Number(step) : undefined,
+        voice_description: description || undefined,
+        reference_sample_id: reference || undefined,
+        consent,
+      };
+      return api.createProduction(input);
+    },
+    onSuccess: (production) => {
+      onCreated(production.id);
+      void client.invalidateQueries({ queryKey: ["productions"] });
+    },
+  });
+
+  if (!books.data) return books.error ? <ErrorNote error={books.error} /> : <Loading />;
+  if (!book) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Import an ebook in the <Link to="/library" className="underline">library</Link> first.
+      </p>
+    );
+  }
+
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        create.mutate();
+      }}
+    >
+      <Field label="Ebook">
+        {(a11y) => (
+          <Select
+            {...a11y}
+            value={book.id}
+            onChange={(e) => {
+              setBookId(e.target.value);
+              setSkipped([]);
+            }}
+          >
+            {books.data.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.title}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+      <details>
+        <summary className="cursor-pointer text-sm">
+          Sections: {included.length} of {chapters.data?.length ?? 0} (leave out front matter here)
+        </summary>
+        <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto text-sm">
+          {chapters.data?.map((chapter) => (
+            <li key={chapter.position}>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={!skipped.includes(chapter.position)}
+                  onChange={(e) =>
+                    setSkipped((now) =>
+                      e.target.checked
+                        ? now.filter((p) => p !== chapter.position)
+                        : [...now, chapter.position],
+                    )
+                  }
+                />
+                <span className="truncate">{chapter.title ?? `Section ${chapter.position + 1}`}</span>
+                <span className="text-xs text-muted-foreground">{chapter.words} words</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </details>
+      {available.length > 1 && (
+        <Field label="Engine">
+          {(a11y) => (
+            <Select {...a11y} value={provider} onChange={(e) => setProvider(e.target.value)}>
+              {available.map((option, index) => (
+                <option key={option.id} value={index === 0 ? "" : option.id}>
+                  {option.display_name}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      )}
+      {voices.length > 0 && (
+        <Field label="Trained voice">
+          {(a11y) => (
+            <Select {...a11y} value={voice} onChange={(e) => setVoice(e.target.value)}>
+              <option value="">None (base model)</option>
+              {voices.map(({ run, checkpoints }) => (
+                <optgroup key={run.id} label={`${run.narrator} · ${run.name}`}>
+                  {checkpoints
+                    .filter((c) => c.step > 0)
+                    .map((c) => (
+                      <option key={c.step} value={`${run.id}:${c.step}`}>
+                        {run.name}, step {c.step}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </Select>
+          )}
+        </Field>
+      )}
+      <Field label="Voice description (optional)" hint="For example: an older man, warm and unhurried.">
+        {(a11y) => (
+          <Input {...a11y} value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
+        )}
+      </Field>
+      <ReferencePicker chosen={reference} onChoose={setReference} />
+      {reference && (
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+          I have the rights to this recording and the speaker&apos;s consent to use their voice.
+        </label>
+      )}
+      {!voice && !reference && (
+        <p className="text-xs text-warning">
+          Without a trained voice or a reference clip, the voice can change from one passage to the next.
+        </p>
+      )}
+      <ErrorNote error={create.error ?? chapters.error} />
+      <Button type="submit" disabled={create.isPending || included.length === 0 || (reference !== "" && !consent)}>
+        Prepare audiobook
+      </Button>
+    </form>
+  );
+}
