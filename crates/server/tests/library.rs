@@ -976,3 +976,105 @@ async fn a_book_becomes_a_chaptered_audiobook_that_can_be_corrected() {
     assert!(!production_folder.exists());
     server.app.shutdown().await;
 }
+
+#[tokio::test]
+async fn voiced_characters_read_their_own_quotes_in_one_designed_voice() {
+    if ffmpeg().is_none() {
+        return;
+    }
+    let server = server().await;
+    let path = server.dir.path().join("media/door.txt");
+    let text = "\u{201c}Who is there?\u{201d} said Mara.\n\n\u{201c}Come in,\u{201d} said Mara.";
+    std::fs::write(&path, text).unwrap();
+    let imported = import(&server, json!({ "kind": "book", "path": path })).await;
+    let book = imported["result"]["book_id"].as_str().unwrap().to_string();
+    let request = json!({ "book_id": book, "character_voices": true, "seed": 7 });
+    let (status, reply) = call(&server, "POST", "/api/productions", Some(request.clone())).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+
+    let book_id = book.parse().unwrap();
+    let series = server.app.create_series("Doors").await.unwrap();
+    server
+        .app
+        .set_book_series(book_id, Some(series.id), None)
+        .await
+        .unwrap();
+    let mara = server.app.add_character(series.id, "Mara").await.unwrap();
+    let uri = format!("/api/characters/{}", mara.id);
+    let change = json!({ "voice_description": "a woman (low)" });
+    let (status, _) = call(&server, "PATCH", &uri, Some(change)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let change = json!({ "voice_description": "a young woman, low and calm" });
+    let (status, _) = call(&server, "PATCH", &uri, Some(change)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let stored = server
+        .app
+        .db
+        .book_chapter(book_id, 0)
+        .await
+        .unwrap()
+        .unwrap();
+    let stored = stored.text.unwrap();
+    let rows: Vec<nf_database::QuoteRow> =
+        ["\u{201c}Who is there?\u{201d}", "\u{201c}Come in,\u{201d}"]
+            .iter()
+            .enumerate()
+            .map(|(position, quote)| {
+                let start = stored.find(quote).unwrap();
+                nf_database::QuoteRow {
+                    id: uuid::Uuid::now_v7(),
+                    book_id,
+                    chapter: 0,
+                    position: position as i64,
+                    start_byte: start as i64,
+                    end_byte: (start + quote.len()) as i64,
+                    text: (*quote).into(),
+                    character_id: Some(mara.id),
+                    confidence: 1.0,
+                    source: "model".into(),
+                }
+            })
+            .collect();
+    server
+        .app
+        .db
+        .save_chapter_quotes(book_id, 0, "test", &rows)
+        .await
+        .unwrap();
+
+    let (status, production) = call(&server, "POST", "/api/productions", Some(request)).await;
+    assert_eq!(status, StatusCode::CREATED, "{production}");
+    assert_eq!(production["settings"]["cast"][0]["name"], "Mara");
+    let base = format!("/api/productions/{}", production["id"].as_str().unwrap());
+    let rendered = call(&server, "POST", &format!("{base}/render"), None).await;
+    finish(&server, rendered).await;
+
+    let (_, listed) = call(&server, "GET", &format!("{base}/segments"), None).await;
+    let parts: Vec<(&str, Option<&str>, &str)> = listed["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["text"].as_str().unwrap(),
+                s["speaker"].as_str(),
+                s["status"].as_str().unwrap(),
+            )
+        })
+        .filter(|(text, ..)| *text != "door")
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            ("\u{201c}Who is there?\u{201d}", Some("Mara"), "passed"),
+            ("said Mara.", None, "passed"),
+            ("\u{201c}Come in,\u{201d}", Some("Mara"), "passed"),
+            ("said Mara.", None, "passed"),
+        ]
+    );
+    let (_, summary) = call(&server, "GET", &base, None).await;
+    let folder = PathBuf::from(summary["folder"].as_str().unwrap());
+    assert!(folder.join("segments/cast-000.wav").is_file());
+    server.app.shutdown().await;
+}

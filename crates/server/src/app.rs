@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
@@ -5,10 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nf_audio::Ffmpeg;
+use nf_characters::voiced_pieces;
 use nf_core::speech::{MAX_TEXT_CHARS, ReferenceAudio, SynthesisRequest, Voice};
 use nf_core::training::TrainingConfig;
 use nf_core::{AppConfig, EventBus, Job, JobKind, RuntimeSettings, now_ms};
-use nf_database::{Db, DbError, NewJob, Production, Segment, TrainingRun};
+use nf_database::{Db, DbError, LibraryBook, NewJob, Production, Segment, TrainingRun};
 use nf_datasets::chunks;
 use nf_hardware::GpuMonitor;
 use nf_models::{ModelSpec, ModelStore};
@@ -30,7 +32,8 @@ use crate::handlers::{
 };
 use crate::library::{AudioImport, BookImport, ImportParams, display_path, within};
 use crate::production::{
-    CHUNK_CHARS, FORMATS, ProductionExport, ProductionRender, ProductionSettings, production_dir,
+    CHUNK_CHARS, CastVoice, FORMATS, ProductionExport, ProductionRender, ProductionSettings,
+    production_dir,
 };
 use crate::training::{Checkpoint, LoraTraining, TrainingParams, checkpoints, run_dir};
 
@@ -83,6 +86,9 @@ pub struct ProductionInput {
     pub narrator: Option<String>,
     pub seed: Option<u32>,
     pub verify: Option<bool>,
+    /// Read quotes in their speakers' voices, for characters that have a voice description.
+    #[serde(default)]
+    pub character_voices: bool,
 }
 
 /// What a client sends to generate speech. Omitted settings come from `RuntimeSettings`.
@@ -495,6 +501,12 @@ impl App {
             .map(|d| clean_name(&d))
             .filter(|d| !d.is_empty());
 
+        let voiced = if input.character_voices {
+            self.voiced_characters(&book).await?
+        } else {
+            HashMap::new()
+        };
+        let mut speaking: Vec<CastVoice> = Vec::new();
         let mut passages = Vec::new();
         for chapter in self.db.book_chapters(book.id).await? {
             if input
@@ -506,8 +518,39 @@ impl App {
             }
             let full = self.db.book_chapter(book.id, chapter.position).await?;
             let text = full.and_then(|c| c.text).unwrap_or_default();
-            let found = chunks(&text, CHUNK_CHARS);
-            let Some(first) = found.first() else { continue };
+            let quotes = if voiced.is_empty() {
+                Vec::new()
+            } else {
+                self.db
+                    .quotes(book.id, Some(chapter.position), false, 0, u32::MAX)
+                    .await?
+            };
+            let spans: Vec<_> = quotes
+                .iter()
+                .filter_map(|q| {
+                    let member = voiced.get(&q.character_id?)?;
+                    let span =
+                        usize::try_from(q.start_byte).ok()?..usize::try_from(q.end_byte).ok()?;
+                    Some((span, member))
+                })
+                .collect();
+            let mut found = Vec::new();
+            for piece in voiced_pieces(&text, &spans) {
+                if let Some(member) = piece.speaker
+                    && !speaking.iter().any(|s| s.name == member.name)
+                {
+                    speaking.push(member.clone());
+                }
+                let speaker = piece.speaker.map(|m| m.name.clone());
+                let mut cut = chunks(&text[piece.span], CHUNK_CHARS);
+                if let Some(last) = cut.last_mut() {
+                    last.ends_paragraph = piece.ends_paragraph;
+                }
+                found.extend(cut.into_iter().map(|c| (c, speaker.clone())));
+            }
+            let Some((first, _)) = found.first() else {
+                continue;
+            };
             let title = chapter
                 .title
                 .as_deref()
@@ -518,13 +561,13 @@ impl App {
             if let Some(title) = &title
                 && !first.text.to_lowercase().starts_with(&title.to_lowercase())
             {
-                passages.push((position, title.clone(), title.clone(), true));
+                passages.push((position, title.clone(), title.clone(), true, None));
             }
             let name = title.unwrap_or_else(|| format!("Section {}", position + 1));
             passages.extend(
-                found
-                    .into_iter()
-                    .map(|c| (position, name.clone(), c.text, c.ends_paragraph)),
+                found.into_iter().map(|(c, speaker)| {
+                    (position, name.clone(), c.text, c.ends_paragraph, speaker)
+                }),
             );
             if passages.len() > 100_000 {
                 return Err(invalid("that is too much text for one production"));
@@ -532,6 +575,11 @@ impl App {
         }
         if passages.is_empty() {
             return Err(invalid("the chosen chapters hold no text"));
+        }
+        if input.character_voices && speaking.is_empty() {
+            return Err(invalid(
+                "none of the voiced characters speaks in the chosen chapters",
+            ));
         }
 
         let id = Uuid::now_v7();
@@ -574,6 +622,7 @@ impl App {
                     .seed
                     .unwrap_or_else(|| Uuid::now_v7().as_u128() as u32),
                 verification,
+                cast: speaking,
             })
             .map_err(|e| AppError::Invalid(e.to_string()))?,
             render_job: None,
@@ -583,7 +632,7 @@ impl App {
         let segments: Vec<Segment> = (0_i64..)
             .zip(passages)
             .map(
-                |(position, (chapter, chapter_title, text, ends_paragraph))| Segment {
+                |(position, (chapter, chapter_title, text, ends_paragraph, speaker))| Segment {
                     id: Uuid::now_v7(),
                     production_id: id,
                     position,
@@ -591,6 +640,7 @@ impl App {
                     chapter_title,
                     ends_paragraph,
                     text,
+                    speaker,
                     status: "pending".into(),
                     audio: None,
                     duration_secs: None,
@@ -602,6 +652,34 @@ impl App {
             .collect();
         self.db.insert_production(&production, &segments).await?;
         Ok(production)
+    }
+
+    /// The book's characters that have a voice, by id.
+    async fn voiced_characters(
+        &self,
+        book: &LibraryBook,
+    ) -> Result<HashMap<Uuid, CastVoice>, AppError> {
+        let cast = match book.series_id {
+            Some(series) => self.db.characters(series).await?,
+            None => Vec::new(),
+        };
+        let voiced: HashMap<Uuid, CastVoice> = cast
+            .into_iter()
+            .filter(|c| !c.voice_description.is_empty())
+            .map(|c| {
+                let voice = CastVoice {
+                    name: c.name,
+                    description: c.voice_description,
+                };
+                (c.id, voice)
+            })
+            .collect();
+        if voiced.is_empty() {
+            return Err(AppError::Invalid(
+                "analyze this book and describe at least one character's voice first".into(),
+            ));
+        }
+        Ok(voiced)
     }
 
     /// A training sample, copied into the production, to condition every passage on.

@@ -7,6 +7,7 @@ use nf_characters::{
     KnownCharacter, Roster, find_quotes, parse_reply, reply_schema, speaker_name, system_prompt,
     user_prompt, windows,
 };
+use nf_core::speech::MAX_VOICE_DESCRIPTION_CHARS;
 use nf_core::{Job, JobKind, ResourceRequirements, RuntimeSettings, now_ms};
 use nf_database::{Character, Db, LibraryBook, NewJob, QuoteRow, Series};
 use nf_providers::{
@@ -416,7 +417,15 @@ impl App {
             character.description = clean_name(&description);
         }
         if let Some(voice) = change.voice_description {
-            character.voice_description = clean_name(&voice);
+            let voice = clean_name(&voice);
+            // The speech model reads the description inside parentheses.
+            if voice.chars().count() > MAX_VOICE_DESCRIPTION_CHARS || voice.contains(['(', ')']) {
+                return Err(AppError::Invalid(format!(
+                    "a voice description is at most {MAX_VOICE_DESCRIPTION_CHARS} characters, \
+                     without parentheses"
+                )));
+            }
+            character.voice_description = voice;
         }
         if !self.db.update_character(&character).await? {
             return Err(invalid("the series already has a character of that name"));

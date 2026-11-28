@@ -39,6 +39,7 @@ function SegmentRow({ segment }: { segment: Segment }) {
         <Badge tone={status.tone}>{status.label}</Badge>
         <span>
           {segment.chapter_title}
+          {segment.speaker && ` · ${segment.speaker}`}
           {segment.duration_secs !== null && ` · ${formatDuration(segment.duration_secs)}`}
         </span>
       </div>

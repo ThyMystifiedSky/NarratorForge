@@ -79,6 +79,7 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
   const [description, setDescription] = useState("");
   const [reference, setReference] = useState("");
   const [consent, setConsent] = useState(false);
+  const [characterVoices, setCharacterVoices] = useState(false);
 
   const book = books.data?.find((b) => b.id === bookId) ?? books.data?.[0];
   const chapters = useQuery({
@@ -86,6 +87,12 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
     queryFn: () => api.bookChapters(book?.id ?? ""),
     enabled: book !== undefined,
   });
+  const cast = useQuery({
+    queryKey: ["characters", book?.series_id],
+    queryFn: () => api.characters(book?.series_id ?? ""),
+    enabled: Boolean(book?.series_id),
+  });
+  const voiced = (cast.data ?? []).filter((c) => c.voice_description);
   const included = (chapters.data ?? []).filter((c) => !skipped.includes(c.position));
   const available = (providers.data ?? []).filter((p) => p.available);
   const voices = (training.data?.runs ?? []).filter((r) => r.checkpoints.some((c) => c.step > 0));
@@ -102,6 +109,7 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
         voice_description: description || undefined,
         reference_sample_id: reference || undefined,
         consent,
+        character_voices: characterVoices && voiced.length > 0 ? true : undefined,
       };
       return api.createProduction(input);
     },
@@ -136,6 +144,7 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
             onChange={(e) => {
               setBookId(e.target.value);
               setSkipped([]);
+              setCharacterVoices(false);
             }}
           >
             {books.data.map((b) => (
@@ -216,6 +225,28 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
           <input type="checkbox" className="mt-1" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
           I have the rights to this recording and the speaker&apos;s consent to use their voice.
         </label>
+      )}
+      {voiced.length > 0 ? (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={characterVoices}
+            onChange={(e) => setCharacterVoices(e.target.checked)}
+          />
+          <span>
+            Give characters their own voices
+            <span className="block text-xs text-muted-foreground">
+              {voiced.map((c) => c.name).join(", ")}. Quotes are generated apart from the narration
+              around them.
+            </span>
+          </span>
+        </label>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          For character voices, analyze this book and describe voices on the{" "}
+          <Link to="/characters" className="underline">Characters</Link> page.
+        </p>
       )}
       {!voice && !reference && (
         <p className="text-xs text-warning">

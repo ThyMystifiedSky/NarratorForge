@@ -26,6 +26,8 @@ pub struct Segment {
     pub chapter_title: String,
     pub ends_paragraph: bool,
     pub text: String,
+    /// The character whose voice reads it; `None` is the narrator.
+    pub speaker: Option<String>,
     /// `pending`, `passed`, `needs_review`, `not_checked` or `failed`.
     pub status: String,
     pub audio: Option<String>,
@@ -76,6 +78,7 @@ fn segment(row: &SqliteRow) -> Result<Segment> {
         chapter_title: row.try_get("chapter_title")?,
         ends_paragraph: row.try_get::<i64, _>("ends_paragraph")? != 0,
         text: row.try_get("text")?,
+        speaker: row.try_get("speaker")?,
         status: row.try_get("status")?,
         audio: row.try_get("audio")?,
         duration_secs: row.try_get("duration_secs")?,
@@ -108,7 +111,8 @@ impl Db {
         for s in segments {
             sqlx::query(
                 "INSERT INTO segments (id, production_id, position, chapter, chapter_title, \
-                 ends_paragraph, text, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')",
+                 ends_paragraph, text, speaker, status) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')",
             )
             .bind(s.id.to_string())
             .bind(id.as_str())
@@ -117,6 +121,7 @@ impl Db {
             .bind(s.chapter_title.as_str())
             .bind(i64::from(s.ends_paragraph))
             .bind(s.text.as_str())
+            .bind(s.speaker.as_deref())
             .execute(&mut *tx)
             .await?;
         }

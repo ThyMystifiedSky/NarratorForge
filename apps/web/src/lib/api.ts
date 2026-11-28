@@ -306,6 +306,8 @@ export interface Segment {
   position: number;
   chapter_title: string;
   text: string;
+  /** The character whose voice reads it; null is the narrator. */
+  speaker: string | null;
   status: SegmentStatus;
   audio: string | null;
   duration_secs: number | null;
@@ -347,6 +349,7 @@ export interface ProductionInput {
   voice_description?: string;
   reference_sample_id?: string;
   consent?: boolean;
+  character_voices?: boolean;
 }
 
 export interface BookSection {
