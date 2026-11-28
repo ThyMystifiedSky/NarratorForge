@@ -8,6 +8,7 @@ Each is listed separately.
 | Model | Revision | Code license | Weights license | Training data |
 |---|---|---|---|---|
 | [openbmb/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) | `7936080b41163874f38610f46f438e2c0757f9fd` | Apache-2.0 | Apache-2.0 (model card) | Described by the authors; individual dataset licenses **not reviewed** |
+| [Systran/faster-whisper-large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) | `edaa852ec7e145841d8ffdb056a99866b5f0a478` | MIT (faster-whisper) | MIT (model card) | Whisper's training data is not public |
 
 Files fetched: `config.json`, `special_tokens_map.json`, `tokenizer.json`,
 `tokenizer_config.json`, `audiovae.pth`, `model.safetensors`. The repository's
@@ -16,15 +17,16 @@ pickle-format file; it is checksum-pinned and loaded with `weights_only=True`.
 
 The ZipEnhancer denoiser that VoxCPM can load is disabled and not downloaded.
 
-| [Systran/faster-whisper-large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) | `edaa852ec7e145841d8ffdb056a99866b5f0a478` | MIT (faster-whisper) | MIT (model card) | Whisper's training data is not public |
-
 ## Used only by benchmark scripts
 
 | Model | Use | Weights license |
 |---|---|---|
 | [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | `benchmarks/asr_check.py` | MIT (model card) |
+| [speechbrain/spkrec-ecapa-voxceleb](https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb), revision `0f99f2d0ebe89ac095bcc5903c4dd8f72b367286`, `embedding_model.ckpt` only | `benchmarks/voice_measure.py` | Apache-2.0 (model card); trained on VoxCeleb, whose terms were **not reviewed** |
 
-Not pinned to a revision; it is not part of the application.
+The Whisper model is not pinned to a revision. The ECAPA checkpoint is a pickle file loaded with
+`weights_only=True`; its repository configuration code is not run. Neither is part of the
+application. The measurement uses SpeechBrain (Apache-2.0) in a throwaway environment.
 
 ## Candidates, not integrated (verify before use)
 
