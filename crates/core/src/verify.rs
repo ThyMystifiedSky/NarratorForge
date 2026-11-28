@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::numbers::{as_digits, join_digit_groups};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VerificationStatus {
@@ -104,11 +106,13 @@ pub fn token_spans(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
     tokens
 }
 
+/// The words of a text as they are compared: numbers count the same however they are written.
 fn tokens(text: &str) -> Vec<String> {
-    token_spans(text)
+    let words = token_spans(&join_digit_groups(text))
         .into_iter()
         .map(|(word, _)| word)
-        .collect()
+        .collect();
+    as_digits(words)
 }
 
 /// Word-level edit alignment, counted by kind.
@@ -202,9 +206,54 @@ mod tests {
             text,
             "On the 17th step the woods sighed, and Marta stopped to listen.",
         );
-        assert_eq!((result.substituted, result.passed), (2, true));
+        // "woods" is the one difference; "17th" is the same number.
+        assert_eq!((result.substituted, result.passed), (1, true));
         // One filler word is not worth a retake.
         assert!(compare(LINE, &format!("{LINE} ah")).passed);
+    }
+
+    #[test]
+    fn numbers_match_however_they_are_written() {
+        for (text, heard) in [
+            ("One hundred coins.", "100 coins."),
+            (
+                "Level two hundred and forty-six awaits.",
+                "Level 246 awaits.",
+            ),
+            (
+                "It has grown to Level 185!",
+                "It has grown to level one hundred eighty five.",
+            ),
+            ("She paid 1,000 marks.", "She paid a thousand marks."),
+            ("On the seventeenth day.", "On the 17th day."),
+            ("The twenty-first gate.", "The 21st gate."),
+            ("Three million, five hundred thousand.", "3,500,000"),
+        ] {
+            let result = compare(text, heard);
+            assert_eq!(
+                (result.errors(), result.passed),
+                (0, true),
+                "{text} / {heard}"
+            );
+        }
+    }
+
+    #[test]
+    fn different_numbers_still_differ() {
+        // Counting aloud is not a sum, and a wrong number is still wrong.
+        assert_eq!(compare("one two three", "6").errors(), 3);
+        assert!(compare("Take twenty and one more.", "Take twenty and one more.").passed);
+        assert_eq!(compare("Level 246.", "Level 264.").errors(), 1);
+        assert_eq!(compare("twenty five", "20 5").errors(), 2);
+        // Words that only look like parts of a number stay words.
+        assert_eq!(
+            compare("a hundred and a half", "100 and a half").errors(),
+            0
+        );
+        assert_eq!(
+            compare("a half and a quarter", "a half and a quarter").errors(),
+            0
+        );
     }
 
     #[test]

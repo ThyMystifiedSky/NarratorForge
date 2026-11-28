@@ -16,5 +16,6 @@ words ("17th", unfamiliar names). A single extra filler word is tolerated.
 
 **Consequences.** About 4.3 GB more VRAM and roughly 0.1 s per second of audio. Not caught:
 a single wrong, added or dropped word, mispronunciation, wrong voice, odd pacing or noise.
-Numbers written as words in the text but as digits by the transcriber can cause false
-rejections. The transcriber's own mistakes can hide or invent defects.
+English numbers are compared as digits, so "one hundred" and "100" match; years read in two
+halves ("nineteen eighty-four"), decimals, money and other languages are not converted and can
+cause false rejections. The transcriber's own mistakes can hide or invent defects.
