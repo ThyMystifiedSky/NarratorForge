@@ -18,7 +18,7 @@ LoRA fine-tuning of VoxCPM2 on an exported dataset, using the official trainer.
   repeated.
 
 Defaults: LoRA rank and alpha 32, on the language model and the diffusion transformer, no
-projection layers, learning rate 1e-4, batch 2 with 8 accumulation steps, bf16.
+projection layers, learning rate 1e-4, batch 4 with 4 accumulation steps, bf16.
 
 The trainer runs offline. Its dataset caches, which contain dataset text, stay in
 `<data>/training-cache/`.
@@ -31,18 +31,28 @@ base model. A voice can only be used with the model revision it was trained on.
 
 ## Measured
 
-RTX 5090, Windows, book 14 dataset (9,853 training clips), desktop otherwise idle:
+RTX 5090, Windows, book 14 ebook-aligned dataset (10,777 training clips).
 
-| | |
-|---|---|
-| Peak memory reserved by PyTorch | 19.0 to 19.3 GiB |
-| Whole card, including about 5.6 GiB of other programs | about 25.4 GiB |
-| Time per step (16 clips) | about 1.6 s |
-| Start-up before the first step | about 30 to 60 s |
+**A 1,000-step run** (batch 2 with 8 accumulation steps, measuring every 100 steps): 35 minutes,
+about 1.6 s per step and the rest measuring. Peak reserved 22.7 GiB. Held-out loss went from
+1.169 to a best of 1.038 at step 700 and 1.056 at the end; it changed little after step 300.
+This says nothing about how the voice sounds, which **no listener has judged yet**.
 
-So 1,000 steps should take around half an hour. **No run longer than 40 steps has been made**,
-so nothing is known about voice quality. Over 40 steps the held-out loss went from 1.145 to
-1.106, which is too little to mean anything.
+**Batch size**, all with an effective batch of 16:
+
+| Micro-batch | Seconds per step | Peak allocated / reserved |
+|---|---|---|
+| 2 (8 accumulation) | 1.67 | 17.3 / 20.5 GiB |
+| 4, no memory limit | 1.60 mean, 1.18 median | 21.1 / 31.6 GiB: spilled into system memory |
+| 4, limited to 85% of the card | **0.92** | 27.0 GiB reserved |
+| 8 | did not fit | |
+
+The batch 2 and limited batch 4 figures are over 200 steps, and their losses stayed within about
+0.01 of each other. PyTorch is now limited to 85% of the card, or what is free less 1 GiB if that
+is smaller. 8 loading workers instead of 2 made no difference.
+
+The trainer drops clips longer than `max_batch_tokens` divided by the batch size; NarratorForge
+grows that budget with the batch, so nothing is dropped.
 
 Both speech engines loaded a trained adapter and their output changed. The adapter's rank and
 alpha must be read from its `lora_config.json`: the official runtime assumes rank 8 otherwise.

@@ -278,7 +278,7 @@ async fn main() -> anyhow::Result<()> {
             let training = nf_core::training::TrainingConfig {
                 steps,
                 save_interval,
-                valid_interval: (steps / 2).clamp(10, 100),
+                valid_interval: (steps / 4).clamp(10, 250),
                 ..Default::default()
             };
             run_job(config, |app| async move {

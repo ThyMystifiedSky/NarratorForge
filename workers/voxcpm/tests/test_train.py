@@ -4,9 +4,10 @@ import hashlib
 import threading
 
 import pytest
+import yaml
 from nf_worker.runtime import Cancelled, WorkerFailure
 
-from nf_voxcpm import train
+from nf_voxcpm import train, train_entry
 
 # Lines as the official trainer printed them on a real run.
 LINE = (
@@ -104,6 +105,24 @@ def test_reports_metrics_progress_and_the_checkpoint(tmp_path):
     assert result["peak_reserved_mib"] == 19036
     assert ("train/loss/diff", 1.0, 0) in context.metrics
     assert context.messages[-1] == (1.0, "step 4 of 4")
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 8])
+def test_a_larger_batch_does_not_drop_longer_clips(tmp_path, batch_size):
+    # The trainer silently drops clips longer than max_batch_tokens // batch_size.
+    params = parameters(tmp_path, GOOD) | {"batch_size": batch_size}
+    (tmp_path / "out").mkdir()
+    with open(train.write_config(params), encoding="utf-8") as file:
+        config = yaml.safe_load(file)
+    assert config["max_batch_tokens"] // config["batch_size"] == 4096
+
+
+def test_pytorch_is_kept_within_the_memory_that_is_free():
+    gib = 1 << 30
+    assert train_entry.memory_fraction(30 * gib, 32 * gib) == 0.85
+    # Another program holds 12 GiB: stay inside the rest, with a GiB to spare.
+    assert train_entry.memory_fraction(20 * gib, 32 * gib) == 19 / 32
+    assert train_entry.memory_fraction(0, 32 * gib) == 0.05
 
 
 def test_an_altered_trainer_is_refused(tmp_path):

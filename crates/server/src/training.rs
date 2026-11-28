@@ -18,8 +18,15 @@ use uuid::Uuid;
 
 use crate::datasets::{export_dir, folder_name};
 
-/// 19.0 GiB reserved by PyTorch was measured at batch 2 on an RTX 5090, plus its context.
-const ESTIMATED_VRAM_MIB: u64 = 21 * 1024;
+/// Free memory a run needs, measured on an RTX 5090 with some spare: PyTorch allocated at most
+/// 17.3 GiB at a batch of 2 and 21.1 GiB at 4, plus its context.
+fn estimated_vram_mib(batch_size: u64) -> u64 {
+    if batch_size <= 2 {
+        21 * 1024
+    } else {
+        24 * 1024
+    }
+}
 /// Metrics are written in groups, so the database is not touched dozens of times a second.
 const METRIC_BATCH: usize = 40;
 
@@ -179,7 +186,12 @@ impl JobHandler for LoraTraining {
         JobKind::LoraTraining
     }
 
-    async fn requirements(&self, _job: &Job) -> ResourceRequirements {
+    async fn requirements(&self, job: &Job) -> ResourceRequirements {
+        let run = match serde_json::from_value::<TrainingParams>(job.params.clone()) {
+            Ok(params) => self.db.training_run(params.run_id).await.ok().flatten(),
+            Err(_) => None,
+        };
+        let batch = run.and_then(|r| r.config["batch_size"].as_u64());
         // Memory held by our own idle models is released before training starts.
         let mut reclaimable: u64 = self
             .providers
@@ -192,7 +204,9 @@ impl JobHandler for LoraTraining {
         }
         ResourceRequirements {
             gpu: true,
-            vram_mib: ESTIMATED_VRAM_MIB.saturating_sub(reclaimable).max(1),
+            vram_mib: estimated_vram_mib(batch.unwrap_or(u64::MAX))
+                .saturating_sub(reclaimable)
+                .max(1),
         }
     }
 

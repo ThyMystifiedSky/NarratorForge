@@ -50,6 +50,11 @@ def command(trainer: str, config: str) -> list[str]:
     return [sys.executable, "-I", "-u", "-X", "utf8", entry, trainer, config]
 
 
+# Longest clip kept, in the trainer's tokens. It drops clips over max_batch_tokens divided by the
+# batch size, so the budget has to grow with the batch.
+MAX_CLIP_TOKENS = 4096
+
+
 def write_config(params: dict[str, Any]) -> str:
     import yaml
 
@@ -72,7 +77,7 @@ def write_config(params: dict[str, Any]) -> str:
         "learning_rate": float(params["learning_rate"]),
         "weight_decay": 0.01,
         "warmup_steps": min(100, max(1, params["steps"] // 10)),
-        "max_batch_tokens": 8192,
+        "max_batch_tokens": MAX_CLIP_TOKENS * params["batch_size"],
         "max_grad_norm": 1.0,
         "save_path": os.path.join(output, "checkpoints"),
         "tensorboard": os.path.join(output, "logs"),

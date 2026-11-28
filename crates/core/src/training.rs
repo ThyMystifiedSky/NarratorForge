@@ -21,13 +21,16 @@ impl Default for TrainingConfig {
     fn default() -> Self {
         Self {
             steps: 1000,
-            batch_size: 2,
-            grad_accum_steps: 8,
+            // 4 x 4 trains 1.8 times as fast as 2 x 8 on a 32 GB card, with the same
+            // effective batch of 16.
+            batch_size: 4,
+            grad_accum_steps: 4,
             learning_rate: 1e-4,
             lora_rank: 32,
             lora_alpha: 32,
             save_interval: 250,
-            valid_interval: 100,
+            // Measuring generates audio too and costs most of a minute, so not often.
+            valid_interval: 250,
         }
     }
 }

@@ -10,8 +10,8 @@ import { Badge, Card, Empty, ErrorNote, Loading, Meter, PageHeader, type Tone } 
 import { api, type Dataset, type JobStatus, type TrainingConfig, type TrainingSummary } from "@/lib/api";
 import { formatDuration, formatTime } from "@/lib/utils";
 
-/** Measured on an RTX 5090: about 1.6 s per step of 16 clips. */
-const SECONDS_PER_CLIP = 0.1;
+/** Measured on an RTX 5090: about 0.92 s per step of 16 clips at a batch of 4. */
+const SECONDS_PER_CLIP = 0.06;
 
 export function estimateSeconds(config: TrainingConfig): number {
   return config.steps * config.batch_size * config.grad_accum_steps * SECONDS_PER_CLIP;
@@ -114,7 +114,7 @@ function NewRun({ datasets, defaults }: { datasets: Dataset[]; defaults: Trainin
           ))}
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          The model is never quantized. A larger batch needs more GPU memory; about 19 GB was measured at 2.
+          The model is never quantized. A larger batch trains faster but needs more GPU memory: about 21 GB at 4, 17 GB at 2. At 8 it did not fit in 32 GB.
         </p>
       </details>
       <ErrorNote error={start.error} />
