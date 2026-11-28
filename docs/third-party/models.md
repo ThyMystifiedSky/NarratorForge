@@ -33,7 +33,7 @@ Not pinned to a revision; it is not part of the application.
 | wav2vec2 alignment models | Forced alignment | Differ per language, with differing licenses |
 | pyannote diarization | Optional | Gated; requires accepting terms |
 | BookNLP models | Character analysis | Code is MIT; weight terms not reviewed |
-| Qwen3.8-27B | Literary analysis | Check the card of the exact build |
+| Qwen3.8-27B | Dialogue attribution, through a server you run (tested: Ollama `qwen3.8:27b`, Q4_K_M) | Not downloaded by NarratorForge; check the card of the exact build |
 | Qwen3-TTS | Future speech provider | Code is Apache-2.0; check each model card |
 
 ## Packages whose metadata declares no license

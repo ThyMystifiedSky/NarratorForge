@@ -556,6 +556,9 @@ describe("word check", () => {
       default_inference_timesteps: 10,
       verify_speech: false,
       max_regenerations: 4,
+      llm_url: "http://127.0.0.1:11434/v1",
+      llm_model: "qwen",
+      llm_allow_remote: false,
     };
     const fetchMock = mockApi((url) =>
       url === "/api/settings" ? Response.json(settings) : undefined,
@@ -569,6 +572,91 @@ describe("word check", () => {
       const call = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
       expect(JSON.parse(String(call?.[1]?.body))).toEqual({ ...settings, max_regenerations: 3 });
     });
+  });
+});
+
+const book = {
+  id: "b1",
+  title: "The Door",
+  authors: [],
+  language: "en",
+  words: 20,
+  chapter_count: 1,
+  series_id: "s1",
+  series_number: null,
+};
+
+const character = (id: string, name: string, quotes: number) => ({
+  id,
+  series_id: "s1",
+  name,
+  aliases: [],
+  description: "",
+  voice_description: "",
+  quotes,
+});
+
+describe("characters", () => {
+  const data: Record<string, unknown> = {
+    "/api/library/books": { books: [book] },
+    "/api/series": { series: [{ id: "s1", name: "Doors", books: 1, characters: 2 }] },
+    "/api/series/s1/characters": { characters: [character("c1", "Mara", 2), character("c2", "Pell", 1)] },
+    "/api/llm": { url: "", model: "qwen", this_machine: true, reachable: true, models: ["qwen"], error: null },
+    "/api/library/books/b1/quotes?unknown=false&offset=0&limit=25": {
+      quotes: [
+        {
+          id: "q1",
+          chapter: 0,
+          text: "\u201cOnly me,\u201d",
+          before: "",
+          after: " said the old man.",
+          character_id: "c1",
+          source: "model",
+        },
+      ],
+      counts: { total: 1, unknown: 0, corrected: 0, analyzed_chapters: 1 },
+    },
+  };
+  const mock = () =>
+    mockApi((url, init) => {
+      if (init?.method && init.method !== "GET") return Response.json({});
+      return url in data ? Response.json(data[url]) : undefined;
+    });
+  const sent = (calls: [string, RequestInit?][], path: string) => {
+    const call = calls.find(([url, init]) => url === path && init?.method !== undefined);
+    return call && JSON.parse(String(call[1]?.body));
+  };
+
+  it("records who really speaks a quote and starts an analysis", async () => {
+    const fetchMock = mock();
+    const { container } = renderAt("/characters");
+    fireEvent.change(await screen.findByLabelText("Speaker of quote 1"), { target: { value: "c2" } });
+    await waitFor(() => expect(sent(fetchMock.mock.calls, "/api/quotes/q1")).toEqual({ character_id: "c2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Analyze new chapters" }));
+    await waitFor(() =>
+      expect(sent(fetchMock.mock.calls, "/api/library/books/b1/analyze")).toEqual({ restart: false }),
+    );
+    expect(await violations(container)).toEqual([]);
+  });
+
+  it("merges one character into another", async () => {
+    const fetchMock = mock();
+    renderAt("/characters");
+    fireEvent.change(await screen.findByLabelText("Merge Pell into"), { target: { value: "c1" } });
+    await waitFor(() => expect(sent(fetchMock.mock.calls, "/api/characters/c2/merge")).toEqual({ into: "c1" }));
+  });
+
+  it("puts a book in a series", async () => {
+    const fetchMock = mock();
+    const { container } = renderAt("/series");
+    fireEvent.change(await screen.findByLabelText("Series of The Door"), { target: { value: "" } });
+    await waitFor(() =>
+      expect(sent(fetchMock.mock.calls, "/api/library/books/b1/series")).toEqual({
+        series_id: null,
+        number: null,
+      }),
+    );
+    expect(await violations(container)).toEqual([]);
   });
 });
 

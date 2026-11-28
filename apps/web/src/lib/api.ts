@@ -17,7 +17,8 @@ export interface Job {
     | "dataset_export"
     | "lora_training"
     | "production_render"
-    | "production_export";
+    | "production_export"
+    | "character_analysis";
   status: JobStatus;
   params: { request?: { text: string }; path?: string } & Record<string, unknown>;
   error: string | null;
@@ -164,6 +165,53 @@ export interface LibraryBook {
   language: string | null;
   words: number;
   chapter_count: number;
+  series_id: string | null;
+  series_number: number | null;
+}
+
+export interface Series {
+  id: string;
+  name: string;
+  books: number;
+  characters: number;
+}
+
+export interface Character {
+  id: string;
+  series_id: string;
+  name: string;
+  aliases: string[];
+  description: string;
+  voice_description: string;
+  quotes: number;
+}
+
+export type CharacterChange = Partial<
+  Pick<Character, "name" | "aliases" | "description" | "voice_description">
+>;
+
+export interface Quote {
+  id: string;
+  chapter: number;
+  text: string;
+  before: string;
+  after: string;
+  character_id: string | null;
+  source: "model" | "user";
+}
+
+export interface QuotePage {
+  quotes: Quote[];
+  counts: { total: number; unknown: number; corrected: number; analyzed_chapters: number };
+}
+
+export interface LlmStatus {
+  url: string;
+  model: string;
+  this_machine: boolean;
+  reachable: boolean;
+  models: string[];
+  error: string | null;
 }
 
 export interface BrowseEntry {
@@ -359,6 +407,9 @@ export interface RuntimeSettings {
   default_inference_timesteps: number;
   verify_speech: boolean;
   max_regenerations: number;
+  llm_url: string;
+  llm_model: string;
+  llm_allow_remote: boolean;
 }
 
 export interface SpeechInput {
@@ -407,7 +458,32 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const post = <T>(path: string, body?: unknown) =>
   request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
 
+const send = <T>(method: "PUT" | "PATCH" | "DELETE", path: string, body?: unknown) =>
+  request<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+
 export const api = {
+  llm: () => request<LlmStatus>("/llm"),
+  series: () => request<{ series: Series[] }>("/series").then((r) => r.series),
+  createSeries: (name: string) => post<Series>("/series", { name }),
+  deleteSeries: (id: string) => send<{ ok: boolean }>("DELETE", `/series/${id}`),
+  setBookSeries: (book: string, series_id: string | null, number: number | null) =>
+    send<{ ok: boolean }>("PUT", `/library/books/${book}/series`, { series_id, number }),
+  characters: (series: string) =>
+    request<{ characters: Character[] }>(`/series/${series}/characters`).then((r) => r.characters),
+  addCharacter: (series: string, name: string) =>
+    post<Character>(`/series/${series}/characters`, { name }),
+  changeCharacter: (id: string, change: CharacterChange) =>
+    send<Character>("PATCH", `/characters/${id}`, change),
+  mergeCharacter: (id: string, into: string) => post<Character>(`/characters/${id}/merge`, { into }),
+  deleteCharacter: (id: string) => send<{ ok: boolean }>("DELETE", `/characters/${id}`),
+  analyzeBook: (book: string, restart: boolean) =>
+    post<Job>(`/library/books/${book}/analyze`, { restart }),
+  quotes: (book: string, unknown: boolean, offset: number, limit: number) =>
+    request<QuotePage>(
+      `/library/books/${book}/quotes?unknown=${unknown}&offset=${offset}&limit=${limit}`,
+    ),
+  setSpeaker: (quote: string, character_id: string | null) =>
+    send<unknown>("PATCH", `/quotes/${quote}`, { character_id }),
   dashboard: () => request<Dashboard>("/dashboard"),
   system: () => request<SystemReport>("/system"),
   gpus: () => request<GpuSnapshot>("/gpus"),

@@ -17,8 +17,10 @@ milliseconds, identifiers UUIDv7 text.
 | `transcripts` | Timed words per audio chapter |
 | `productions`, `segments` | Audiobooks being made, passage by passage |
 | `training_runs`, `training_metrics` | LoRA runs and their measurements |
+| `series`, `characters` | Books grouped, and the cast they share |
+| `quotes`, `analyzed_chapters` | Who speaks each quote, and what has been read |
 | `datasets`, `samples` | Dataset snapshots with sources, settings, samples and review |
 
-Series, characters and experiments have no tables yet.
+Experiments have no tables yet.
 They arrive as new migrations with their features. The intended sample fields are in
 [planned designs](planned.md).

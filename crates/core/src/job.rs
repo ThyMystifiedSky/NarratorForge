@@ -54,6 +54,7 @@ string_enum!(
         LoraTraining => "lora_training",
         ProductionRender => "production_render",
         ProductionExport => "production_export",
+        CharacterAnalysis => "character_analysis",
     }
 );
 

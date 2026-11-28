@@ -82,6 +82,16 @@ enum Command {
     },
     /// Continue a stopped training run from its last checkpoint.
     TrainResume { run: uuid::Uuid },
+    /// Find who speaks each quote in an ebook, using the language model from Settings.
+    Analyze {
+        book: uuid::Uuid,
+        /// Read every chapter again; corrections are kept.
+        #[arg(long)]
+        restart: bool,
+        /// Choose the model first; saved to Settings.
+        #[arg(long)]
+        model: Option<String>,
+    },
     /// Generate speech with VoxCPM2.
     Synth(SynthArgs),
     /// Measure load time, memory and generation speed.
@@ -281,6 +291,22 @@ async fn main() -> anyhow::Result<()> {
         Command::TrainResume { run } => {
             let config = AppConfig::load(overrides(None))?;
             run_job(config, |app| async move { app.resume_training(run).await }).await
+        }
+        Command::Analyze {
+            book,
+            restart,
+            model,
+        } => {
+            let config = AppConfig::load(overrides(None))?;
+            run_job(config, |app| async move {
+                if let Some(model) = model {
+                    let mut settings = app.db.runtime_settings().await?;
+                    settings.llm_model = model;
+                    app.db.save_runtime_settings(&settings).await?;
+                }
+                app.submit_analysis(book, restart).await
+            })
+            .await
         }
         Command::Synth(args) => synth(AppConfig::load(overrides(None))?, args).await,
         Command::Bench(args) => bench::run(AppConfig::load(overrides(None))?, args).await,

@@ -12,6 +12,7 @@ workspace = true
 nf-core.workspace = true
 nf-workers.workspace = true
 async-trait.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

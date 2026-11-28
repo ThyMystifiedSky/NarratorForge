@@ -7,7 +7,7 @@
 | 2 | VoxCPM2 integration | Both engines working and compared; short stability sessions passed |
 | 3 | Ingestion and dataset preparation | Ebook and transcript paths run on real recordings; noise handling |
 | 4 | LoRA training | Training, resume and trained voices work; no long run evaluated yet |
-| 5 | Character intelligence | Not started |
+| 5 | Character intelligence | Series, cast and dialogue attribution work on a short excerpt; no character voices yet |
 | 6 | Audiobook production and export | Chaptered production and export work on a test book; no full book yet |
 | 7 | Desktop, Docker, Unraid, remote workers, optimization | Not started |
 
@@ -19,4 +19,4 @@
 4. Detect music, noise and clipping in samples.
 5. Batched requests for Nano-vLLM, with an accuracy check under batching.
 6. Produce a whole book; add pronunciation, continuity and quality checks.
-7. Series, narrator and character profiles.
+7. Character voices in production, then narrator profiles with recorded consent.

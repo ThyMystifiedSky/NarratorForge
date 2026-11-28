@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_PORT: u16 = 7878;
 pub const MIN_TOKEN_LEN: usize = 24;
 pub const MAX_REGENERATIONS: u32 = 5;
+/// Where Ollama listens by default.
+pub const DEFAULT_LLM_URL: &str = "http://127.0.0.1:11434/v1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -228,6 +230,12 @@ pub struct RuntimeSettings {
     pub verify_speech: bool,
     /// Extra takes allowed before a clip is flagged for review.
     pub max_regenerations: u32,
+    /// OpenAI-compatible server for literary analysis.
+    pub llm_url: String,
+    /// Which of its models; empty until one is chosen.
+    pub llm_model: String,
+    /// Permits sending book text to a server that is not this computer.
+    pub llm_allow_remote: bool,
 }
 
 impl Default for RuntimeSettings {
@@ -239,6 +247,9 @@ impl Default for RuntimeSettings {
             default_inference_timesteps: 10,
             verify_speech: true,
             max_regenerations: 2,
+            llm_url: DEFAULT_LLM_URL.into(),
+            llm_model: String::new(),
+            llm_allow_remote: false,
         }
     }
 }
@@ -261,6 +272,12 @@ impl RuntimeSettings {
         }
         if !(4..=50).contains(&self.default_inference_timesteps) {
             return Err("default_inference_timesteps must be between 4 and 50".into());
+        }
+        if self.llm_url.len() > 500 || self.llm_model.len() > 200 {
+            return Err("the language model address or name is too long".into());
+        }
+        if !(self.llm_url.starts_with("http://") || self.llm_url.starts_with("https://")) {
+            return Err("llm_url must start with http:// or https://".into());
         }
         Ok(())
     }

@@ -20,6 +20,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::analysis::CharacterAnalysis;
 use crate::datasets::{
     BuildParams, DatasetBuild, DatasetExport, ExportParams, RecordingTranscribe, TextSource,
     TranscribeParams, common_narrator, export_dir,
@@ -133,7 +134,7 @@ impl VramProbe for Probe {
 pub struct App {
     pub config: AppConfig,
     trainer: Arc<LoraTrainer>,
-    queueing: tokio::sync::Mutex<()>,
+    pub(crate) queueing: tokio::sync::Mutex<()>,
     pub db: Db,
     pub events: EventBus,
     pub hardware: Arc<GpuMonitor>,
@@ -150,7 +151,7 @@ pub struct App {
 }
 
 /// A title or person's name as typed: trimmed, without control characters, not endless.
-fn clean_name(text: &str) -> String {
+pub(crate) fn clean_name(text: &str) -> String {
     text.trim()
         .chars()
         .filter(|c| !c.is_control())
@@ -252,6 +253,11 @@ impl App {
                         quiet: true,
                     },
                     productions_dir: config.productions_dir(),
+                }),
+                Arc::new(CharacterAnalysis {
+                    db: db.clone(),
+                    providers: providers.clone(),
+                    transcriber: transcriber.clone(),
                 }),
                 Arc::new(ProductionExport {
                     db: db.clone(),

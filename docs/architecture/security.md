@@ -34,14 +34,20 @@ the network, malformed or malicious input, and untrusted model files.
   SHA-256 before every run. It runs offline with caches inside the data directory.
 - Models are pinned by SHA-256; repository Python code is not executed; pickle files are
   loaded with `weights_only=True`.
-- No telemetry. The only outbound connection NarratorForge itself makes is a model download
-  you start.
+- No telemetry. Outbound connections are a model download you start, and requests to the
+  language model server in Settings.
+- Book text goes only to that server. An address other than this computer needs a separate
+  opt-in, redirects are not followed, and loopback addresses bypass proxies. A key in
+  `NARRATORFORGE_LLM_API_KEY` is sent to whatever address is configured, so anyone who can
+  change settings can receive it.
+- Book text is sent as user content only, and the reply can only label quotes and describe
+  speakers; no tool access is granted.
 
 ## Not implemented
 
 TLS (put a reverse proxy in front for anything beyond a trusted network), user accounts,
 login rate limiting beyond a short delay, session expiry (sessions end with the process),
-encrypted credential storage (no provider credentials exist yet), upload validation (there
+encrypted credential storage (the language model key lives only in the environment), upload validation (there
 are no uploads). Third-party Python
 packages may have their own network behaviour; the worker sets Hugging Face offline mode but
 is not sandboxed.
@@ -52,8 +58,3 @@ Anyone who can run processes as your user can read the data directory.
 
 Reference conditioning requires an explicit confirmation of rights and speaker consent
 (`--i-have-consent`). This records intent; it cannot verify it.
-
-## Future ingestion
-
-Book text and metadata are data. When an LLM is added, book content goes only in user
-content, outputs are validated against schemas, and no tool access is granted.

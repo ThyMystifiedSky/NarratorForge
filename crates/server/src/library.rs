@@ -575,6 +575,8 @@ impl JobHandler for BookImport {
             words: chapters.iter().map(|c| c.2).sum(),
             chapter_count: chapters.len() as i64,
             imported_at: now_ms(),
+            series_id: None,
+            series_number: None,
         };
         if let Err(error) = self.db.insert_book(&book, &chapters).await {
             if let Some(target) = &copy

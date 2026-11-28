@@ -1366,6 +1366,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nf-characters"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nf-cli"
 version = "0.1.0"
 dependencies = [
@@ -1456,6 +1464,7 @@ dependencies = [
  "async-trait",
  "nf-core",
  "nf-workers",
+ "reqwest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1493,6 +1502,7 @@ dependencies = [
  "hound",
  "nf-audio",
  "nf-books",
+ "nf-characters",
  "nf-core",
  "nf-database",
  "nf-datasets",
@@ -1947,6 +1957,8 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "rustls-pki-types",
+ "serde",
+ "serde_json",
  "sync_wrapper",
  "tokio",
  "tokio-native-tls",

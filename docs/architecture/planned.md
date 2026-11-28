@@ -15,13 +15,13 @@ comparing datasets of about 1, 5, 20, 50 and 100+ hours; choosing checkpoints on
 since sentence-level scores can hide skipped words (see
 [research](../research/audiobook-pipelines.md)); full fine-tuning.
 
-## Character intelligence (phase 5)
+## Character intelligence: remaining work
 
-Profiles persist across a series, with aliases, relationships, voice traits, pronunciations,
-samples and user corrections. Combine text-based quote attribution (BookNLP or an LLM) with
-alignment and acoustic evidence. Speaker diarization cannot separate characters performed by
-one narrator. "Unknown" is a valid answer. Compare conditioning strategies before training
-per-character adapters.
+Series, profiles and text-based attribution exist ([characters](characters.md)). Still intended:
+voices per character in production, reference samples, relationships, pronunciations, acoustic
+evidence from the recordings, and splitting a profile. Speaker diarization cannot separate
+characters performed by one narrator. Compare conditioning strategies before training
+per-character adapters. BookNLP has not been compared with the language model.
 
 ## Production and quality: remaining work
 

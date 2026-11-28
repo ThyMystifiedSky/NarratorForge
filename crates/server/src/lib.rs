@@ -1,6 +1,7 @@
 //! The application core plus its HTTP API. The CLI and any desktop shell embed this crate;
 //! nothing here depends on a UI framework.
 
+mod analysis;
 mod api;
 mod app;
 mod datasets;
@@ -15,6 +16,7 @@ use std::sync::Arc;
 
 use tokio::net::TcpListener;
 
+pub use analysis::CharacterChange;
 pub use app::{App, AppError, AppOptions, ProductionInput, ProviderStatus, SpeechInput};
 pub use datasets::{BuildParams, TextSource};
 pub use library::ImportParams;

@@ -1,9 +1,11 @@
 # Known limitations
 
 ## Not built
-Alignment waveform editor, series,
-narrators, characters, LLM integration, quality assurance, desktop app,
-Docker, Unraid, remote and multi-GPU workers.
+Alignment waveform editor, narrator profiles, character voices in production, pronunciation,
+quality review screen, desktop app, Docker, Unraid, remote and multi-GPU workers.
+
+## Characters
+See [characters: limits](../architecture/characters.md#limits).
 
 ## Datasets
 See [datasets: limits](../architecture/datasets.md#limits). The pipeline has only seen

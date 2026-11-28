@@ -28,6 +28,7 @@ const kindLabel: Record<Job["kind"], string> = {
   lora_training: "Voice training",
   production_render: "Audiobook generation",
   production_export: "Audiobook export",
+  character_analysis: "Dialogue analysis",
 };
 
 function History({ id }: { id: string }) {

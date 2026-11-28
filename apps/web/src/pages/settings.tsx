@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
+import { useForm, type UseFormReturn } from "react-hook-form";
 import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
@@ -19,9 +19,15 @@ const schema = z.object({
   default_inference_timesteps: z.number({ error: "Enter a number." }).int().min(4).max(50),
   verify_speech: z.boolean(),
   max_regenerations: whole(5),
+  llm_url: z.string().trim().regex(/^https?:\/\//, "Start with http:// or https://."),
+  llm_model: z.string().trim(),
+  llm_allow_remote: z.boolean(),
 });
 
-type NumberSetting = Exclude<keyof RuntimeSettings, "verify_speech">;
+type NumberSetting = Exclude<
+  keyof RuntimeSettings,
+  "verify_speech" | "llm_url" | "llm_model" | "llm_allow_remote"
+>;
 
 const fields: { name: NumberSetting; label: string; hint: string; step: string }[] = [
   {
@@ -56,6 +62,45 @@ const fields: { name: NumberSetting; label: string; hint: string; step: string }
   },
 ];
 
+function LanguageModelFields({ form }: { form: UseFormReturn<RuntimeSettings> }) {
+  // Asks the saved server, so a new address lists its models after saving.
+  const llm = useQuery({ queryKey: ["llm"], queryFn: api.llm });
+  return (
+    <fieldset className="space-y-4 border-t border-border pt-4">
+      <legend className="text-sm font-semibold">Language model for characters</legend>
+      <Field
+        label="Server address"
+        hint="Any OpenAI-compatible server. Ollama's default is http://127.0.0.1:11434/v1."
+        error={form.formState.errors.llm_url?.message}
+      >
+        {(a11y) => <Input {...a11y} {...form.register("llm_url")} />}
+      </Field>
+      <Field
+        label="Model"
+        hint={
+          llm.data?.error ??
+          (llm.data?.models.length ? `Offered: ${llm.data.models.join(", ")}` : "A name the server knows.")
+        }
+      >
+        {(a11y) => <Input list="llm-models" {...a11y} {...form.register("llm_model")} />}
+      </Field>
+      <datalist id="llm-models">
+        {llm.data?.models.map((model) => <option key={model} value={model} />)}
+      </datalist>
+      <label className="flex items-start gap-3 text-sm">
+        <input type="checkbox" className="mt-1" {...form.register("llm_allow_remote")} />
+        <span>
+          <span className="block font-medium">Allow another computer to receive book text</span>
+          <span className="text-xs text-muted-foreground">
+            Needed only when the address above is not this computer. Text of the books you analyze
+            is sent there.
+          </span>
+        </span>
+      </label>
+    </fieldset>
+  );
+}
+
 function SettingsForm({ settings }: { settings: RuntimeSettings }) {
   const client = useQueryClient();
   const form = useForm<RuntimeSettings>({ resolver: zodResolver(schema), defaultValues: settings });
@@ -63,6 +108,7 @@ function SettingsForm({ settings }: { settings: RuntimeSettings }) {
     mutationFn: api.saveSettings,
     onSuccess: (saved) => {
       client.setQueryData(["settings"], saved);
+      void client.invalidateQueries({ queryKey: ["llm"] });
       form.reset(saved);
     },
   });
@@ -95,6 +141,7 @@ function SettingsForm({ settings }: { settings: RuntimeSettings }) {
           )}
         </Field>
       ))}
+      <LanguageModelFields form={form} />
       <ErrorNote error={save.error} />
       <div className="flex items-center gap-3">
         <Button type="submit" disabled={save.isPending || !form.formState.isDirty}>

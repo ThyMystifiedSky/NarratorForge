@@ -11,6 +11,7 @@ import { useLiveEvents } from "@/lib/live";
 import { applyTheme, useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { navigation, type NavItem } from "@/navigation";
+import CharactersPage from "@/pages/characters";
 import DashboardPage from "@/pages/dashboard";
 import DatasetsPage from "@/pages/datasets";
 import HardwarePage from "@/pages/hardware";
@@ -18,6 +19,7 @@ import JobsPage from "@/pages/jobs";
 import LibraryPage from "@/pages/library";
 import ModelsPage from "@/pages/models";
 import ProductionPage from "@/pages/production";
+import SeriesPage from "@/pages/series";
 import SettingsPage from "@/pages/settings";
 import SpeechPage from "@/pages/speech";
 import TrainingPage from "@/pages/training";
@@ -25,6 +27,8 @@ import TrainingPage from "@/pages/training";
 const pages: Record<string, () => React.JSX.Element> = {
   "/": DashboardPage,
   "/library": LibraryPage,
+  "/series": SeriesPage,
+  "/characters": CharactersPage,
   "/datasets": DatasetsPage,
   "/training": TrainingPage,
   "/production": ProductionPage,

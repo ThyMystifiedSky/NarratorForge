@@ -55,6 +55,9 @@ pub struct LibraryBook {
     pub words: i64,
     pub chapter_count: i64,
     pub imported_at: i64,
+    pub series_id: Option<Uuid>,
+    /// Place within the series; may be fractional for novellas.
+    pub series_number: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -105,6 +108,12 @@ fn book(row: &SqliteRow) -> Result<LibraryBook> {
         words: row.try_get("words")?,
         chapter_count: row.try_get("chapter_count")?,
         imported_at: row.try_get("imported_at")?,
+        series_id: row
+            .try_get::<Option<String>, _>("series_id")?
+            .as_deref()
+            .map(parse_uuid)
+            .transpose()?,
+        series_number: row.try_get("series_number")?,
     })
 }
 

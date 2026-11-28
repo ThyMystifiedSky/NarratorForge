@@ -75,6 +75,22 @@ Each generation carries `verification`: `status` (`passed`, `needs_review`, `not
 is the kept take's. `GET /providers` also returns `transcriber` status. Unknown fields are rejected. Reference audio is not accepted over
 HTTP until a validated upload path with consent capture exists.
 
+## Series and characters
+
+| Route | Purpose |
+|---|---|
+| `GET /llm` | The configured language model server, whether it answers, and its models |
+| `GET, POST /series`, `DELETE /series/{id}` | Series |
+| `PUT /library/books/{id}/series` | `{series_id, number}` |
+| `GET, POST /series/{id}/characters` | The cast |
+| `PATCH, DELETE /characters/{id}` | `{name, aliases, description, voice_description}` |
+| `POST /characters/{id}/merge` | `{into}` |
+| `POST /library/books/{id}/analyze` | `{restart}`; queues a `character_analysis` job |
+| `GET /library/books/{id}/quotes` | `chapter`, `unknown`, `offset`, `limit`; with text around each |
+| `PATCH /quotes/{id}` | `{character_id}`, null for unknown |
+
+Settings gained `llm_url`, `llm_model` and `llm_allow_remote`.
+
 ## Events
 
 Each message is JSON with a `type`: `job` (the full job), `worker_log`, or

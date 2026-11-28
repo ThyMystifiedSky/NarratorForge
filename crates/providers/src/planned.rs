@@ -38,19 +38,6 @@ pub trait AcousticAnalyzer: Send + Sync {
     async fn analyze(&self, audio: &Path) -> Result<AcousticProfile, ProviderError>;
 }
 
-/// An OpenAI-compatible endpoint. Book text is data: it goes in user content only, and the
-/// response must validate against `schema`.
-#[async_trait]
-pub trait LiteraryAnalyzer: Send + Sync {
-    async fn analyze(
-        &self,
-        instructions: &str,
-        book_text: &str,
-        schema: &serde_json::Value,
-        cancel: &CancellationToken,
-    ) -> Result<serde_json::Value, ProviderError>;
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrainingPlan {
     pub dataset_manifest: PathBuf,

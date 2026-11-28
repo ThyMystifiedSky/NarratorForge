@@ -1,6 +1,7 @@
 # Research: transcription, alignment, characters and LLMs
 
-Checked 2026-11-26. **None of these is integrated yet.**
+Checked 2026-11-26. faster-whisper is integrated, and Ollama is used through its
+OpenAI-compatible API for [characters](../architecture/characters.md). The rest are not.
 
 - **faster-whisper** (MIT): CTranslate2 Whisper. Needs CUDA 12 cuBLAS and cuDNN 9 libraries;
   Windows setup of those needs care. Verify on Blackwell before pinning.

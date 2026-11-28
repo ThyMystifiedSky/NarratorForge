@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 
 ## [Unreleased]
 
+### Added
+- Book series, character profiles and dialogue attribution by a local or OpenAI-compatible
+  language model, with corrections that later analysis keeps.
+
 ### Fixed
 - Datasets: words Whisper reports twice are merged, and a pause swallowed by a sentence's first
   word is found, so more samples are kept with cleaner edges.

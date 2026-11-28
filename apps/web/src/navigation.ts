@@ -28,24 +28,14 @@ export interface NavItem {
 export const navigation: NavItem[] = [
   { path: "/", label: "Dashboard", icon: LayoutDashboard },
   { path: "/library", label: "Audiobook library", icon: Library },
-  {
-    path: "/series",
-    label: "Book series",
-    icon: BookOpen,
-    planned: { phase: 5, summary: "Group books so characters and pronunciation carry across them." },
-  },
+  { path: "/series", label: "Book series", icon: BookOpen },
   {
     path: "/narrators",
     label: "Narrators",
     icon: Mic,
     planned: { phase: 5, summary: "Persistent narrator voice and style profiles, with recorded consent." },
   },
-  {
-    path: "/characters",
-    label: "Characters",
-    icon: Drama,
-    planned: { phase: 5, summary: "Character profiles, aliases, reference samples and corrections." },
-  },
+  { path: "/characters", label: "Characters", icon: Drama },
   {
     path: "/alignment",
     label: "Alignment editor",

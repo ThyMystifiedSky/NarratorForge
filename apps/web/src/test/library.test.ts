@@ -26,6 +26,8 @@ const book = (id: string, title: string): LibraryBook => ({
   language: "en",
   words: 1,
   chapter_count: 1,
+  series_id: null,
+  series_number: null,
 });
 
 describe("ebook suggestions", () => {

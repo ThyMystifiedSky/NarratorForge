@@ -23,6 +23,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
+use crate::analysis::CharacterChange;
 use crate::app::{App, SpeechInput};
 use crate::datasets::BuildParams;
 use crate::error::ApiError;
@@ -136,6 +137,22 @@ pub fn router(app: Arc<App>) -> Router {
             "/library/books/{id}/chapters/{position}",
             get(get_book_chapter),
         )
+        .route("/llm", get(llm_status))
+        .route("/series", get(list_series).post(create_series))
+        .route("/series/{id}", delete(delete_series))
+        .route(
+            "/series/{id}/characters",
+            get(list_characters).post(add_character),
+        )
+        .route(
+            "/characters/{id}",
+            patch(change_character).merge(delete(delete_character)),
+        )
+        .route("/characters/{id}/merge", post(merge_character))
+        .route("/library/books/{id}/series", put(set_book_series))
+        .route("/library/books/{id}/analyze", post(analyze_book))
+        .route("/library/books/{id}/quotes", get(list_quotes))
+        .route("/quotes/{id}", patch(correct_quote))
         .route_layer(from_fn_with_state(guard.clone(), require_auth))
         .with_state(app.clone());
 
@@ -1001,4 +1018,197 @@ async fn sample_audio(
     let bytes = bytes.map_err(|_| ApiError::not_found())?;
     drop(request);
     Ok(([(axum::http::header::CONTENT_TYPE, "audio/flac")], bytes).into_response())
+}
+
+async fn llm_status(State(app): Shared) -> ApiResult<Value> {
+    Ok(Json(app.llm_status().await?))
+}
+
+async fn list_series(State(app): Shared) -> ApiResult<Value> {
+    Ok(Json(json!({ "series": app.db.all_series().await? })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Named {
+    name: String,
+}
+
+async fn create_series(
+    State(app): Shared,
+    Body(request): Body<Named>,
+) -> Result<(StatusCode, Json<nf_database::Series>), ApiError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(app.create_series(&request.name).await?),
+    ))
+}
+
+async fn delete_series(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
+    if !app.delete_series(id).await? {
+        return Err(ApiError::not_found());
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn list_characters(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
+    app.db.series(id).await?.ok_or_else(ApiError::not_found)?;
+    Ok(Json(json!({ "characters": app.db.characters(id).await? })))
+}
+
+async fn add_character(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(request): Body<Named>,
+) -> Result<(StatusCode, Json<nf_database::Character>), ApiError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(app.add_character(id, &request.name).await?),
+    ))
+}
+
+async fn change_character(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(change): Body<CharacterChange>,
+) -> ApiResult<nf_database::Character> {
+    let changed = app.change_character(id, change).await?;
+    Ok(Json(changed.ok_or_else(ApiError::not_found)?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MergeRequest {
+    into: Uuid,
+}
+
+async fn merge_character(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(request): Body<MergeRequest>,
+) -> ApiResult<nf_database::Character> {
+    Ok(Json(app.merge_characters(id, request.into).await?))
+}
+
+async fn delete_character(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
+    if !app.delete_character(id).await? {
+        return Err(ApiError::not_found());
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SeriesPlace {
+    series_id: Option<Uuid>,
+    number: Option<f64>,
+}
+
+async fn set_book_series(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(place): Body<SeriesPlace>,
+) -> ApiResult<Value> {
+    if !app
+        .set_book_series(id, place.series_id, place.number)
+        .await?
+    {
+        return Err(ApiError::not_found());
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnalyzeRequest {
+    /// Read every chapter again.
+    #[serde(default)]
+    restart: bool,
+}
+
+async fn analyze_book(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(request): Body<AnalyzeRequest>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(app.submit_analysis(id, request.restart).await?),
+    ))
+}
+
+#[derive(Deserialize)]
+struct QuoteQuery {
+    chapter: Option<i64>,
+    #[serde(default)]
+    unknown: bool,
+    offset: Option<u32>,
+    limit: Option<u32>,
+}
+
+/// Characters of narration shown on each side of a quote.
+const CONTEXT_CHARS: usize = 160;
+
+async fn list_quotes(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Query(query): Query<QuoteQuery>,
+) -> ApiResult<Value> {
+    app.db.book(id).await?.ok_or_else(ApiError::not_found)?;
+    let quotes = app
+        .db
+        .quotes(
+            id,
+            query.chapter,
+            query.unknown,
+            query.offset.unwrap_or(0),
+            query.limit.unwrap_or(50).clamp(1, 200),
+        )
+        .await?;
+    let mut texts = std::collections::HashMap::new();
+    let mut shown = Vec::with_capacity(quotes.len());
+    for quote in quotes {
+        if let std::collections::hash_map::Entry::Vacant(slot) = texts.entry(quote.chapter) {
+            let chapter = app.db.book_chapter(id, quote.chapter).await?;
+            slot.insert(chapter.and_then(|c| c.text).unwrap_or_default());
+        }
+        let text = &texts[&quote.chapter];
+        let before: Vec<char> = text
+            .get(..quote.start_byte as usize)
+            .unwrap_or_default()
+            .chars()
+            .rev()
+            .take(CONTEXT_CHARS)
+            .collect();
+        let after: String = text
+            .get(quote.end_byte as usize..)
+            .unwrap_or_default()
+            .chars()
+            .take(CONTEXT_CHARS)
+            .collect();
+        let mut row = json!(quote);
+        row["before"] = before.into_iter().rev().collect::<String>().into();
+        row["after"] = after.into();
+        shown.push(row);
+    }
+    Ok(Json(json!({
+        "quotes": shown,
+        "counts": app.db.quote_counts(id).await?,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Speaker {
+    /// `null` records that nobody knows.
+    character_id: Option<Uuid>,
+}
+
+async fn correct_quote(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(speaker): Body<Speaker>,
+) -> ApiResult<nf_database::QuoteRow> {
+    let updated = app.correct_quote(id, speaker.character_id).await?;
+    Ok(Json(updated.ok_or_else(ApiError::not_found)?))
 }

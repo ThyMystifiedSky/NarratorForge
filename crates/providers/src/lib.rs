@@ -1,6 +1,7 @@
 //! Typed provider interfaces. `VoxCpm2Worker` implements speech with either engine;
 //! `WhisperWorker` transcribes. `planned` holds the contracts for later pipeline stages.
 
+mod llm;
 pub mod planned;
 mod slot;
 mod train;
@@ -16,6 +17,7 @@ use nf_workers::{Update, WorkerError};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+pub use llm::{LiteraryAnalyzer, LlmError, OpenAiCompatible, is_this_machine};
 pub use train::{LoraTrainer, TRAINER_SHA256, TrainingPaths, TrainingReport};
 pub use transcribe::{TimedWord, TranscribeOptions, Transcriber, Transcription, WhisperWorker};
 pub use voxcpm::{NANOVLLM_ID, NATIVE_ID, VoxCpm2Worker};
