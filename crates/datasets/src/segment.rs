@@ -46,7 +46,8 @@ pub struct SentenceMatch {
     pub differences: Vec<Difference>,
     /// Matched words over the longer of the written and spoken word counts.
     pub confidence: f64,
-    /// Both the first and last words matched, so the times can be trusted.
+    /// The first and last words were found in the audio, matched or heard as something
+    /// similar, so the times can be trusted.
     pub edges_matched: bool,
     /// Absent when not enough of the sentence was found in the audio.
     pub time: Option<(u32, u32, f64, f64)>,
@@ -95,6 +96,83 @@ struct Token {
 const LEAD_SECS: f64 = 0.10;
 const TAIL_SECS: f64 = 0.20;
 
+/// A misheard word further than this from the rest of its sentence is something else.
+const EDGE_GAP_SECS: f64 = 2.0;
+/// Largest share of letters that may differ for heard words to be taken as written ones.
+/// Invented names are heard loosely: "Zeiffal" as "Zaefel" differs in four letters of seven.
+const EDGE_DIFFERENCE: f64 = 0.6;
+
+/// Letters to change, add or drop to turn one text into the other, over the longer length.
+fn difference_share(a: &str, b: &str) -> f64 {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let above = row[j + 1];
+            let changed = diagonal + usize::from(x != y);
+            row[j + 1] = changed.min(row[j] + 1).min(above + 1);
+            diagonal = above;
+        }
+    }
+    row[b.len()] as f64 / a.len().max(b.len()).max(1) as f64
+}
+
+/// A sentence's first or last words may have been heard as something else, so that none of
+/// them matched. Returns how many heard tokens, taken outwards from the matched ones,
+/// are those words: whole spoken words only, close in time and similar in letters.
+fn edge_tokens(
+    written: &str,
+    written_words: usize,
+    outwards: impl Iterator<Item = usize>,
+    anchor: usize,
+    tokens: &[String],
+    owner: &[usize],
+    spoken: &[SpokenWord],
+) -> usize {
+    let mut best: Option<(f64, usize)> = None;
+    let mut taken: Vec<usize> = Vec::new();
+    let mut nearer = owner[anchor];
+    let mut outwards = outwards.peekable();
+    let mut words = 0;
+    while let Some(index) = outwards.next() {
+        let word = owner[index];
+        if word != nearer {
+            let (a, b) = (&spoken[word.min(nearer)], &spoken[word.max(nearer)]);
+            if a.file != b.file
+                || a.chapter != b.chapter
+                || b.start_secs - a.end_secs > EDGE_GAP_SECS
+            {
+                break;
+            }
+        } else if word == owner[anchor] {
+            // Part of the matched word itself.
+            break;
+        }
+        nearer = word;
+        taken.push(index);
+        // Only stop between spoken words.
+        if outwards.peek().is_some_and(|&next| owner[next] == word) {
+            continue;
+        }
+        words += 1;
+        let mut ordered = taken.clone();
+        ordered.sort_unstable();
+        let heard: String = ordered.iter().map(|&i| tokens[i].as_str()).collect();
+        let share = difference_share(written, &heard);
+        if share <= EDGE_DIFFERENCE && best.is_none_or(|(found, _)| share < found) {
+            best = Some((share, taken.len()));
+        }
+        // A recognizer may divide a name into a few more words than were written.
+        if words >= written_words + 2 {
+            break;
+        }
+    }
+    best.map_or(0, |(_, count)| count)
+}
+
 /// Aligns the whole book to the whole narration, then times each sentence.
 fn match_sentences(
     sections: &[String],
@@ -142,6 +220,13 @@ fn match_sentences(
         out.join(" ")
     };
 
+    // Heard tokens before this belong to an earlier sentence.
+    let mut claimed = 0;
+    // Heard tokens matched to some written word, in order.
+    let matched_heard: Vec<usize> = matches.iter().flatten().copied().collect();
+    let squashed =
+        |range: Range<usize>| -> String { book[range].iter().map(|t| t.text.as_str()).collect() };
+
     ranges
         .into_iter()
         .map(|(section, span, tokens)| {
@@ -164,15 +249,58 @@ fn match_sentences(
                 };
                 return (unmatched, 0..0);
             };
-            let heard_range = first..last + 1;
+            // Take in edge words that were heard as something else.
+            let lead = if first_book > tokens.start {
+                let earlier = matched_heard.partition_point(|&m| m < first);
+                let floor = matched_heard[..earlier]
+                    .last()
+                    .map_or(0, |&m| m + 1)
+                    .max(claimed);
+                edge_tokens(
+                    &squashed(tokens.start..first_book),
+                    first_book - tokens.start,
+                    (floor..first).rev(),
+                    first,
+                    &spoken_tokens,
+                    &owner,
+                    spoken,
+                )
+            } else {
+                0
+            };
+            let tail = if last_book + 1 < tokens.end {
+                let later = matched_heard.partition_point(|&m| m <= last);
+                let ceiling = matched_heard
+                    .get(later)
+                    .copied()
+                    .unwrap_or(spoken_tokens.len());
+                edge_tokens(
+                    &squashed(last_book + 1..tokens.end),
+                    tokens.end - last_book - 1,
+                    last + 1..ceiling,
+                    last,
+                    &spoken_tokens,
+                    &owner,
+                    spoken,
+                )
+            } else {
+                0
+            };
+            let heard_range = first - lead..last + 1 + tail;
+            claimed = heard_range.end;
+            let edges_matched = (first_book == tokens.start || lead > 0)
+                && (last_book + 1 == tokens.end || tail > 0);
             let heard_words = heard_range.len();
             // Written and heard words that a recognizer merely divided differently.
             let (mut regrouped_written, mut regrouped_heard) = (0, 0);
 
             // Runs between consecutive matches that differ on either side.
             let mut differences = Vec::new();
-            let mut previous = (tokens.start.wrapping_sub(1), first.wrapping_sub(1));
-            let end = (tokens.end, last + 1);
+            let mut previous = (
+                tokens.start.wrapping_sub(1),
+                heard_range.start.wrapping_sub(1),
+            );
+            let end = (tokens.end, heard_range.end);
             for &(b, s) in hits.iter().chain(std::iter::once(&end)) {
                 let written_from = previous.0.wrapping_add(1);
                 let heard_from = previous.1.wrapping_add(1);
@@ -203,8 +331,9 @@ fn match_sentences(
             let confidence =
                 (hits.len() + regrouped_written) as f64 / tokens.len().max(heard_as_written) as f64;
 
-            let start_word = &spoken[owner[first]];
-            let end_word = &spoken[owner[last]];
+            let words = owner[heard_range.start]..owner[heard_range.end - 1] + 1;
+            let start_word = &spoken[words.start];
+            let end_word = &spoken[words.end - 1];
             // A sentence split across files or audio chapters cannot be one clip.
             let same_place =
                 start_word.file == end_word.file && start_word.chapter == end_word.chapter;
@@ -220,10 +349,10 @@ fn match_sentences(
                 heard: join(heard_range),
                 differences,
                 confidence,
-                edges_matched: first_book == tokens.start && last_book + 1 == tokens.end,
+                edges_matched,
                 time,
             };
-            (matched, owner[first]..owner[last] + 1)
+            (matched, words)
         })
         .collect()
 }
@@ -468,6 +597,94 @@ mod tests {
             sentences[0].confidence
         );
         assert!(samples[0].rejection.is_none());
+    }
+
+    // As seen on a real narration: the recognizer misspells an invented name that starts or
+    // ends a sentence. The word was said, so it belongs to the sentence and to its clip.
+    #[test]
+    fn a_misheard_first_word_stays_in_its_sentence() {
+        let book = sections(&["The gate stood open. Randiply turned around."]);
+        let spoken = narration("The gate stood open. | randomly turned around.");
+        let (sentences, samples) = segment(&book, &spoken, SegmentOptions::default());
+        assert_eq!(sentences[1].heard, "randomly turned around.");
+        assert_eq!(
+            sentences[1].differences,
+            [Difference {
+                written: "Randiply".into(),
+                heard: "randomly".into()
+            }]
+        );
+        assert_eq!(sentences[1].time.unwrap().2, spoken[4].start_secs);
+        assert!(sentences[0].differences.is_empty());
+        // Still too little of it matched to be used without review.
+        assert_eq!(
+            samples.last().unwrap().rejection,
+            Some(Rejection::LowConfidence)
+        );
+    }
+
+    #[test]
+    fn a_long_sentence_with_misheard_edge_words_is_used_whole() {
+        let text = "Peldoon could only rub both of his aching temples and quietly attempt to buy \
+                    a little more time from the stern council of Zeiffal.";
+        let heard = "Puldoon could only rub both of his aching temples and quietly attempt to \
+                     buy a little more time from the stern council of Zaefel.";
+        let mut spoken = narration(heard);
+        for word in &mut spoken {
+            word.start_secs += 10.0;
+            word.end_secs += 10.0;
+        }
+        let options = SegmentOptions {
+            max_secs: 30.0,
+            min_confidence: 0.9,
+            ..Default::default()
+        };
+        let (sentences, samples) = segment(&sections(&[text]), &spoken, options);
+        assert!(sentences[0].edges_matched);
+        assert_eq!(samples[0].rejection, None, "{samples:#?}");
+        assert_eq!(samples[0].text, text);
+        assert_eq!(samples[0].heard, heard);
+        assert_eq!(samples[0].speech_start_secs, spoken[0].start_secs);
+        assert_eq!(samples[0].speech_end_secs, spoken.last().unwrap().end_secs);
+        assert_eq!(samples[0].differences.len(), 2);
+    }
+
+    #[test]
+    fn a_name_heard_as_several_words_is_claimed_whole() {
+        let book = sections(&["Netherbrawn surged through him again and again."]);
+        let spoken = narration("Never brown surged through him again and again.");
+        let (sentences, _) = segment(&book, &spoken, SegmentOptions::default());
+        assert_eq!(sentences[0].heard, spoken_text(&spoken));
+        assert_eq!(sentences[0].time.unwrap().2, 0.0);
+    }
+
+    #[test]
+    fn unrelated_words_beside_a_sentence_are_not_taken_into_it() {
+        // "Slowly" and "dusk" were never said; the credits and "goodbye" are something else.
+        let book = sections(&["Slowly she walked down to the old harbour wall at dusk."]);
+        let spoken =
+            narration("Audible presents she walked down to the old harbour wall at goodbye");
+        let (sentences, _) = segment(&book, &spoken, SegmentOptions::default());
+        assert!(!sentences[0].edges_matched);
+        assert_eq!(
+            sentences[0].heard,
+            "she walked down to the old harbour wall at"
+        );
+
+        // A similar word after a long pause belongs to something else.
+        let book = sections(&["Randiply turned around."]);
+        let spoken = narration("randomly | | | turned around.");
+        let (sentences, _) = segment(&book, &spoken, SegmentOptions::default());
+        assert_eq!(sentences[0].heard, "turned around.");
+        assert!(!sentences[0].edges_matched);
+    }
+
+    fn spoken_text(spoken: &[SpokenWord]) -> String {
+        spoken
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     #[test]

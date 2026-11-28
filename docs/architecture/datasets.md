@@ -24,8 +24,8 @@ of 2,606 words, including a whole passage, and the name still varied.
 ## Steps
 
 1. **Transcribe** (`recording_transcribe`, GPU). Each audio chapter is decoded to 16 kHz and
-   transcribed with Faster-Whisper large-v3 with word timestamps. Chapters over 10 minutes are
-   split into windows overlapping by 10 s. Finished chapters are stored, so a retry resumes.
+   transcribed with Faster-Whisper large-v3 with word timestamps, 8 pieces at a time. Chapters
+   over 10 minutes are split into windows overlapping by 10 s. Finished chapters are stored, so a retry resumes.
 2. **Build** (`dataset_build`, CPU).
    - Fold recognizer echoes into their word: Whisper sometimes reports a word twice, the copy
      starting exactly where the first ends and too short or improbable to have been spoken.
@@ -33,6 +33,9 @@ of 2,606 words, including a whole passage, and the name still varied.
      sides, in order), then exact matching between them. Unread front matter and spoken
      credits stay unmatched.
    - Split the book into sentences without changing a character, and time each one.
+   - A first or last word that did not match is still taken into its sentence when what was
+     heard in its place is within 2 s and similar in letters (invented names are often
+     misspelled). It stays recorded as a difference and still counts against the match share.
    - Record every difference. Words the recognizer only divided differently ("sandbar" as
      "sand bar") are not differences, except at the very end of a sentence.
    - Join short sentences into samples of 3 to 15 s, never across audio chapters.
@@ -48,7 +51,7 @@ of 2,606 words, including a whole passage, and the name still varied.
 | Reason | Meaning |
 |---|---|
 | `low_confidence` | Under 92% of words match |
-| `uncertain_boundary` | The first or last word did not match, or there is no pause to cut in |
+| `uncertain_boundary` | The first or last word was not found in the audio, or there is no pause to cut in |
 | `too_short`, `too_long` | Outside 3 to 15 s |
 
 The text used is the book's (or the transcript's, if chosen), or your correction.
@@ -94,10 +97,42 @@ names. The same recognizer made both texts, so this does **not** show the text i
 One invented character name appears under many spellings. This run
 predates the echo and pause fixes above.
 
+**A whole commercial audiobook with its ebook** (31.8 h, one narrator, transcription as above):
+build 36 s, export of 11,988 clips 15 min, 3.6 GB. 21,622 of 22,564 sentences were found.
+21.1 h was included (10,777 training and 1,211 validation clips; 14 chapters held out). Held
+back were 4.9 h with low match, 1.8 h without a certain edge, 0.7 h too short, 0.2 h too long.
+
+This run exposed a fault: a misspelled first or last word was left out of its sentence,
+reported as never spoken, and left outside the cut. Before the fix 19.6 h was included and
+3.2 h had an uncertain edge.
+
+After the fix, samples of exported clips were transcribed again on their own:
+
+| Clips checked | First word there | Last word there |
+|---|---|---|
+| 250 of the 589 with a misheard first or last word | 244 | 248 |
+| 250 of the others | 249 | 249 |
+| 200 of the 478 starting in a pause under 0.15 s | 199 | 197 |
+
+"There" is judged by loose letter similarity, so this is a screen, not a proof. The failures
+were not checked by ear; most read as the recognizer mishearing a name. One was confirmed
+clipped: the recognizer placed a one-word quote 0.4 s late, beyond the 0.3 s the pause search
+allows, and the cut landed in the stop closure inside the word.
+
+**Batched transcription** (8 at a time) against one at a time, the same 31.8 h book: 19 min
+against about 92, peak 7.1 GiB above idle. The dataset built from it was slightly larger (21.48 h
+against 21.13 h included, the same share with no differences), and sampled clips had their first
+and last words as often (249 and 246 of 250 with a misheard edge word; 250 and 250 of the
+others). On three chapters it matched 94.96% of the ebook's words against 95.09%. Export now cuts
+several clips at once: 166 s against 875 s, byte-identical output.
+
 ## Limits
 
-- Ebook alignment tried on 41 minutes of one real recording only; no music or noise detection, so clips can
-  contain either.
+- Ebook alignment tried on two books by two narrators; no music or noise detection, so clips
+  can contain either.
+- A cut can land inside a word when the recognizer's time for it is far off (see above).
+- Most held-back low-match sentences are short ones holding an invented name; there is no
+  pronunciation or name list to match them with.
 - No duplicate detection between samples, no speaker or character labels, no emotion labels.
 - Sample lengths are measured before cuts move, so a clip can be somewhat under 3 s.
 - A recognizer homophone ("rowed" heard as "rode") counts as a difference.
