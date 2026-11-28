@@ -91,6 +91,11 @@ pub struct ProductionInput {
     pub character_voices: bool,
 }
 
+pub(crate) fn production_settings(production: &Production) -> Result<ProductionSettings, AppError> {
+    serde_json::from_value(production.settings.clone())
+        .map_err(|e| AppError::Invalid(format!("unreadable production settings: {e}")))
+}
+
 /// What a client sends to generate speech. Omitted settings come from `RuntimeSettings`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -591,6 +596,12 @@ impl App {
             ),
             None => None,
         };
+        // Nothing else would keep the narrator the same from one passage to the next.
+        let narrator_voice = (voice.is_none() && reference.is_none()).then(|| CastVoice {
+            name: "Narrator".into(),
+            description: description.clone().unwrap_or_default(),
+            take: 0,
+        });
         let credit = input
             .narrator
             .map(|n| clean_name(&n))
@@ -623,6 +634,7 @@ impl App {
                     .unwrap_or_else(|| Uuid::now_v7().as_u128() as u32),
                 verification,
                 cast: speaking,
+                narrator_voice,
             })
             .map_err(|e| AppError::Invalid(e.to_string()))?,
             render_job: None,
@@ -670,6 +682,7 @@ impl App {
                 let voice = CastVoice {
                     name: c.name,
                     description: c.voice_description,
+                    take: 0,
                 };
                 (c.id, voice)
             })
@@ -740,22 +753,45 @@ impl App {
 
     /// Generates every passage that has no audio yet, including ones that failed before.
     pub async fn render_production(&self, id: Uuid) -> Result<Job, AppError> {
+        self.queue_render(id, false).await
+    }
+
+    /// Designs the production's voices without generating passages, so they can be heard.
+    pub async fn design_production_voices(&self, id: Uuid) -> Result<Job, AppError> {
+        self.queue_render(id, true).await
+    }
+
+    async fn queue_render(&self, id: Uuid, voices_only: bool) -> Result<Job, AppError> {
+        let invalid = |message: &str| AppError::Invalid(message.into());
+        let _queueing = self.queueing.lock().await;
         let production = self.require_production(id).await?;
         self.speech_provider(production.settings["provider"].as_str())?;
-        let _queueing = self.queueing.lock().await;
+        if voices_only
+            && production_settings(&production)?
+                .designed_voices()
+                .is_empty()
+        {
+            return Err(invalid("this production has no voices to design"));
+        }
         if let Some(job) = self.unfinished_for(JobKind::ProductionRender, id).await? {
+            // A full render designs the voices too; the reverse is not true.
+            if !voices_only && job.params["voices_only"] == true {
+                return Err(invalid("the voices are still being designed"));
+            }
             return Ok(job);
         }
-        self.db.retry_failed_segments(id).await?;
-        if self.db.segment_counts(id).await?.pending == 0 {
-            return Err(AppError::Invalid("every passage already has audio".into()));
+        if !voices_only {
+            self.db.retry_failed_segments(id).await?;
+            if self.db.segment_counts(id).await?.pending == 0 {
+                return Err(invalid("every passage already has audio"));
+            }
         }
         let job = NewJob {
             // Finished passages are kept, so a retry continues.
             max_attempts: 2,
             ..NewJob::new(
                 JobKind::ProductionRender,
-                serde_json::json!({ "production_id": id }),
+                serde_json::json!({ "production_id": id, "voices_only": voices_only }),
             )
         };
         let job = self.scheduler.submit(job).await?;
@@ -763,7 +799,47 @@ impl App {
         Ok(job)
     }
 
+    /// Discards one designed voice and the passages spoken in it; the next render draws it
+    /// again. `None` if the production has no such voice.
+    pub async fn redo_voice(&self, id: Uuid, key: &str) -> Result<Option<()>, AppError> {
+        let _queueing = self.queueing.lock().await;
+        let production = self.require_production(id).await?;
+        for kind in [JobKind::ProductionRender, JobKind::ProductionExport] {
+            if self.unfinished_for(kind, id).await?.is_some() {
+                return Err(AppError::Invalid("stop its job first".into()));
+            }
+        }
+        let mut settings = production_settings(&production)?;
+        let folder = self.production_folder(id).join("segments");
+        let Some(old_clip) = settings
+            .designed_voices()
+            .iter()
+            .find(|d| d.key == key)
+            .map(|d| d.clip(&folder))
+        else {
+            return Ok(None);
+        };
+        let Some(speaker) = settings.draw_again(key) else {
+            return Ok(None);
+        };
+        let settings =
+            serde_json::to_value(settings).map_err(|e| AppError::Invalid(e.to_string()))?;
+        let discarded = self
+            .db
+            .redo_speaker(id, &settings, speaker.as_deref())
+            .await?;
+        for path in discarded
+            .iter()
+            .map(|name| folder.join(name))
+            .chain([old_clip])
+        {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+        Ok(Some(()))
+    }
+
     pub async fn export_production(&self, id: Uuid, format: &str) -> Result<Job, AppError> {
+        let _queueing = self.queueing.lock().await;
         self.require_production(id).await?;
         if !FORMATS.contains(&format) {
             return Err(AppError::Invalid(
@@ -777,7 +853,6 @@ impl App {
                 counts.pending + counts.failed
             )));
         }
-        let _queueing = self.queueing.lock().await;
         if let Some(job) = self.unfinished_for(JobKind::ProductionExport, id).await? {
             return Ok(job);
         }
@@ -823,6 +898,7 @@ impl App {
     }
 
     pub async fn delete_production(&self, id: Uuid) -> Result<bool, AppError> {
+        let _queueing = self.queueing.lock().await;
         if self.db.production(id).await?.is_none() {
             return Ok(false);
         }
@@ -1012,11 +1088,47 @@ impl App {
             .await?)
     }
 
+    async fn unfinished_export(&self, dataset_id: Uuid) -> Result<Option<Job>, AppError> {
+        Ok(self
+            .db
+            .unfinished_job(JobKind::DatasetExport, "dataset_id", dataset_id)
+            .await?)
+    }
+
+    /// Refuses to touch a dataset's folder while a training run is reading it.
+    async fn not_training_from(&self, dataset_id: Uuid) -> Result<(), AppError> {
+        for run in self.db.training_runs().await? {
+            if run.dataset_id == dataset_id && self.unfinished_training(run.id).await?.is_some() {
+                return Err(AppError::Invalid(format!(
+                    "\"{}\" is training from this dataset; cancel it first",
+                    run.name
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses to read or remove a dataset's folder while it is being written.
+    async fn not_exporting(&self, dataset_id: Uuid) -> Result<(), AppError> {
+        match self.unfinished_export(dataset_id).await? {
+            Some(_) => Err(AppError::Invalid(
+                "this dataset is being exported; wait for it or cancel it".into(),
+            )),
+            None => Ok(()),
+        }
+    }
+
     pub async fn submit_export(&self, dataset_id: Uuid) -> Result<Job, AppError> {
+        // Held across the checks and the insert: two exports would share one folder.
+        let _queueing = self.queueing.lock().await;
         self.db
             .dataset(dataset_id)
             .await?
             .ok_or_else(|| AppError::Invalid("no such dataset".into()))?;
+        if let Some(job) = self.unfinished_export(dataset_id).await? {
+            return Ok(job);
+        }
+        self.not_training_from(dataset_id).await?;
         let params = serde_json::to_value(ExportParams { dataset_id })
             .map_err(|e| AppError::Invalid(e.to_string()))?;
         Ok(self
@@ -1096,6 +1208,7 @@ impl App {
             return Err(invalid("give the training run a name"));
         }
         config.validate().map_err(AppError::Invalid)?;
+        let _queueing = self.queueing.lock().await;
         let dataset = self
             .db
             .dataset(dataset_id)
@@ -1109,6 +1222,7 @@ impl App {
         if dataset.exported_at.is_none() || !exported.join("train.jsonl").is_file() {
             return Err(invalid("export the dataset first"));
         }
+        self.not_exporting(dataset_id).await?;
         self.trainer.availability().map_err(AppError::Invalid)?;
         let mut run = TrainingRun {
             id: Uuid::now_v7(),
@@ -1147,6 +1261,7 @@ impl App {
         if u64::from(reached) >= run.config["steps"].as_u64().unwrap_or(u64::MAX) {
             return Err(invalid("this run has already finished"));
         }
+        self.not_exporting(run.dataset_id).await?;
         self.queue_training(run_id).await
     }
 
@@ -1171,26 +1286,26 @@ impl App {
 
     /// Deletes a dataset's records and its export. Source recordings are not involved.
     pub async fn delete_dataset(&self, id: Uuid) -> Result<bool, AppError> {
+        let _queueing = self.queueing.lock().await;
         let Some(dataset) = self.db.dataset(id).await? else {
             return Ok(false);
         };
-        for run in self.db.training_runs().await? {
-            if run.dataset_id == id && self.unfinished_training(run.id).await?.is_some() {
-                return Err(AppError::Invalid(format!(
-                    "\"{}\" is training from this dataset; cancel it first",
-                    run.name
-                )));
-            }
-        }
+        self.not_training_from(id).await?;
+        self.not_exporting(id).await?;
         if !self.db.delete_dataset(id).await? {
             return Ok(false);
         }
         let datasets = self.config.datasets_dir();
         let export = export_dir(&datasets, &dataset);
-        if export.is_dir()
-            && let Err(error) = tokio::fs::remove_dir_all(&export).await
-        {
-            tracing::warn!(%error, "could not delete a dataset export");
+        // An export that was cut off leaves its part-written folder beside the target.
+        let mut partial = export.clone().into_os_string();
+        partial.push(".partial");
+        for folder in [export.clone(), PathBuf::from(partial)] {
+            if folder.is_dir()
+                && let Err(error) = tokio::fs::remove_dir_all(&folder).await
+            {
+                tracing::warn!(%error, "could not delete a dataset export");
+            }
         }
         // The narrator's folder goes too once empty; this fails harmlessly while it is not.
         if let Some(parent) = export.parent().filter(|p| *p != datasets) {
@@ -1202,6 +1317,11 @@ impl App {
     pub async fn submit_model_job(&self, kind: JobKind, model_id: &str) -> Result<Job, AppError> {
         if !self.model_specs().iter().any(|m| m.id == model_id) {
             return Err(AppError::UnknownModel(model_id.into()));
+        }
+        // Held across the check and the insert: two downloads would write one file.
+        let _queueing = self.queueing.lock().await;
+        if let Some(job) = self.db.unfinished_job(kind, "model_id", model_id).await? {
+            return Ok(job);
         }
         let params = json!({ "model_id": model_id });
         let mut job = NewJob::new(kind, params);

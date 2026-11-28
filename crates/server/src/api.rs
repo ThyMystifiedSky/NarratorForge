@@ -24,6 +24,7 @@ use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
 use crate::analysis::CharacterChange;
+use crate::app::production_settings;
 use crate::app::{App, SpeechInput};
 use crate::datasets::BuildParams;
 use crate::error::ApiError;
@@ -102,6 +103,9 @@ pub fn router(app: Arc<App>) -> Router {
             get(get_production).merge(delete(delete_production)),
         )
         .route("/productions/{id}/render", post(render_production))
+        .route("/productions/{id}/voices", post(design_voices))
+        .route("/productions/{id}/voices/{key}/redo", post(redo_voice))
+        .route("/productions/{id}/voices/{key}/audio", get(voice_audio))
         .route("/productions/{id}/export", post(export_production))
         .route("/productions/{id}/segments", get(list_segments))
         .route("/productions/{id}/segments/{segment}", patch(redo_segment))
@@ -672,7 +676,23 @@ async fn production_summary(
     let export_job = job(production.export_job).await?;
     let counts = app.db.segment_counts(production.id).await?;
     let folder = app.production_folder(production.id);
+    let clips = folder.join("segments");
+    let voices: Vec<Value> = production_settings(&production)?
+        .designed_voices()
+        .iter()
+        .map(|d| {
+            json!({
+                "key": d.key,
+                "name": d.voice.name,
+                "description": d.voice.description,
+                "take": d.voice.take,
+                "ready": d.clip(&clips).is_file(),
+            })
+        })
+        .collect();
     Ok(json!({
+        "voices": voices,
+        "voice_preview_text": crate::production::VOICE_SAMPLE,
         "counts": counts,
         "render_job": render_job,
         "export_job": export_job,
@@ -721,6 +741,42 @@ async fn render_production(
     Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
     Ok((StatusCode::ACCEPTED, Json(app.render_production(id).await?)))
+}
+
+async fn design_voices(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    let job = app.design_production_voices(id).await?;
+    Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+async fn redo_voice(State(app): Shared, Path((id, key)): Path<(Uuid, String)>) -> ApiResult<Value> {
+    app.redo_voice(id, &key)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    get_production(State(app), Path(id)).await
+}
+
+async fn voice_audio(
+    State(app): Shared,
+    Path((id, key)): Path<(Uuid, String)>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let production = app
+        .db
+        .production(id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let clips = app.production_folder(id).join("segments");
+    // The key only selects a voice; the file name comes from the stored settings.
+    let path = production_settings(&production)?
+        .designed_voices()
+        .iter()
+        .find(|d| d.key == key)
+        .map(|d| d.clip(&clips))
+        .ok_or_else(ApiError::not_found)?;
+    serve_file(path, request).await
 }
 
 #[derive(Deserialize)]

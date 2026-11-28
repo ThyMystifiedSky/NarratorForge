@@ -809,10 +809,31 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
     }
     assert!(folder.join("dataset.json").is_file());
 
+    // Asking twice queues one export: two would write into the same folder.
+    let (first, second) = tokio::join!(
+        call(&server, "POST", &export, Some(json!({}))),
+        call(&server, "POST", &export, Some(json!({}))),
+    );
+    assert_eq!(first.1["id"], second.1["id"], "{first:?} {second:?}");
+    // The dataset is left alone while its folder is being written.
+    let uri = format!("/api/datasets/{dataset}");
+    let (status, reply) = call(&server, "DELETE", &uri, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+    let request = json!({ "dataset_id": dataset, "name": "Too soon" });
+    let (status, reply) = call(&server, "POST", "/api/training", Some(request)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+    finish(&server, first).await;
+
     training_runs_are_recorded_cancelled_resumed_and_removed(&server, &dataset).await;
 
-    call(&server, "DELETE", &format!("/api/datasets/{dataset}"), None).await;
+    // An export that was cut off leaves a part-written folder, which goes with the dataset.
+    let mut partial = folder.clone().into_os_string();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    std::fs::create_dir_all(partial.join("audio")).unwrap();
+    call(&server, "DELETE", &uri, None).await;
     assert!(!folder.exists());
+    assert!(!partial.exists());
     assert!(
         !narrator_folder.exists(),
         "an empty narrator folder is removed"
@@ -977,19 +998,15 @@ async fn a_book_becomes_a_chaptered_audiobook_that_can_be_corrected() {
     server.app.shutdown().await;
 }
 
-#[tokio::test]
-async fn voiced_characters_read_their_own_quotes_in_one_designed_voice() {
-    if ffmpeg().is_none() {
-        return;
-    }
-    let server = server().await;
+/// A two-line book whose speaker, Mara, has the given voice. Returns the production request.
+async fn voiced_book(server: &Server, voice: &str) -> Value {
     let path = server.dir.path().join("media/door.txt");
     let text = "\u{201c}Who is there?\u{201d} said Mara.\n\n\u{201c}Come in,\u{201d} said Mara.";
     std::fs::write(&path, text).unwrap();
-    let imported = import(&server, json!({ "kind": "book", "path": path })).await;
+    let imported = import(server, json!({ "kind": "book", "path": path })).await;
     let book = imported["result"]["book_id"].as_str().unwrap().to_string();
     let request = json!({ "book_id": book, "character_voices": true, "seed": 7 });
-    let (status, reply) = call(&server, "POST", "/api/productions", Some(request.clone())).await;
+    let (status, reply) = call(server, "POST", "/api/productions", Some(request.clone())).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
 
     let book_id = book.parse().unwrap();
@@ -1002,10 +1019,10 @@ async fn voiced_characters_read_their_own_quotes_in_one_designed_voice() {
     let mara = server.app.add_character(series.id, "Mara").await.unwrap();
     let uri = format!("/api/characters/{}", mara.id);
     let change = json!({ "voice_description": "a woman (low)" });
-    let (status, _) = call(&server, "PATCH", &uri, Some(change)).await;
+    let (status, _) = call(server, "PATCH", &uri, Some(change)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let change = json!({ "voice_description": "a young woman, low and calm" });
-    let (status, _) = call(&server, "PATCH", &uri, Some(change)).await;
+    let change = json!({ "voice_description": voice });
+    let (status, _) = call(server, "PATCH", &uri, Some(change)).await;
     assert_eq!(status, StatusCode::OK);
 
     let stored = server
@@ -1043,6 +1060,16 @@ async fn voiced_characters_read_their_own_quotes_in_one_designed_voice() {
         .await
         .unwrap();
 
+    request
+}
+
+#[tokio::test]
+async fn voiced_characters_read_their_own_quotes_in_one_designed_voice() {
+    if ffmpeg().is_none() {
+        return;
+    }
+    let server = server().await;
+    let request = voiced_book(&server, "a young woman, low and calm").await;
     let (status, production) = call(&server, "POST", "/api/productions", Some(request)).await;
     assert_eq!(status, StatusCode::CREATED, "{production}");
     assert_eq!(production["settings"]["cast"][0]["name"], "Mara");
@@ -1075,6 +1102,136 @@ async fn voiced_characters_read_their_own_quotes_in_one_designed_voice() {
     );
     let (_, summary) = call(&server, "GET", &base, None).await;
     let folder = PathBuf::from(summary["folder"].as_str().unwrap());
-    assert!(folder.join("segments/cast-000.wav").is_file());
+    // Mara's voice, and one for the narrator since nothing else holds it steady.
+    assert!(folder.join("segments/voice-0-0.wav").is_file());
+    assert!(folder.join("segments/voice-narrator-0.wav").is_file());
+    server.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_character_voice_that_fails_the_word_check_is_not_used() {
+    if ffmpeg().is_none() {
+        return;
+    }
+    let server = server().await;
+    let request = voiced_book(&server, "a voice that will stutter always").await;
+    let (status, production) = call(&server, "POST", "/api/productions", Some(request)).await;
+    assert_eq!(status, StatusCode::CREATED, "{production}");
+    let base = format!("/api/productions/{}", production["id"].as_str().unwrap());
+    let (status, job) = call(&server, "POST", &format!("{base}/render"), None).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let job = job["id"].as_str().unwrap().to_string();
+    let done = wait_for(&server, &job, &["succeeded", "failed"]).await;
+    assert_eq!(done["status"], "failed", "{done}");
+    assert!(done.to_string().contains("voice of Mara"), "{done}");
+
+    // Nothing was conditioned on the bad clip, and it was not kept for a retry to pick up.
+    let (_, summary) = call(&server, "GET", &base, None).await;
+    let folder = PathBuf::from(summary["folder"].as_str().unwrap()).join("segments");
+    let left: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, ["voice-narrator-0.wav"]);
+    server.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn voices_can_be_heard_before_generating_and_one_can_be_drawn_again() {
+    if ffmpeg().is_none() {
+        return;
+    }
+    let server = server().await;
+    let request = voiced_book(&server, "a young woman, low and calm").await;
+    let (_, production) = call(&server, "POST", "/api/productions", Some(request)).await;
+    let base = format!("/api/productions/{}", production["id"].as_str().unwrap());
+    let listed = |segments: Value| -> Vec<(Option<String>, String)> {
+        segments["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s["speaker"].as_str().map(String::from),
+                    s["status"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let ready = |summary: &Value| -> Vec<(String, String, bool)> {
+        summary["voices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                (
+                    v["key"].as_str().unwrap().to_string(),
+                    v["name"].as_str().unwrap().to_string(),
+                    v["ready"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let voices = |done: bool| {
+        vec![
+            ("narrator".to_string(), "Narrator".to_string(), done),
+            ("0".to_string(), "Mara".to_string(), done),
+        ]
+    };
+    let (_, summary) = call(&server, "GET", &base, None).await;
+    assert_eq!(ready(&summary), voices(false));
+
+    // Designing the voices generates no passages.
+    let designed = call(&server, "POST", &format!("{base}/voices"), None).await;
+    finish(&server, designed).await;
+    let (_, summary) = call(&server, "GET", &base, None).await;
+    assert_eq!(ready(&summary), voices(true));
+    assert_eq!(summary["counts"]["pending"], summary["counts"]["total"]);
+    let (status, _) = call(&server, "GET", &format!("{base}/voices/0/audio"), None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let rendered = call(&server, "POST", &format!("{base}/render"), None).await;
+    finish(&server, rendered).await;
+    let redo = format!("{base}/voices/0/redo");
+    let (status, summary) = call(&server, "POST", &redo, None).await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(ready(&summary)[1], ("0".into(), "Mara".into(), false));
+    let (_, segments) = call(&server, "GET", &format!("{base}/segments"), None).await;
+    for (speaker, status) in listed(segments) {
+        let expected = if speaker.is_some() {
+            "pending"
+        } else {
+            "passed"
+        };
+        assert_eq!(status, expected, "{speaker:?}");
+    }
+    let folder = PathBuf::from(summary["folder"].as_str().unwrap()).join("segments");
+    assert!(!folder.join("voice-0-0.wav").exists());
+
+    let rendered = call(&server, "POST", &format!("{base}/render"), None).await;
+    finish(&server, rendered).await;
+    assert!(folder.join("voice-0-1.wav").is_file());
+
+    for uri in ["voices/7/redo", "voices/..%2F..%2Fx/redo"] {
+        let (status, _) = call(&server, "POST", &format!("{base}/{uri}"), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+    server.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_model_is_never_downloaded_or_verified_twice_at_once() {
+    let server = server().await;
+    for action in ["download", "verify"] {
+        // Two downloads would append to the same part-written file.
+        let uri = format!("/api/models/voxcpm2/{action}");
+        let (first, second) = tokio::join!(
+            call(&server, "POST", &uri, Some(json!({}))),
+            call(&server, "POST", &uri, Some(json!({}))),
+        );
+        assert_eq!(first.0, StatusCode::ACCEPTED, "{first:?}");
+        assert_eq!(first.1["id"], second.1["id"], "{action}");
+        finish(&server, first).await;
+    }
     server.app.shutdown().await;
 }

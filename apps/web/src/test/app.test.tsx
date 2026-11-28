@@ -81,13 +81,13 @@ const responses: Record<string, unknown> = {
     unavailable_reason: null,
     defaults: {
       steps: 1000,
-      batch_size: 2,
-      grad_accum_steps: 8,
+      batch_size: 4,
+      grad_accum_steps: 4,
       learning_rate: 0.0001,
       lora_rank: 32,
       lora_alpha: 32,
       save_interval: 250,
-      valid_interval: 100,
+      valid_interval: 250,
     },
   },
   "/api/generations?limit=25": { generations: [] },
@@ -343,7 +343,7 @@ describe("production", () => {
     });
     const { container } = renderAt("/production");
     fireEvent.click(await screen.findByRole("checkbox", { name: /Copyright/ }));
-    expect(screen.getByText(/voice can change/)).toBeTruthy();
+    expect(screen.getByText(/create a narrator voice you can preview/)).toBeTruthy();
     expect(await violations(container)).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Prepare audiobook" }));
     await waitFor(() => {
@@ -355,6 +355,8 @@ describe("production", () => {
   it("lets a flagged passage be rewritten and redone, and blocks export meanwhile", async () => {
     const summary = {
       production: { id: "p1", title: "Tide", narrator: "x", settings: { voice: null }, created_at: 0 },
+      voices: [],
+      voice_preview_text: "",
       counts: { total: 2, pending: 0, needs_review: 1, failed: 1, duration_secs: 3, pending_chars: 0 },
       render_job: null,
       export_job: null,
@@ -391,6 +393,36 @@ describe("production", () => {
       expect([call?.[0], JSON.parse(String(call?.[1]?.body))]).toEqual([
         "/api/productions/p1/segments/s1",
         { text: "It turned back." },
+      ]);
+    });
+  });
+
+  it("auditions a replacement voice without generating passages", async () => {
+    const summary = {
+      production: { id: "p1", title: "Tide", narrator: "x", settings: { voice: null }, created_at: 0 },
+      voices: [{ key: "narrator", name: "Narrator", description: "Warm", take: 1, ready: true }],
+      voice_preview_text: "The morning was quiet.",
+      counts: { total: 2, pending: 2, needs_review: 0, failed: 0, duration_secs: 0, pending_chars: 25 },
+      render_job: null,
+      export_job: null,
+      files: [],
+      folder: "D:/p",
+    };
+    const fetchMock = mockApi((url, init) => {
+      if (url === "/api/productions") return Response.json({ productions: [summary] });
+      if (init?.method === "POST") return Response.json({ id: "j1" });
+    });
+    const { container } = renderAt("/production");
+    const player = await screen.findByLabelText("Narrator voice preview");
+    expect(player.getAttribute("src")).toBe("/api/productions/p1/voices/narrator/audio?take=1");
+    expect(screen.getByText(summary.voice_preview_text)).toBeTruthy();
+    expect(await violations(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Try another voice for Narrator" }));
+    await waitFor(() => {
+      const requests = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+      expect(requests.map(([url]) => url)).toEqual([
+        "/api/productions/p1/voices/narrator/redo",
+        "/api/productions/p1/voices",
       ]);
     });
   });

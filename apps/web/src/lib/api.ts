@@ -326,6 +326,8 @@ export interface Production {
 
 export interface ProductionSummary {
   production: Production;
+  voices: { key: string; name: string; description: string; take: number; ready: boolean }[];
+  voice_preview_text: string;
   counts: {
     total: number;
     pending: number;
@@ -549,6 +551,11 @@ export const api = {
     request<{ productions: ProductionSummary[] }>("/productions").then((r) => r.productions),
   createProduction: (input: ProductionInput) => post<Production>("/productions", input),
   renderProduction: (id: string) => post<Job>(`/productions/${id}/render`),
+  designProductionVoices: (id: string) => post<Job>(`/productions/${id}/voices`),
+  redoProductionVoice: (id: string, key: string) =>
+    post<ProductionSummary>(`/productions/${id}/voices/${encodeURIComponent(key)}/redo`),
+  productionVoiceAudioUrl: (id: string, key: string, take: number) =>
+    `/api/productions/${id}/voices/${encodeURIComponent(key)}/audio?take=${take}`,
   exportProduction: (id: string, format: string) =>
     post<Job>(`/productions/${id}/export`, { format }),
   deleteProduction: (id: string) =>

@@ -262,6 +262,42 @@ impl Db {
         Ok(changed > 0)
     }
 
+    /// Stores new settings and marks every passage of one speaker (`None`: the narrator) to be
+    /// generated again. Returns the audio files that no longer belong to a passage.
+    pub async fn redo_speaker(
+        &self,
+        production_id: Uuid,
+        settings: &serde_json::Value,
+        speaker: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let id = production_id.to_string();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("UPDATE productions SET settings = ? WHERE id = ?")
+            .bind(settings.to_string())
+            .bind(id.as_str())
+            .execute(&mut *tx)
+            .await?;
+        let discarded: Vec<String> = sqlx::query_scalar(
+            "SELECT audio FROM segments \
+             WHERE production_id = ? AND speaker IS ? AND audio IS NOT NULL",
+        )
+        .bind(id.as_str())
+        .bind(speaker)
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE segments SET status = 'pending', audio = NULL, duration_secs = NULL, \
+             heard = NULL, error = NULL, takes_asked = takes_asked + 1 \
+             WHERE production_id = ? AND speaker IS ?",
+        )
+        .bind(id.as_str())
+        .bind(speaker)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(discarded)
+    }
+
     /// Queues every failed segment again.
     pub async fn retry_failed_segments(&self, production_id: Uuid) -> Result<u64> {
         Ok(sqlx::query(

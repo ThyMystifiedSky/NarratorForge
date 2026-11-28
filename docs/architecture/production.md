@@ -25,17 +25,34 @@ NarratorForge with VoxCPM2." Files are in `<data>/productions/<id>/`.
 
 VoxCPM2 can sound different from passage to passage. A production can use a trained voice
 ([training](training.md)), a reference clip taken from a dataset sample (rights and speaker
-consent must be confirmed; the clip is copied into the production), a voice description, or a
-combination. **How steady each option is has not been measured.**
+consent must be confirmed and the clip is copied into the production), or a designed narrator
+voice. NarratorForge generates a short reference for the designed narrator and for each
+character with a voice description and dialogue attribution. Each speaker's passages use
+their own reference clip. When word checking is enabled, a preview that fails the check
+must be replaced before its voice is used.
+
+**Generate previews** creates the references so you can listen before generating passages.
+**Try another** replaces one reference and marks that speaker's passages for regeneration.
+To incorporate the new take in a previously exported audiobook, generate the affected
+passages and export it again. How steady each voice option is has not been measured.
 
 ## Verified
 
 A two-chapter, five-passage test book generated with Nano-vLLM: all passages passed the word
 check, 19 s of speech took 32 s including model loading, and the M4B had both chapters and the
-tags. **No full book has been produced and nothing has been judged by ear.**
+tags.
+
+**Designed voices on the real model** (official runtime, RTX 5090): a six-paragraph excerpt of a
+real novel with a narrator and two characters. The three previews were designed in 90 s,
+including model loading, without generating a passage; all 10 passages then passed the word
+check in 62 s (about 61 s of speech). "Try another" on one character reset only that
+character's one passage, and the M4B exported. Whether the voices sound as described, or stay
+the same from passage to passage, was not judged.
+
+**No full book has been produced and nothing has been judged by ear.**
 
 ## Not done
 
-Cover art, series fields, pronunciation dictionary, per-character voices, dialogue or emotion
-direction, continuity conditioning from the previous passage, pacing checks, lossless
+Cover art, series fields, pronunciation dictionary, emotion direction, continuity
+conditioning from the previous passage, pacing checks, lossless
 whole-book master, batched generation.

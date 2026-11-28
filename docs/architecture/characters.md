@@ -58,7 +58,8 @@ faster; that has not been measured.
 
 ## Limits
 
-- No character voices in production yet: the voice description is stored and not used.
+- [Production](production.md) can design a voice for each described character whose dialogue
+  has been attributed.
 - No relationships, pronunciations, reference samples, acoustic evidence or splitting.
 - Only quoted speech is labelled; unquoted thoughts are not.
 - The whole book is read, front matter included.

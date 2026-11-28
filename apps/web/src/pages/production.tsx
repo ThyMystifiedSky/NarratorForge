@@ -125,6 +125,82 @@ function Segments({ id }: { id: string }) {
   );
 }
 
+function VoicePreviews({
+  summary,
+  busy,
+  refresh,
+}: {
+  summary: ProductionSummary;
+  busy: boolean;
+  refresh: () => void;
+}) {
+  const { production, voices, counts } = summary;
+  const design = useMutation({
+    mutationFn: () => api.designProductionVoices(production.id),
+    onSettled: refresh,
+  });
+  const redo = useMutation({
+    mutationFn: async (key: string) => {
+      await api.redoProductionVoice(production.id, key);
+      await api.designProductionVoices(production.id);
+    },
+    onSettled: refresh,
+  });
+  const disabled = busy || design.isPending || redo.isPending;
+
+  return (
+    <section aria-label="Voice previews" className="space-y-2 rounded-lg border border-border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-medium">Voice previews</h3>
+        {voices.some((voice) => !voice.ready) && (
+          <Button size="sm" variant="outline" disabled={disabled} onClick={() => design.mutate()}>
+            Generate previews
+          </Button>
+        )}
+      </div>
+      {voices.some((voice) => voice.ready) && (
+        <p className="text-xs text-muted-foreground">{summary.voice_preview_text}</p>
+      )}
+      <ul className="max-h-80 divide-y divide-border overflow-y-auto">
+        {voices.map((voice) => (
+          <li key={voice.key} className="space-y-2 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p>{voice.name}</p>
+                {voice.description && <p className="text-xs text-muted-foreground">{voice.description}</p>}
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={disabled || (!voice.ready && !summary.render_job?.error)}
+                aria-label={`Try another voice for ${voice.name}`}
+                onClick={() => {
+                  if (counts.duration_secs === 0 || window.confirm(
+                    `Try another voice for ${voice.name}? Any passages spoken by this voice will need to be generated again.`,
+                  )) redo.mutate(voice.key);
+                }}
+              >
+                <RotateCcw /> Try another
+              </Button>
+            </div>
+            {voice.ready && (
+              // eslint-disable-next-line jsx-a11y/media-has-caption -- the preview text is shown above
+              <audio
+                controls
+                preload="none"
+                aria-label={`${voice.name} voice preview`}
+                src={api.productionVoiceAudioUrl(production.id, voice.key, voice.take)}
+                className="h-8 w-full"
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+      <ErrorNote error={redo.error ?? design.error} />
+    </section>
+  );
+}
+
 function Detail({ summary }: { summary: ProductionSummary }) {
   const client = useQueryClient();
   const { production, counts, render_job: render, export_job: exporting, files } = summary;
@@ -196,6 +272,9 @@ function Detail({ summary }: { summary: ProductionSummary }) {
           </p>
         )}
         {render?.error && <p className="break-words text-xs text-danger">{render.error}</p>}
+        {summary.voices.length > 0 && (
+          <VoicePreviews summary={summary} busy={rendering || active(exporting?.status)} refresh={refresh} />
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium">Export</span>
           {["m4b", "mp3", "flac"].map((format) => (

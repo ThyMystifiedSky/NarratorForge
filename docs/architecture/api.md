@@ -39,6 +39,9 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `GET /productions`, `POST /productions` `{book_id, chapters?, provider?, voice_run?, voice_description?, reference_sample_id?, consent?, ...}` | List; prepare a book (201) |
 | `GET /productions/{id}`, `DELETE /productions/{id}` | Progress, jobs and exported files; delete with its audio |
 | `POST /productions/{id}/render`, `POST /productions/{id}/export` `{format}` | Generate missing passages; export `m4b`, `mp3` or `flac` (202) |
+| `POST /productions/{id}/voices` | Generate preview clips (202) |
+| `POST /productions/{id}/voices/{key}/redo` | Choose a new take and mark that speaker's passages for regeneration |
+| `GET /productions/{id}/voices/{key}/audio` | Play the current preview WAV, with range requests |
 | `GET /productions/{id}/segments?status=&offset=&limit=` | Passages |
 | `PATCH /productions/{id}/segments/{segment}` `{text?}`, `GET .../audio` | Redo a passage; its audio |
 | `GET /productions/{id}/files/{format}/{name}` | Download an exported file |

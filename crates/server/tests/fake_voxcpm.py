@@ -43,7 +43,10 @@ def synthesize(params: dict, context: Context) -> dict:
             time.sleep(0.02)
     context.progress(0.5, "generating speech")
     # "stutter once" repeats the text only for the first seed, "stutter always" every time.
-    stutter = "stutter always" in text or ("stutter once" in text and params["seed"] == 100)
+    # A voice description can ask for it too: designing a voice always says the same sample.
+    stutter = "stutter always" in f"{text} {params.get('voice_description') or ''}" or (
+        "stutter once" in text and params["seed"] == 100
+    )
     with open(params["output_path"] + ".said", "w", encoding="utf-8") as said:
         said.write(f"{text} {text}" if stutter else text)
     with wave.open(params["output_path"], "wb") as out:

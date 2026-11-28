@@ -249,8 +249,8 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
         </p>
       )}
       {!voice && !reference && (
-        <p className="text-xs text-warning">
-          Without a trained voice or a reference clip, the voice can change from one passage to the next.
+        <p className="text-xs text-muted-foreground">
+          NarratorForge will create a narrator voice you can preview before generating the book.
         </p>
       )}
       <ErrorNote error={create.error ?? chapters.error} />

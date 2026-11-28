@@ -321,7 +321,7 @@ impl Db {
         &self,
         kind: JobKind,
         field: &str,
-        id: uuid::Uuid,
+        id: impl std::fmt::Display,
     ) -> Result<Option<Job>> {
         let kind =
             serde_json::to_value(kind).map_err(|e| crate::DbError::Corrupt(e.to_string()))?;
