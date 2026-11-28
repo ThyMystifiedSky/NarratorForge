@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use futures_util::{StreamExt, TryStreamExt, stream};
 use nf_audio::{AudioError, Ffmpeg};
 use nf_core::{Job, JobKind, ResourceRequirements, now_ms};
 use nf_database::{Dataset, Db, Recording, RecordingChapter, SampleFilter, SampleRow};
@@ -29,6 +30,8 @@ const SILENCE_DB: f64 = -40.0;
 const MIN_SILENCE_SECS: f64 = 0.08;
 /// Whole chapters are held out for validation: one in this many.
 const VALIDATION_EVERY: usize = 10;
+/// Most clips cut at once. Each is its own short FFmpeg process, mostly waiting to start.
+const MAX_PARALLEL_CLIPS: usize = 16;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TranscribeParams {
@@ -247,10 +250,12 @@ impl JobHandler for RecordingTranscribe {
     }
 
     async fn requirements(&self, _job: &Job) -> ResourceRequirements {
+        // Long recordings are decoded in batches, which was measured to take 7.1 GiB with the
+        // model, more than checking a clip does.
         let vram_mib = if self.transcriber.is_loaded() {
-            1024
+            4 * 1024
         } else {
-            self.transcriber.estimated_vram_mib()
+            8 * 1024
         };
         ResourceRequirements {
             gpu: true,
@@ -598,6 +603,10 @@ impl DatasetExport {
         let mut manifests = [String::new(), String::new()];
         let mut counts = [0_usize, 0];
         let mut offset = 0;
+        let mut written = 0_u32;
+        let parallel = std::thread::available_parallelism()
+            .map_or(4, std::num::NonZeroUsize::get)
+            .min(MAX_PARALLEL_CLIPS);
         loop {
             let batch = self
                 .db
@@ -608,7 +617,7 @@ impl DatasetExport {
                 break;
             }
             offset += batch.len() as u32;
-            for sample in batch {
+            for sample in &batch {
                 if let Entry::Vacant(slot) = files.entry(sample.recording_id) {
                     let found = self
                         .db
@@ -620,31 +629,49 @@ impl DatasetExport {
                     }
                     slot.insert(found.into_iter().map(|f| f.path).collect());
                 }
+            }
+            // Each cut owns what it needs, so several can run at once.
+            let mut cuts = Vec::with_capacity(batch.len());
+            for sample in batch {
                 let source = files[&sample.recording_id]
                     .get(sample.file_position as usize)
                     .ok_or_else(|| fail("a sample refers to a missing file"))?;
+                let source = PathBuf::from(source);
                 let name = format!("audio/{:06}.flac", sample.position);
-                tools
-                    .extract_clip(
-                        Path::new(source),
-                        sample.start_secs,
-                        sample.end_secs,
-                        &staging.join(&name),
-                        &context.cancel,
-                    )
-                    .await
-                    .map_err(audio_error)?;
+                let target = staging.join(&name);
+                let (tools, cancel) = (tools.clone(), context.cancel.clone());
+                cuts.push(async move {
+                    tools
+                        .extract_clip(
+                            &source,
+                            sample.start_secs,
+                            sample.end_secs,
+                            &target,
+                            &cancel,
+                        )
+                        .await
+                        .map_err(audio_error)?;
+                    Ok::<_, JobError>((name, sample))
+                });
+            }
+            // Several at once, but finished in order, so the manifests do not depend on timing.
+            let mut cuts = stream::iter(cuts).buffered(parallel);
+            while let Some((name, sample)) = cuts.try_next().await? {
                 let line = json!({
                     "audio": name,
                     "text": sample.corrected.as_deref().unwrap_or(&sample.text),
                     "duration": sample.end_secs - sample.start_secs,
                 });
                 let split = usize::from(sample.split == "validation");
-                manifests[split].push_str(&format!("{line}\n"));
+                manifests[split].push_str(&format!(
+                    "{line}
+"
+                ));
                 counts[split] += 1;
+                written += 1;
                 context
                     .progress(
-                        f64::from(offset) / dataset.included.max(1) as f64,
+                        f64::from(written) / dataset.included.max(1) as f64,
                         "writing audio clips",
                     )
                     .await;

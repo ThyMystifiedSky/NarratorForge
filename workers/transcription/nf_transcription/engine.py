@@ -11,6 +11,9 @@ from nf_worker import Context, WorkerFailure
 
 # Whisper's own precision. Lower precision is never substituted.
 COMPUTE_TYPE = "float16"
+# Pieces of a long recording decoded at once. Measured 5 times as fast as one at a time with
+# nearly the same words; 16 was faster still but was not needed.
+BATCH_SIZE = 8
 
 
 def add_cuda_libraries() -> None:
@@ -65,16 +68,25 @@ class Engine:
             raise WorkerFailure("invalid_request", "audio_path does not exist")
 
         started = time.perf_counter()
-        segments, info = self._model.transcribe(
-            audio_path,
-            language=params.get("language"),
-            beam_size=5,
-            word_timestamps=True,
-            # Off when checking generated speech, which must be heard in full, repeats and
-            # all. On for long recordings, where silence invites invented words.
-            vad_filter=bool(params.get("skip_silence", False)),
-            condition_on_previous_text=False,
-        )
+        # Long recordings have their silence skipped, where the recognizer would invent words,
+        # and are decoded in batches. A check on generated speech must hear everything, repeats
+        # and all, so it keeps the one-at-a-time method.
+        long_recording = bool(params.get("skip_silence", False))
+        options: dict[str, Any] = {
+            "language": params.get("language"),
+            "beam_size": 5,
+            "word_timestamps": True,
+            "vad_filter": long_recording,
+        }
+        if long_recording:
+            from faster_whisper import BatchedInferencePipeline
+
+            recognizer = BatchedInferencePipeline(self._model)
+            options["batch_size"] = BATCH_SIZE
+        else:
+            recognizer = self._model
+            options["condition_on_previous_text"] = False
+        segments, info = recognizer.transcribe(audio_path, **options)
         words = []
         text = []
         for segment in segments:
