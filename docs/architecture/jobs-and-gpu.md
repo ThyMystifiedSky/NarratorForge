@@ -32,6 +32,7 @@ Every transition is recorded in `job_transitions`.
   (default 1024 MiB). The official runtime asks for 9216 MiB cold, Nano-vLLM for 13312 MiB,
   either for 1024 MiB when already loaded.
 - Transcribing a recording holds the GPU slot for its whole length, so speech requests wait.
+  It asks for 8192 MiB cold (4096 MiB if the transcriber is loaded): it decodes in batches.
 - A job for one engine unloads the other inside its GPU slot.
 - A checked job also requires 5120 MiB for the transcriber when it is not loaded. The speech
   model and transcriber stay resident together; retakes happen inside one job attempt.
