@@ -7,7 +7,9 @@ Docker, Unraid, remote and multi-GPU workers.
 
 ## Datasets
 See [datasets: limits](../architecture/datasets.md#limits). The pipeline has only seen
-synthetic audio and one real audiobook without its ebook.
+synthetic audio, one real audiobook without its ebook, and four chapters of a public-domain
+audiobook with its ebook. Recognizer echoes are removed from datasets but not from the check on
+generated speech, where they could cause a needless retake.
 Transcript-only text is unchecked by anything but the recognizer's own probabilities. A
 recording's narrator is a plain name, not yet a profile.
 

@@ -2,6 +2,7 @@
 //! what the recognizer heard, so nothing checks it: a sample with any doubtful word is held
 //! back.
 
+use crate::echo::merge_echoes;
 use crate::{Rejection, Sample, SegmentOptions, SpokenWord, segment};
 
 /// A word the recognizer was less sure of than this holds its sample back.
@@ -10,6 +11,8 @@ pub const MIN_WORD_PROBABILITY: f64 = 0.5;
 /// `words` must belong to one audio chapter. A sample's `confidence` is the probability of
 /// its least certain word.
 pub fn segment_transcript(words: &[SpokenWord], options: SegmentOptions) -> Vec<Sample> {
+    // Merged before the text is taken from the words, or an echo would be written into it.
+    let words = &merge_echoes(words)[..];
     let text = words
         .iter()
         .map(|w| w.text.trim())

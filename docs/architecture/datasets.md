@@ -27,6 +27,8 @@ of 2,606 words, including a whole passage, and the name still varied.
    transcribed with Faster-Whisper large-v3 with word timestamps. Chapters over 10 minutes are
    split into windows overlapping by 10 s. Finished chapters are stored, so a retry resumes.
 2. **Build** (`dataset_build`, CPU).
+   - Fold recognizer echoes into their word: Whisper sometimes reports a word twice, the copy
+     starting exactly where the first ends and too short or improbable to have been spoken.
    - Align the whole book to the whole narration: anchors (runs of words unique on both
      sides, in order), then exact matching between them. Unread front matter and spoken
      credits stay unmatched.
@@ -57,6 +59,9 @@ Whisper's word times are approximate. On this project's test audio they ran earl
 0.6 s at sentence boundaries, and a word sometimes covered the whole pause beside it. Padding
 those times left the previous word inside a clip.
 
+Whisper may also stretch a sentence's first word back across the pause before it, so a pause
+that began inside that word may end up to 0.3 s after the word is said to have ended.
+
 ## Splits and versions
 
 One audio chapter in ten (or the last, in a short book) is held out whole, chosen the same way
@@ -70,18 +75,28 @@ was skipped, one deliberately altered sentence was flagged, and all 12 included 
 transcribed back to their text with clean first and last words. One synthetic voice in clean
 conditions says little about real recordings.
 
+**A real audiobook with its ebook**: chapters 1 to 4 of a public-domain LibriVox reading of
+*The Wonderful Wizard of Oz* (40.6 min, 64 kb/s MP3) with the Standard Ebooks EPUB. 292 of 326
+samples were included (34.2 min); held back were 13 without a clean cut, 10 low confidence,
+6 too short and 5 too long. Every exported clip was transcribed again on its own: 257 matched
+word for word, 288 had the right first word and 291 the right last word. The five edge
+mismatches read as the recognizer spelling a word differently ("any one", "munchins"). One
+narrator and four chapters; a different book or a noisier recording may behave differently.
+The re-transcription check often adds "thank you" to a clip ending in silence; the audio there
+measures about -80 dB, so it was discounted.
+
 **One real audiobook, transcript-only** (31.8 h, RTX 5090): transcription 92 min, build 45 s,
 export of 10,918 clips 13 min, 3.2 GB. 18.7 h was included; held back were 5.3 h with a
 doubtful word, 3.8 h too long, 1.5 h without a clean cut, 0.2 h too short. Of 120 clips
 spread across the book and transcribed again on their own, 92 matched word for word and none
 showed a clearly clipped first or last word; the five edge mismatches involved invented
 names. The same recognizer made both texts, so this does **not** show the text is correct.
-One invented character name appears under many spellings. The ebook path has not been tried
-on real material.
+One invented character name appears under many spellings. This run
+predates the echo and pause fixes above.
 
 ## Limits
 
-- Ebook alignment not tried on a real audiobook; no music or noise detection, so clips can
+- Ebook alignment tried on 41 minutes of one real recording only; no music or noise detection, so clips can
   contain either.
 - No duplicate detection between samples, no speaker or character labels, no emotion labels.
 - Sample lengths are measured before cuts move, so a clip can be somewhat under 3 s.

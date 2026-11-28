@@ -3,6 +3,7 @@
 
 mod align;
 mod chunks;
+mod echo;
 mod segment;
 mod sentences;
 mod transcript;

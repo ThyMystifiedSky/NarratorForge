@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 
 ## [Unreleased]
 
+### Fixed
+- Datasets: words Whisper reports twice are merged, and a pause swallowed by a sentence's first
+  word is found, so more samples are kept with cleaner edges.
+
 ### Added
 - Rust workspace: core, database, hardware, workers, models, scheduler, providers, server, CLI.
 - SQLite (WAL) storage with migrations and a persistent job scheduler.

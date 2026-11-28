@@ -6,6 +6,7 @@ use std::ops::Range;
 use nf_core::verify::token_spans;
 use serde::{Deserialize, Serialize};
 
+use crate::echo::merge_echoes;
 use crate::{SpokenWord, align, sentences};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -257,21 +258,22 @@ pub fn snap_to_silence(samples: &mut [Sample], silences: &[Vec<Silence>]) {
         let Some(here) = silences.get(sample.file as usize) else {
             continue;
         };
-        // The longest pause in range: sentence pauses outlast the gaps inside words.
-        let pause = |from: f64, to: f64, edge: fn(&Silence) -> f64| {
+        // The longest pause that fits: sentence pauses outlast the gaps inside words.
+        let pause = |fits: &dyn Fn(&Silence) -> bool| {
             here.iter()
-                .filter(|s| (from..=to).contains(&edge(s)))
+                .filter(|s| fits(s))
                 .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
         };
         let start = sample.speech_start_secs;
         let end = sample.speech_end_secs;
         // Speech begins where the pause before it ends, and ends where the next one begins.
-        let before = pause(
-            start - SLACK,
-            sample.first_word_end_secs + SLACK / 2.0,
-            |s| s.1,
-        );
-        let after = pause(sample.last_word_start_secs, end + 0.8, |s| s.0);
+        // A pause that began before the first word was said to end may outlast it further.
+        let first_end = sample.first_word_end_secs;
+        let before = pause(&|s: &Silence| {
+            s.1 >= start - SLACK
+                && (s.1 <= first_end + SLACK / 2.0 || (s.0 < first_end && s.1 <= first_end + SLACK))
+        });
+        let after = pause(&|s: &Silence| (sample.last_word_start_secs..=end + 0.8).contains(&s.0));
 
         // The very beginning of a file needs no silence before it.
         let file_start = start < LEAD_SECS;
@@ -294,6 +296,7 @@ pub fn segment(
     spoken: &[SpokenWord],
     options: SegmentOptions,
 ) -> (Vec<SentenceMatch>, Vec<Sample>) {
+    let spoken = &merge_echoes(spoken)[..];
     let matched = match_sentences(sections, spoken);
     let trusted = |m: &SentenceMatch| {
         m.time.is_some() && m.edges_matched && m.confidence >= options.min_confidence
@@ -505,6 +508,38 @@ mod tests {
         let mut unbroken = samples.clone();
         snap_to_silence(&mut unbroken, &[vec![(start - 1.0, start)]]);
         assert_eq!(unbroken[0].rejection, Some(Rejection::UncertainBoundary));
+    }
+
+    // As measured on a real narration: the recognizer stretches a sentence's first word back
+    // over the pause before it, so the pause ends after the word is said to have ended.
+    #[test]
+    fn a_pause_swallowed_by_the_first_word_is_still_found() {
+        let book = sections(&["There is nothing to be done said the woman."]);
+        let mut spoken = narration("There is nothing to be done said the woman.");
+        for word in &mut spoken {
+            word.start_secs += 10.0;
+            word.end_secs += 10.0;
+        }
+        let (_, samples) = segment(&book, &spoken, SegmentOptions::default());
+        let (first_end, end) = (samples[0].first_word_end_secs, samples[0].speech_end_secs);
+        let after = (end + 0.1, end + 1.0);
+
+        // Begins inside the first word's span and ends 0.22 s after it.
+        let mut found = samples.clone();
+        snap_to_silence(
+            &mut found,
+            &[vec![(first_end - 0.5, first_end + 0.22), after]],
+        );
+        assert_eq!(found[0].rejection, None);
+        assert!((found[0].start_secs - (first_end + 0.12)).abs() < 1e-9);
+
+        // A pause that only begins after the first word is a gap within the sentence.
+        let mut inside = samples.clone();
+        snap_to_silence(
+            &mut inside,
+            &[vec![(first_end + 0.05, first_end + 0.3), after]],
+        );
+        assert_eq!(inside[0].rejection, Some(Rejection::UncertainBoundary));
     }
 
     #[test]
