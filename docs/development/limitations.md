@@ -1,7 +1,7 @@
 # Known limitations
 
 ## Not built
-Alignment waveform editor, narrator profiles, character voices in production, pronunciation,
+Alignment waveform editor, narrator profiles, pronunciation,
 quality review screen, desktop app, Docker, Unraid, remote and multi-GPU workers.
 
 ## Characters
@@ -9,8 +9,9 @@ See [characters: limits](../architecture/characters.md#limits).
 
 ## Datasets
 See [datasets: limits](../architecture/datasets.md#limits). The pipeline has only seen
-synthetic audio, one real audiobook without its ebook, and four chapters of a public-domain
-audiobook with its ebook. Recognizer echoes are removed from datasets but not from the check on
+synthetic audio, one real audiobook with and without its ebook, and four chapters of a
+public-domain audiobook with its ebook. A few exported clips can be cut inside their first or
+last word. Recognizer echoes are removed from datasets but not from the check on
 generated speech, where they could cause a needless retake.
 Transcript-only text is unchecked by anything but the recognizer's own probabilities. A
 recording's narrator is a plain name, not yet a profile.
@@ -19,8 +20,9 @@ recording's narrator is a plain name, not yet a profile.
 See [production: not done](../architecture/production.md#not-done).
 
 ## Training
-See [training: limits](../architecture/training.md#limits). No run longer than 40 steps has been
-made, and no trained voice has been judged by a listener.
+See [training: limits](../architecture/training.md#limits). One 1,000-step run has been made;
+no trained voice has been judged by a listener, and none has been trained on more than one
+book.
 
 ## Library
 - Import has been tried with generated files and one real audiobook, **not a whole collection**.
@@ -33,9 +35,12 @@ made, and no trained voice has been judged by a listener.
   `--no-verify`, or without the transcription model, are not checked.
 - **Pacing is not checked.** One passage showed internal pauses of up to 1.8 s (median of the
   checked clips 0.5 s).
-- Number formats can differ between text and transcription ("one hundred" and "100") and
-  cause needless retakes. Only English has been tried.
-- Narration quality has **not been judged by a listener**. Only word accuracy was checked.
+- Whole English numbers match however they are written. Years read in two halves, decimals,
+  money and units can still differ and cause needless retakes. Only English has been tried.
+- One listener's first judgement, on three passages of one book: the voice trained for 1,000
+  steps was "not bad" on one passage and struggled to reach the narrator's deeper voice; the
+  same voice on **Nano-vLLM was clearly worse on every passage** (it also measured higher in
+  pitch). The cause is unknown; use the official engine, which is the default, for trained voices.
 - The two engines give different audio for the same text and seed. Nano-vLLM decodes audio at
   float16, the official runtime at float32.
 - Batching, which gives Nano-vLLM its large speed advantage, is not used by the application.

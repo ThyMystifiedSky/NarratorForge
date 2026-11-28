@@ -14,6 +14,8 @@ persistent state; Python workers only run models.
 | Security rules | `docs/architecture/security.md` |
 | Why things are this way | `docs/decisions/` |
 | What is not done | `docs/development/limitations.md` |
+| What was asked for | `docs/project-brief.md` (verbatim; do not edit) |
+| Progress checklist and next steps | `docs/development/roadmap.md` |
 
 ## Commands
 
@@ -24,6 +26,7 @@ persistent state; Python workers only run models.
 ## Rules
 
 - Never claim something works without running it. Keep planned work labelled as planned.
+- Tick a box in the project plan only when the item is built and verified.
 - Never quantize or lower precision to get around memory limits.
 - Never commit media, books, weights, datasets, secrets or private paths.
 - Never publish, push or start long GPU jobs without the owner's approval.

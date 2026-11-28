@@ -23,11 +23,12 @@ ebook into a chaptered audiobook. Whether a trained voice or a produced book sou
 | GPU/host monitoring and VRAM-aware dispatch | Working on one NVIDIA GPU |
 | REST API, live events, web UI, CLI | Working |
 | Nano-vLLM engine, about twice as fast (opt-in, built from source) | Working on Windows with an RTX 5090 |
-| Audiobook and EPUB import with chapters, metadata, duplicate detection | Tested with generated fixtures; not yet with a real library |
-| Transcription, ebook alignment, training datasets with review and export | Ebook alignment verified on synthetic audio; transcript-only path run on one real 32 h audiobook ([details](docs/architecture/datasets.md)) |
+| Audiobook and EPUB import with chapters, metadata, duplicate detection | Tested with generated fixtures and a few real books; not yet a whole collection |
+| Transcription, ebook alignment, training datasets with review and export | Run on one real 32 h audiobook with and without its ebook; clip edges spot-checked ([details](docs/architecture/datasets.md)) |
 | LoRA training with stop and resume; speaking with a trained checkpoint | Runs of up to 40 steps verified, in both engines ([details](docs/architecture/training.md)); quality not evaluated |
 | Audiobook production: resumable generation, passage review, M4B, MP3 and FLAC export | Verified on a five-passage test book ([details](docs/architecture/production.md)) |
-| Characters, series, narrator profiles | **Not built** |
+| Series, a shared cast and dialogue attribution | Checked on a short public-domain excerpt ([details](docs/architecture/characters.md)) |
+| Narrator profiles | **Not built** |
 | Desktop app, Docker | **Not built** |
 
 Details and caveats: [known limitations](docs/development/limitations.md).
@@ -65,7 +66,8 @@ anywhere.
 
 ## Documentation
 
-- [Vision](docs/vision.md) and [roadmap](docs/development/roadmap.md)
+- [Vision](docs/vision.md) and [project plan](docs/development/roadmap.md)
+- [Project brief](docs/project-brief.md): the original instructions
 - [Architecture](docs/architecture/overview.md) and [decisions](docs/decisions/README.md)
 - [Getting started](docs/user/getting-started.md)
 - [Environment report](docs/development/environment-report.md) and [benchmarks](docs/development/benchmarking.md)

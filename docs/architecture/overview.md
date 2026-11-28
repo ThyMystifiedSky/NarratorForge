@@ -61,5 +61,5 @@ One process may use a data directory at a time, enforced by the lock file.
 ## Related
 
 [API](api.md) · [library](library.md) · [datasets](datasets.md) · [training](training.md) · [production](production.md) · [characters](characters.md) · [jobs and GPU](jobs-and-gpu.md) · [providers and models](providers.md) ·
-[data model](data-model.md) · [security](security.md) · [planned designs](planned.md) ·
+[data model](data-model.md) · [security](security.md) · [project plan](../development/roadmap.md) ·
 [worker protocol](../../contracts/worker-protocol.md)

@@ -7,10 +7,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 ### Added
 - Book series, character profiles and dialogue attribution by a local or OpenAI-compatible
   language model, with corrections that later analysis keeps.
+- Production: designed voices for the narrator and described characters, with previews to
+  hear before generating and another take on request.
+- The project brief and a staged progress checklist in `docs/`.
 
 ### Fixed
 - Datasets: words Whisper reports twice are merged, and a pause swallowed by a sentence's first
   word is found, so more samples are kept with cleaner edges.
+- Datasets: a misheard first or last word (often an invented name) now stays in its sentence
+  and its clip instead of being reported as unspoken and cut off.
+- Datasets: a second export of the same dataset no longer runs beside the first and damages it;
+  a dataset cannot be deleted, re-exported or trained from while its folder is in use; deleting
+  it also removes a part-written export.
+- Models: asking twice for a download or verification queues it once.
+- Training: a larger batch no longer silently drops the longer clips.
+
+### Changed
+- Training defaults to a batch of 4 and keeps PyTorch within the free memory: 1.8 times as fast
+  per step. It measures every 250 steps instead of 100, and dataset export cuts several
+  clips at once.
+- Recordings are transcribed in batches, about 5 times as fast.
+- Word check: numbers match whether written as words or digits, so correct takes are not redone.
 
 ### Added
 - Rust workspace: core, database, hardware, workers, models, scheduler, providers, server, CLI.
