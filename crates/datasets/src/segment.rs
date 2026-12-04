@@ -40,6 +40,8 @@ pub struct Difference {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SentenceMatch {
     pub section: u32,
+    /// UTF-8 byte range in the source section.
+    pub ebook_span: Range<usize>,
     /// Exactly as written in the book.
     pub text: String,
     pub heard: String,
@@ -66,6 +68,8 @@ pub enum Rejection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sample {
     pub section: u32,
+    /// UTF-8 byte range in the source section when using an ebook.
+    pub ebook_span: Option<Range<usize>>,
     pub file: u32,
     pub chapter: u32,
     /// Where to cut.
@@ -234,12 +238,13 @@ fn match_sentences(
                 .clone()
                 .filter_map(|i| matches[i].map(|m| (i, m)))
                 .collect();
-            let text = sections[section as usize][span].to_string();
+            let text = sections[section as usize][span.clone()].to_string();
             let (Some(&(first_book, first)), Some(&(last_book, last))) =
                 (hits.first(), hits.last())
             else {
                 let unmatched = SentenceMatch {
                     section,
+                    ebook_span: span,
                     text,
                     heard: String::new(),
                     differences: Vec::new(),
@@ -345,6 +350,7 @@ fn match_sentences(
             ));
             let matched = SentenceMatch {
                 section,
+                ebook_span: span,
                 text,
                 heard: join(heard_range),
                 differences,
@@ -482,6 +488,12 @@ pub fn segment(
         };
         samples.push(Sample {
             section: sentence.section,
+            ebook_span: Some(
+                sentence.ebook_span.start
+                    ..group
+                        .last()
+                        .map_or(sentence.ebook_span.end, |m| m.ebook_span.end),
+            ),
             file,
             chapter,
             start_secs,

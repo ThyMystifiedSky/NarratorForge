@@ -36,7 +36,10 @@ RTX 5090, Windows, book 14 ebook-aligned dataset (10,777 training clips).
 **A 1,000-step run** (batch 2 with 8 accumulation steps, measuring every 100 steps): 35 minutes,
 about 1.6 s per step and the rest measuring. Peak reserved 22.7 GiB. Held-out loss went from
 1.169 to a best of 1.038 at step 700 and 1.056 at the end; it changed little after step 300.
-This says nothing about how the voice sounds, which **no listener has judged yet**.
+The export contributed 18.95 h of training clips, with 2.19 h reserved for validation.
+In a [three-passage blind comparison](../development/benchmarking.md#first-checkpoint-comparison),
+the listener preferred step 750 to step 1000 overall. The training loss alone did not identify
+that preference.
 
 **Batch size**, all with an effective batch of 16:
 
@@ -63,3 +66,13 @@ alpha must be read from its `lora_config.json`: the official runtime assumes ran
 - One GPU. Full (non-LoRA) fine-tuning is not offered.
 - The trainer also writes sample audio into the TensorBoard logs; NarratorForge does not show
   it.
+
+
+### Checkpoint guidance
+
+Training Studio can save inference guidance for an individual checkpoint and diffusion step
+count. Speech Lab and new productions use it for plain trained-voice speech on the official
+runtime. Explicit speech request guidance takes precedence. A production snapshots the setting
+when prepared. Styled speech, reference-conditioned speech, and designed character previews
+use their existing settings. Blind checkpoint checks use the same application settings for both
+takes so that a saved preset cannot confound a comparison.

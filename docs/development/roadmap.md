@@ -28,14 +28,17 @@ a new book will never have been heard in training. So:
 
 ## Next, in order
 
-1. Done once, on three short passages: training clearly moves the voice towards the narrator but
-   not all the way, and Nano-vLLM sounded much worse than the official engine. Next compare the
-   trained voice with and without a reference clip of the narrator (needs confirmed consent), and
-   find why Nano-vLLM differs.
-2. Prepare books 2–14.
-3. Build the comparison: each generated passage beside the original audio of the same text
-   (the alignment already gives its times), with pace, pause, loudness and word measurements,
-   and chapter-length listening.
+1. Compare the full and narration-only Book 14 pilots on a fixed panel across held-out chapters.
+   Include quiet low-register narration, neutral exposition and complete lines of dialogue.
+   Repeat the finalists with several seeds. Record listener votes per passage. The GUI now
+   supports individual blind comparisons. A saved multi-passage panel remains planned.
+2. Isolate the effect of quoted dialogue by training a mixed dataset matched to the 15.23
+   hours in the narration-only export. Keep the training schedule and validation chapters
+   fixed. Check clipped word boundaries and incorrect speaker assignments before adding audio.
+3. Try a clean reference from the same character in another chapter. Compare it with a
+   narrator reference and an unconditioned take. Confirm character consistency on unseen
+   scenes before expanding to Books 2-13. Prepare those books with Book 14 reserved for the
+   final cross-book evaluation.
 4. Train on books 2–13; tune steps and settings using held-out chapters, not book 14.
 5. Choose the production engine by ear; add batched generation to Nano-vLLM.
 6. Regenerate book 14 and compare; then pronunciation and quality checks where it falls short.
@@ -152,7 +155,7 @@ a new book will never have been heard in training. So:
 - [x] 1,000-step run (its voice not yet judged)
 - [ ] Rank 64 comparison
 - [x] Trained against untrained listening comparison (three short passages, one listener)
-- [ ] Experiment comparison view
+- [ ] Experiment comparison view (Partial: Training Studio compares two checkpoints, delivery instructions and optional references on a validation passage. It saves blind votes and measures pitch, pauses and duration. Multi-passage speaker similarity and word reports are still benchmark scripts.)
 - [ ] Training on several books (Partial: supported by datasets, not tried)
 - [ ] Data study: 1, 5, 20, 50, 100+ hours
 - [ ] Early stopping and overfitting detection
@@ -182,6 +185,7 @@ a new book will never have been heard in training. So:
 
 ### Production
 - [x] Chapters and passages from an ebook; persistent and resumable
+- [x] Queue rendering and chaptered M4B export from a single Production action (verified with a short two-chapter EPUB on the official runtime)
 - [x] Choose engine, trained voice, reference clip, characters
 - [x] Word check against the text with bounded retakes, then manual review
 - [x] Edit and regenerate single passages
@@ -194,7 +198,7 @@ a new book will never have been heard in training. So:
 ### Quality assurance
 - [x] Missing, repeated and added words
 - [ ] Word and character error rate in the application (Partial: benchmark script only)
-- [ ] Speaker similarity, character consistency, pronunciation accuracy
+- [ ] Speaker similarity, character consistency, pronunciation accuracy (Partial: speaker similarity measured for three held-out clips)
 - [ ] Pacing, pauses, discontinuities, clipping, noise, loudness consistency
 - [ ] Retry, failure and real-time-factor reporting per production
 - [ ] Side-by-side listening comparisons

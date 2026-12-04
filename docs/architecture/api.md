@@ -4,6 +4,11 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 
 | Method and path | Purpose |
 |---|---|
+| `GET /training/{id}/checks` | Blind checks for a run, with job states, audio IDs and saved preferences |
+| `POST /training/{id}/checks` | Queue both takes atomically. Supply a validation sample ID and two candidates with run ID, step and optional style. Reference modes are `none`, `audio`, and `continuation`. The latter two need a separate training sample ID and consent. |
+| `POST /listening-checks/{id}/vote` | Save A, B or tie once both jobs succeed and reveal the settings |
+| `POST /productions` with `automatic: true` | Create the production and queue render followed by M4B export atomically. Optionally set `remember_series_voice` with a trained voice to reuse it for later books in the series. |
+| `GET`, `PUT /training/{id}/guidance/{checkpoint_step}/{inference_steps}` | Read or set official-runtime plain narration guidance for this checkpoint. Send `{"guidance":1.5}` to set it or `{"guidance":null}` to use the application default. |
 | `GET /health` | Liveness and version; no authentication |
 | `POST /session` `{token}` | Exchange the API token for a session cookie |
 | `GET /dashboard` | Counts, recent jobs, model and provider status |
@@ -48,13 +53,18 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `GET /training`, `POST /training` `{dataset_id, name, config?}` | Runs, availability and default settings; start a run (202) |
 | `GET /training/{id}`, `DELETE /training/{id}` | Run, job, checkpoints and loss curves; delete with its files |
 | `POST /training/{id}/resume` | Continue from the last checkpoint (202) |
-| `GET /datasets`, `POST /datasets` `{name, recording_ids, text_source?, min_secs?, max_secs?, min_confidence?}` | List; queue a build |
+| `GET /datasets`, `POST /datasets` `{name, recording_ids, text_source?, min_secs?, max_secs?, min_confidence?, narration_only?}` | List or queue a build. `narration_only` holds quoted ebook passages out of training. |
 | `GET /datasets/{id}`, `DELETE /datasets/{id}` | One dataset; delete it and its export |
-| `GET /datasets/{id}/samples?filter=&offset=&limit=` | `all`, `included` or `excluded` |
+| `GET /datasets/{id}/samples?filter=&offset=&limit=` | `all`, `included`, `excluded`, `train` or `validation`. Split filters return included samples |
 | `PATCH /samples/{id}` `{included?, corrected?}` | Review; empty `corrected` clears it |
 | `GET /samples/{id}/audio` | The clip as FLAC, cut on demand |
 | `POST /datasets/{id}/export` | Queue an export (202) |
 | `DELETE /library/books/{id}` | Remove from the library; the original stays |
+
+A production with a reference sample normally uses its corrected transcript for continuation.
+Set `audio_only_reference: true` on `POST /productions` to condition on the sample audio alone.
+Both modes require `reference_sample_id` and speaker consent. The production saves the
+reference with the selected mode for subsequent renders and retakes.
 
 ## `POST /speech`
 

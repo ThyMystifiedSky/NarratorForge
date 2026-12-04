@@ -254,7 +254,7 @@ export interface Sample {
   split: "train" | "validation";
 }
 
-export type SampleFilter = "all" | "included" | "excluded";
+export type SampleFilter = "all" | "included" | "excluded" | "validation" | "train";
 
 export interface TrainingConfig {
   steps: number;
@@ -343,6 +343,8 @@ export interface ProductionSummary {
 }
 
 export interface ProductionInput {
+  automatic?: boolean;
+  remember_series_voice?: boolean;
   book_id: string;
   chapters?: number[];
   provider?: string;
@@ -350,6 +352,7 @@ export interface ProductionInput {
   voice_step?: number;
   voice_description?: string;
   reference_sample_id?: string;
+  audio_only_reference?: boolean;
   consent?: boolean;
   character_voices?: boolean;
 }
@@ -417,6 +420,24 @@ export interface RuntimeSettings {
   llm_allow_remote: boolean;
 }
 
+export interface ListeningCandidate { run: string; step: number; style: string; reference: string }
+export interface ListeningCheck {
+  id: string;
+  sample: string;
+  text: string;
+  seconds: number;
+  choice: string | null;
+  original_words: Take["comparison"];
+  takes: {
+    status: JobStatus;
+    error: string | null;
+    generation: string | null;
+    verification: Verification | null;
+    seconds: number | null;
+    answer: { voice: string; step: number; style: string | null; reference: string } | null;
+  }[];
+}
+
 export interface SpeechInput {
   text: string;
   voice_description?: string;
@@ -467,6 +488,10 @@ const send = <T>(method: "PUT" | "PATCH" | "DELETE", path: string, body?: unknow
   request<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const api = {
+  listeningChecks: (run: string) => request<{ checks: ListeningCheck[] }>(`/training/${run}/checks`).then(r => r.checks),
+  startListeningCheck: (run: string, sample: string, candidates: ListeningCandidate[], reference_sample?: string, consent = false) =>
+    post<{ id: string }>(`/training/${run}/checks`, { sample, candidates, reference_sample, consent }),
+  voteListeningCheck: (id: string, choice: string) => post<null>(`/listening-checks/${id}/vote`, { choice }),
   llm: () => request<LlmStatus>("/llm"),
   series: () => request<{ series: Series[] }>("/series").then((r) => r.series),
   createSeries: (name: string) => post<Series>("/series", { name }),
@@ -543,7 +568,7 @@ export const api = {
     ),
   transcribe: (id: string) => post<Job>(`/library/recordings/${id}/transcribe`),
   datasets: () => request<{ datasets: Dataset[] }>("/datasets").then((r) => r.datasets),
-  createDataset: (input: { name: string; recording_ids: string[]; text_source: TextSource }) =>
+  createDataset: (input: { name: string; recording_ids: string[]; text_source: TextSource; narration_only?: boolean }) =>
     post<Job>("/datasets", input),
   bookChapters: (id: string) =>
     request<{ chapters: BookSection[] }>(`/library/books/${id}`).then((r) => r.chapters),
@@ -574,6 +599,10 @@ export const api = {
   productionFileUrl: (id: string, format: string, name: string) =>
     `/api/productions/${id}/files/${format}/${encodeURIComponent(name)}`,
   training: () => request<TrainingListing>("/training"),
+  checkpointGuidance: (run: string, checkpoint: number, steps: number) =>
+    request<{ guidance: number | null }>(`/training/${run}/guidance/${checkpoint}/${steps}`),
+  setCheckpointGuidance: (run: string, checkpoint: number, steps: number, guidance: number | null) =>
+    send<{ guidance: number | null }>("PUT", `/training/${run}/guidance/${checkpoint}/${steps}`, { guidance }),
   trainingRun: (id: string) =>
     request<TrainingSummary & { losses: TrainingMetric[] }>(`/training/${id}`),
   startTraining: (input: { dataset_id: string; name: string; config: TrainingConfig }) =>

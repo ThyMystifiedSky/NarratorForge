@@ -144,6 +144,9 @@ enum DatasetCommand {
         /// only when the ebook is not available.
         #[arg(long)]
         from_transcript: bool,
+        /// Exclude clips that overlap ebook quotes from the training split.
+        #[arg(long, conflicts_with = "from_transcript")]
+        narration_only: bool,
         /// Recording ids; see `library list`.
         #[arg(required = true)]
         recordings: Vec<uuid::Uuid>,
@@ -245,6 +248,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Dataset(DatasetCommand::Build {
             name,
             from_transcript,
+            narration_only,
             recordings,
         }) => {
             let config = AppConfig::load(overrides(None))?;
@@ -252,6 +256,7 @@ async fn main() -> anyhow::Result<()> {
                 name,
                 recording_ids: recordings,
                 options: Default::default(),
+                narration_only,
                 text_source: if from_transcript {
                     nf_server::TextSource::Transcript
                 } else {

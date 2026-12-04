@@ -90,8 +90,14 @@ async fn record(
 
 impl Db {
     pub async fn create_job(&self, new: NewJob) -> Result<Job> {
-        let id = Uuid::now_v7();
         let mut tx = self.pool.begin().await?;
+        let id = Self::insert_job(&mut tx, new).await?;
+        tx.commit().await?;
+        self.job(id).await
+    }
+
+    pub(crate) async fn insert_job(conn: &mut SqliteConnection, new: NewJob) -> Result<JobId> {
+        let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO jobs (id, kind, status, priority, params, max_attempts, created_at) \
              VALUES (?, ?, 'queued', ?, ?, ?, ?)",
@@ -102,18 +108,17 @@ impl Db {
         .bind(new.params.to_string())
         .bind(new.max_attempts.max(1))
         .bind(now_ms())
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
         for dependency in &new.depends_on {
             sqlx::query("INSERT INTO job_dependencies (job_id, depends_on) VALUES (?, ?)")
                 .bind(id.to_string())
                 .bind(dependency.to_string())
-                .execute(&mut *tx)
+                .execute(&mut *conn)
                 .await?;
         }
-        record(&mut tx, id, None, JobStatus::Queued, None).await?;
-        tx.commit().await?;
-        self.job(id).await
+        record(conn, id, None, JobStatus::Queued, None).await?;
+        Ok(id)
     }
 
     pub async fn job(&self, id: JobId) -> Result<Job> {

@@ -3,7 +3,8 @@ use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
 use uuid::Uuid;
 
-use crate::{Db, Result, parse_json, parse_uuid};
+use crate::{Db, NewJob, Result, parse_json, parse_uuid};
+use nf_core::JobKind;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Production {
@@ -89,10 +90,21 @@ fn segment(row: &SqliteRow) -> Result<Segment> {
 }
 
 impl Db {
+    pub async fn series_narrator(&self, series: Uuid) -> Result<Option<(Uuid, u32)>> {
+        let row = sqlx::query("SELECT run_id, step FROM series_narrators WHERE series_id=?")
+            .bind(series.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        row.map(|r| Ok((parse_uuid(r.try_get("run_id")?)?, r.try_get("step")?)))
+            .transpose()
+    }
+
     pub async fn insert_production(
         &self,
-        production: &Production,
+        production: &mut Production,
         segments: &[Segment],
+        automatic: bool,
+        remember: Option<(Uuid, Uuid, u32)>,
     ) -> Result<()> {
         let id = production.id.to_string();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -124,6 +136,36 @@ impl Db {
             .bind(s.speaker.as_deref())
             .execute(&mut *tx)
             .await?;
+        }
+        if let Some((series, run, step)) = remember {
+            sqlx::query("INSERT INTO series_narrators(series_id,run_id,step) VALUES (?,?,?) ON CONFLICT(series_id) DO UPDATE SET run_id=excluded.run_id,step=excluded.step")
+                .bind(series.to_string()).bind(run.to_string()).bind(step).execute(&mut *tx).await?;
+        }
+        if automatic {
+            let render = NewJob {
+                max_attempts: 2,
+                ..NewJob::new(
+                    JobKind::ProductionRender,
+                    serde_json::json!({"production_id": id, "automatic": true}),
+                )
+            };
+            let render_id = Self::insert_job(&mut tx, render).await?;
+            let export = NewJob {
+                depends_on: vec![render_id],
+                ..NewJob::new(
+                    JobKind::ProductionExport,
+                    serde_json::json!({"production_id": id, "format": "m4b"}),
+                )
+            };
+            let export_id = Self::insert_job(&mut tx, export).await?;
+            sqlx::query("UPDATE productions SET render_job=?, export_job=? WHERE id=?")
+                .bind(render_id.to_string())
+                .bind(export_id.to_string())
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+            production.render_job = Some(render_id);
+            production.export_job = Some(export_id);
         }
         tx.commit().await?;
         Ok(())

@@ -45,6 +45,39 @@ fn run(row: &SqliteRow) -> Result<TrainingRun> {
 }
 
 impl Db {
+    pub async fn checkpoint_guidance(
+        &self,
+        run: Uuid,
+        step: u32,
+        steps: u32,
+    ) -> Result<Option<f64>> {
+        Ok(sqlx::query_scalar("SELECT guidance FROM checkpoint_guidance WHERE run_id=? AND step=? AND inference_steps=?")
+            .bind(run.to_string()).bind(step).bind(steps).fetch_optional(&self.pool).await?)
+    }
+
+    pub async fn set_checkpoint_guidance(
+        &self,
+        run: Uuid,
+        step: u32,
+        steps: u32,
+        guidance: Option<f64>,
+    ) -> Result<()> {
+        if let Some(value) = guidance {
+            sqlx::query("INSERT INTO checkpoint_guidance VALUES(?,?,?,?) ON CONFLICT(run_id,step,inference_steps) DO UPDATE SET guidance=excluded.guidance")
+                .bind(run.to_string()).bind(step).bind(steps).bind(value).execute(&self.pool).await?;
+        } else {
+            sqlx::query(
+                "DELETE FROM checkpoint_guidance WHERE run_id=? AND step=? AND inference_steps=?",
+            )
+            .bind(run.to_string())
+            .bind(step)
+            .bind(steps)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(())
+    }
+
     pub async fn insert_training_run(&self, run: &TrainingRun) -> Result<()> {
         sqlx::query(
             "INSERT INTO training_runs (id, name, narrator, dataset_id, dataset_name, \

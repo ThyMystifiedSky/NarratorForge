@@ -17,6 +17,7 @@ const rejectionLabels: Record<string, string> = {
   uncertain_boundary: "no clean place to cut",
   too_short: "too short",
   too_long: "too long",
+  quoted_training: "quoted text held back from training",
 };
 
 function NewDataset() {
@@ -29,11 +30,17 @@ function NewDataset() {
   const [source, setSource] = useState<TextSource>(
     params.get("source") === "transcript" ? "transcript" : "ebook",
   );
+  const [narrationOnly, setNarrationOnly] = useState(false);
   const transcribed = recordings.data?.filter((r) => r.transcribed && r.narrator) ?? [];
   const usable = source === "ebook" ? transcribed.filter((r) => r.book_id) : transcribed;
   const selected = chosen.filter((id) => usable.some((r) => r.id === id));
   const create = useMutation({
-    mutationFn: () => api.createDataset({ name, recording_ids: selected, text_source: source }),
+    mutationFn: () => api.createDataset({
+      name,
+      recording_ids: selected,
+      text_source: source,
+      ...(source === "ebook" && narrationOnly ? { narration_only: true } : {}),
+    }),
     onSuccess: () => {
       setName("");
       setChosen([]);
@@ -68,6 +75,16 @@ function NewDataset() {
           </Select>
         )}
       </Field>
+      {source === "ebook" && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={narrationOnly}
+            onChange={(event) => setNarrationOnly(event.target.checked)}
+          />
+          Exclude quoted passages from training
+        </label>
+      )}
       <fieldset className="space-y-1">
         <legend className="text-sm font-medium">Audiobooks</legend>
         {usable.length === 0 && (

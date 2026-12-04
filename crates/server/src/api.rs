@@ -36,7 +36,7 @@ type Shared = State<Arc<App>>;
 type ApiResult<T> = Result<Json<T>, ApiError>;
 
 /// `Json` whose rejections use the API's error shape.
-struct Body<T>(T);
+pub(crate) struct Body<T>(pub(crate) T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
     type Rejection = ApiError;
@@ -121,6 +121,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route(
             "/training/{id}",
             get(get_training).merge(delete(delete_training)),
+        )
+        .route(
+            "/training/{id}/checks",
+            get(crate::listening::list).post(crate::listening::create),
+        )
+        .route("/listening-checks/{id}/vote", post(crate::listening::vote))
+        .route(
+            "/training/{id}/guidance/{step}/{steps}",
+            get(get_guidance).put(set_guidance),
         )
         .route("/training/{id}/resume", post(resume_training))
         .route("/datasets", get(list_datasets).post(create_dataset))
@@ -643,6 +652,8 @@ struct DatasetRequest {
     min_confidence: Option<f64>,
     #[serde(default)]
     text_source: crate::datasets::TextSource,
+    #[serde(default)]
+    narration_only: bool,
 }
 
 async fn create_dataset(
@@ -656,6 +667,7 @@ async fn create_dataset(
     let build = BuildParams {
         name: request.name,
         text_source: request.text_source,
+        narration_only: request.narration_only,
         recording_ids: request.recording_ids,
         options,
     };
@@ -944,6 +956,51 @@ async fn get_training(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Val
     Ok(Json(summary))
 }
 
+async fn get_guidance(
+    State(app): Shared,
+    Path((run, step, steps)): Path<(Uuid, u32, u32)>,
+) -> ApiResult<Value> {
+    Ok(Json(
+        json!({"guidance":app.db.checkpoint_guidance(run,step,steps).await?}),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Guidance {
+    guidance: Option<f64>,
+}
+
+async fn set_guidance(
+    State(app): Shared,
+    Path((run, step, steps)): Path<(Uuid, u32, u32)>,
+    Body(input): Body<Guidance>,
+) -> ApiResult<Value> {
+    let training = app
+        .db
+        .training_run(run)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    if !(4..=50).contains(&steps) || input.guidance.is_some_and(|v| !(1.0..=5.0).contains(&v)) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "Use 4 to 50 generation steps and guidance between 1 and 5.",
+        ));
+    }
+    if !app
+        .training_checkpoints(&training)
+        .iter()
+        .any(|c| c.step == step)
+    {
+        return Err(ApiError::not_found());
+    }
+    app.db
+        .set_checkpoint_guidance(run, step, steps, input.guidance)
+        .await?;
+    Ok(Json(json!({"guidance":input.guidance})))
+}
+
 async fn resume_training(
     State(app): Shared,
     Path(id): Path<Uuid>,
@@ -990,6 +1047,8 @@ async fn list_samples(
     let filter = match query.filter.as_deref() {
         Some("included") => SampleFilter::Included,
         Some("excluded") => SampleFilter::Excluded,
+        Some("validation") => SampleFilter::Validation,
+        Some("train") => SampleFilter::Training,
         _ => SampleFilter::All,
     };
     let limit = query.limit.unwrap_or(50).clamp(1, 500);

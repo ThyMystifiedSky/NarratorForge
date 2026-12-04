@@ -602,6 +602,71 @@ async fn training_runs_are_recorded_cancelled_resumed_and_removed(server: &Serve
         "finished: {reply}"
     );
 
+    let checks_url = format!("{detail}/checks");
+    let (_, validation) = call(
+        server,
+        "GET",
+        &format!("/api/datasets/{dataset}/samples?filter=validation"),
+        None,
+    )
+    .await;
+    let sample = &validation["samples"][0];
+    assert_eq!(sample["split"], "validation");
+    assert_eq!(sample["included"], true);
+    let first = json!({"run":run,"step":999});
+    let create_check = |second: Value| json!({"sample":sample["id"],"candidates":[first,second]});
+    let (status, _) = call(
+        server,
+        "POST",
+        &checks_url,
+        Some(create_check(first.clone())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, training) = call(
+        server,
+        "GET",
+        &format!("/api/datasets/{dataset}/samples?filter=train"),
+        None,
+    )
+    .await;
+    let mut trial = create_check(json!({"run":run,"step":999,"reference":"audio"}));
+    trial["reference_sample"] = training["samples"][0]["id"].clone();
+    let (status, _) = call(server, "POST", &checks_url, Some(trial.clone())).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    trial["consent"] = json!(true);
+    let (status, created) = call(server, "POST", &checks_url, Some(trial)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+    let vote_url = format!(
+        "/api/listening-checks/{}/vote",
+        created["id"].as_str().unwrap()
+    );
+    let mut ready = false;
+    for _ in 0..500 {
+        let (_, listing) = call(server, "GET", &checks_url, None).await;
+        let takes = listing["checks"][0]["takes"].as_array().unwrap();
+        assert_eq!(takes.len(), 2);
+        assert!(takes.iter().all(|t| t["answer"].is_null()));
+        if takes.iter().all(|t| t["generation"].is_string()) {
+            ready = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(ready);
+    let (status, _) = call(server, "POST", &vote_url, Some(json!({"choice":"tie"}))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, listing) = call(server, "GET", &checks_url, None).await;
+    assert_eq!(listing["checks"][0]["choice"], "tie");
+    assert_eq!(listing["checks"][0]["takes"][0]["answer"]["step"], 999);
+    let (status, _) = call(server, "POST", &vote_url, Some(json!({"choice":"A"}))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let preset = format!("{detail}/guidance/999/10");
+    let (status, _) = call(server, "PUT", &preset, Some(json!({"guidance": 1.5}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, saved) = call(server, "GET", &preset, None).await;
+    assert_eq!(saved["guidance"], 1.5);
     // The trained voice can be spoken with, by checkpoint.
     let speak = |step: Value| json!({ "text": "Hello there.", "voice_run": run, "voice_step": step, "verify": false });
     let (status, reply) = call(server, "POST", "/api/speech", Some(speak(json!(5)))).await;
@@ -620,12 +685,55 @@ async fn training_runs_are_recorded_cancelled_resumed_and_removed(server: &Serve
     .await;
     assert_eq!(job["status"], "succeeded", "{job}");
     let (_, listing) = call(server, "GET", "/api/generations?limit=1", None).await;
+    assert_eq!(listing["generations"][0]["request"]["cfg_value"], 1.5);
     let voice = &listing["generations"][0]["request"]["voice"];
     assert_eq!(
         (&voice["step"], &voice["name"]),
         (&json!(999), &json!("A. Reader · First voice"))
     );
 
+    // Select a narrator once, then submit another book in the same series with only its ID.
+    let series = server
+        .app
+        .create_series("Narrator continuity")
+        .await
+        .unwrap();
+    for (index, text) in ["The ferry returns.", "The boat is home."]
+        .into_iter()
+        .enumerate()
+    {
+        let path = server.dir.path().join(format!("media/volume-{index}.txt"));
+        std::fs::write(&path, text).unwrap();
+        let book =
+            import(server, json!({"kind":"book","path":path})).await["result"]["book_id"].clone();
+        server
+            .app
+            .set_book_series(
+                book.as_str().unwrap().parse().unwrap(),
+                Some(series.id),
+                None,
+            )
+            .await
+            .unwrap();
+        let mut input = json!({"book_id":book,"automatic":true});
+        if index == 0 {
+            input["voice_run"] = json!(run);
+            input["voice_step"] = json!(999);
+            input["remember_series_voice"] = json!(true);
+        }
+        let (status, made) = call(server, "POST", "/api/productions", Some(input)).await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        assert_eq!(made["settings"]["voice"]["run_id"], run);
+        assert_eq!(made["settings"]["voice"]["step"], 999);
+        assert_eq!(made["settings"]["plain_guidance"], 1.5);
+        let done = wait_for(
+            server,
+            made["export_job"].as_str().unwrap(),
+            &["failed", "succeeded"],
+        )
+        .await;
+        assert_eq!(done["status"], "succeeded", "{done}");
+    }
     let (status, _) = call(server, "DELETE", &detail, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!folder.exists());
@@ -641,8 +749,8 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
     std::fs::write(
         &text,
         "All rights reserved by A. Writer.\n\n\
-         The ferry left the quay at dawn. Nobody on board had slept at all.\n\n\
-         By noon the fog had lifted. The captain lit his pipe.",
+         “The ferry left the quay at dawn.” Nobody on board had slept at all.\n\n\
+         “By noon the fog had lifted.” The captain lit his pipe.",
     )
     .unwrap();
 
@@ -715,6 +823,23 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
     let samples = reply["samples"].as_array().unwrap();
     let included: Vec<&Value> = samples.iter().filter(|s| s["included"] == true).collect();
     assert!(included.len() >= 3, "{reply}");
+    for audio_only in [false, true] {
+        let mut input =
+            json!({"book_id":book,"reference_sample_id":included[0]["id"],"consent":true});
+        if audio_only {
+            input["audio_only_reference"] = json!(true);
+        }
+        let (status, made) = call(&server, "POST", "/api/productions", Some(input)).await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        let reference = &made["settings"]["reference"];
+        assert_eq!(reference["consent_confirmed"], true);
+        let expected = if audio_only {
+            &Value::Null
+        } else {
+            &included[0]["text"]
+        };
+        assert_eq!(&reference["transcript"], expected);
+    }
     assert!(
         samples
             .iter()
@@ -735,6 +860,49 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
             .iter()
             .all(|s| (s["chapter"] == 1) == (s["start_secs"].as_f64().unwrap() >= 11.9))
     );
+
+    let curated = finish(
+        &server,
+        call(
+            &server,
+            "POST",
+            "/api/datasets",
+            Some(json!({ "name": "Narration", "recording_ids": [recording], "narration_only": true })),
+        )
+        .await,
+    )
+    .await;
+    let curated_id = curated["dataset_id"].as_str().unwrap();
+    let (_, curated) = call(
+        &server,
+        "GET",
+        &format!("/api/datasets/{curated_id}/samples"),
+        None,
+    )
+    .await;
+    let curated = curated["samples"].as_array().unwrap();
+    assert_eq!(curated.len(), samples.len());
+    let mut quotes = [false; 2];
+    for (original, filtered) in samples.iter().zip(curated) {
+        assert_eq!(original["text"], filtered["text"]);
+        assert_eq!(original["split"], filtered["split"]);
+        assert_eq!(original["start_secs"], filtered["start_secs"]);
+        assert_eq!(original["end_secs"], filtered["end_secs"]);
+        if original["included"] == true && original["text"].as_str().unwrap().contains('“') {
+            if original["split"] == "train" {
+                assert_eq!(filtered["included"], false);
+                assert_eq!(filtered["rejection"], "quoted_training");
+                quotes[0] = true;
+            } else {
+                assert_eq!(filtered["included"], true);
+                quotes[1] = true;
+            }
+        } else {
+            assert_eq!(filtered["included"], original["included"]);
+            assert_eq!(filtered["rejection"], original["rejection"]);
+        }
+    }
+    assert_eq!(quotes, [true, true]);
 
     let listen = format!("/api/samples/{}/audio", samples[0]["id"].as_str().unwrap());
     let request = Request::builder()
@@ -995,6 +1163,45 @@ async fn a_book_becomes_a_chaptered_audiobook_that_can_be_corrected() {
     let (status, _) = call(&server, "DELETE", &base, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!production_folder.exists());
+    server.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn automatic_production_exports_from_the_ebook_without_followup_requests() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    let server = server().await;
+    let path = server.dir.path().join("media/automatic.txt");
+    std::fs::write(
+        &path,
+        "Chapter One\n\nThe tide turned.\n\nChapter Two\n\nThe tide returned.",
+    )
+    .unwrap();
+    let book =
+        import(&server, json!({"kind": "book", "path": path})).await["result"]["book_id"].clone();
+    let (status, production) = call(
+        &server,
+        "POST",
+        "/api/productions",
+        Some(json!({"book_id":book, "automatic":true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{production}");
+    let id = production["id"].as_str().unwrap();
+    let export_id = production["export_job"].as_str().unwrap();
+    let result = wait_for(&server, export_id, &["succeeded", "failed"]).await;
+    assert_eq!(result["status"], "succeeded", "{result}");
+    let (_, summary) = call(&server, "GET", &format!("/api/productions/{id}"), None).await;
+    assert_eq!(summary["render_job"]["status"], "succeeded");
+    assert_eq!(summary["counts"]["failed"], 0);
+    let folder = PathBuf::from(summary["folder"].as_str().unwrap());
+    let file = folder
+        .join("exports")
+        .join("m4b")
+        .join(summary["files"][0]["name"].as_str().unwrap());
+    let tools = nf_audio::Ffmpeg::locate().unwrap();
+    assert_eq!(tools.ffmpeg_path(), ffmpeg.as_path());
+    let info = tools.probe(&file, &Default::default()).await.unwrap();
+    assert_eq!(info.chapters.len(), 2);
     server.app.shutdown().await;
 }
 

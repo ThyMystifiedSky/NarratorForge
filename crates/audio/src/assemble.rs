@@ -15,7 +15,7 @@ const SPEECH_FLOOR: f64 = 0.005;
 
 pub struct Passage {
     pub path: PathBuf,
-    /// Silence after it.
+    /// Minimum quiet interval after this passage, including silence in the source clips.
     pub pause_secs: f64,
 }
 
@@ -28,17 +28,34 @@ fn broken(path: &Path, error: impl std::fmt::Display) -> AudioError {
 
 /// The gain that brings the speech in `samples` to the target without clipping.
 fn gain(samples: &[f64]) -> f64 {
-    let loud: Vec<f64> = samples
-        .iter()
-        .copied()
-        .filter(|s| s.abs() >= SPEECH_FLOOR)
-        .collect();
-    if loud.is_empty() {
+    let mut energy = 0.0;
+    let mut count = 0_usize;
+    let mut peak = 0.0_f64;
+    for &sample in samples {
+        if sample.abs() >= SPEECH_FLOOR {
+            energy += sample * sample;
+            count += 1;
+            peak = peak.max(sample.abs());
+        }
+    }
+    if count == 0 {
         return 1.0;
     }
-    let rms = (loud.iter().map(|s| s * s).sum::<f64>() / loud.len() as f64).sqrt();
-    let peak = loud.iter().fold(0.0_f64, |m, s| m.max(s.abs()));
+    let rms = (energy / count as f64).sqrt();
     (10_f64.powf(TARGET_RMS_DB / 20.0) / rms).min(PEAK_LIMIT / peak)
+}
+
+/// Count quiet edge frames at the playback gain. Never remove any source audio.
+fn quiet_edge<'a>(frames: impl Iterator<Item = &'a [f64]>, gain: f64) -> usize {
+    // -60 dBFS RMS is 40 dB below our target speech level.
+    let max_energy = 1e-6 / (gain * gain);
+    frames
+        .take_while(|frame| {
+            frame.iter().map(|sample| sample * sample).sum::<f64>()
+                <= max_energy * frame.len() as f64
+        })
+        .map(<[f64]>::len)
+        .sum()
 }
 
 fn read(path: &Path) -> Result<(u32, Vec<f64>), AudioError> {
@@ -65,6 +82,7 @@ fn read(path: &Path) -> Result<(u32, Vec<f64>), AudioError> {
 pub fn join(passages: &[Passage], target: &Path) -> Result<f64, AudioError> {
     let mut writer: Option<(hound::WavWriter<_>, u32)> = None;
     let mut written = 0_u64;
+    let mut remaining_pause = 0_usize;
     for passage in passages {
         let (rate, samples) = read(&passage.path)?;
         let (writer, expected) = match &mut writer {
@@ -85,19 +103,24 @@ pub fn join(passages: &[Passage], target: &Path) -> Result<f64, AudioError> {
         }
         let factor = gain(&samples);
         let pause = (passage.pause_secs.max(0.0) * f64::from(rate)).round() as usize;
+        let frame = (rate as usize / 100).max(1);
+        let leading = quiet_edge(samples.chunks(frame), factor);
+        let padding = remaining_pause.saturating_sub(leading);
         let full = f64::from(0x7f_ffff);
-        for sample in samples
-            .iter()
-            .map(|s| s * factor)
-            .chain(std::iter::repeat_n(0.0, pause))
-        {
+        for sample in std::iter::repeat_n(0.0, padding).chain(samples.iter().map(|s| s * factor)) {
             writer
                 .write_sample((sample.clamp(-1.0, 1.0) * full).round() as i32)
                 .map_err(|e| broken(target, e))?;
         }
-        written += (samples.len() + pause) as u64;
+        let trailing = quiet_edge(samples.rchunks(frame), factor);
+        remaining_pause = pause.saturating_sub(trailing);
+        written += (samples.len() + padding) as u64;
     }
-    let (writer, rate) = writer.ok_or_else(|| broken(target, "nothing to join"))?;
+    let (mut writer, rate) = writer.ok_or_else(|| broken(target, "nothing to join"))?;
+    for _ in 0..remaining_pause {
+        writer.write_sample(0).map_err(|e| broken(target, e))?;
+    }
+    written += remaining_pause as u64;
     writer.finalize().map_err(|e| broken(target, e))?;
     Ok(written as f64 / f64::from(rate))
 }
@@ -323,6 +346,45 @@ mod tests {
         assert!((rms(first) / rms(second) - 1.0).abs() < 0.05);
         assert!(rms(&samples[48_000..72_000]) < 1e-9, "the pause is silent");
         assert!(join(&[], &out).is_err());
+    }
+
+    #[test]
+    fn joins_credit_quiet_edges_without_cutting_existing_sound() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 1000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut source = hound::WavWriter::create(&path, spec).unwrap();
+        for sample in std::iter::repeat_n(0.0001_f32, 100)
+            .chain(std::iter::repeat_n(0.1, 200))
+            .chain(std::iter::repeat_n(0.0001, 200))
+        {
+            source.write_sample(sample).unwrap();
+        }
+        source.finalize().unwrap();
+        let out = dir.path().join("chapter.wav");
+        for (requested, padding) in [(0.25, 0), (0.5, 200)] {
+            let clips = [
+                Passage {
+                    path: path.clone(),
+                    pause_secs: requested,
+                },
+                Passage {
+                    path: path.clone(),
+                    pause_secs: 0.3,
+                },
+            ];
+            let duration = join(&clips, &out).unwrap();
+            let (_, samples) = read(&out).unwrap();
+            assert_eq!(samples.len(), 1100 + padding);
+            assert_eq!(duration, samples.len() as f64 / 1000.0);
+            assert!(samples[499] > 0.0 && samples[500 + padding] > 0.0);
+            assert!(samples[500..500 + padding].iter().all(|&v| v == 0.0));
+        }
     }
 
     #[tokio::test]

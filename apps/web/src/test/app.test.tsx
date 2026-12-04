@@ -335,7 +335,7 @@ describe("production", () => {
     { position: 1, title: "One", words: 4 },
   ];
 
-  it("prepares a book without the sections that were left out", async () => {
+  it("queues an audiobook without the sections that were left out", async () => {
     const fetchMock = mockApi((url, init) => {
       if (url === "/api/library/books") return Response.json({ books: [book] });
       if (url === "/api/library/books/b1") return Response.json({ book, chapters: sections });
@@ -343,12 +343,40 @@ describe("production", () => {
     });
     const { container } = renderAt("/production");
     fireEvent.click(await screen.findByRole("checkbox", { name: /Copyright/ }));
-    expect(screen.getByText(/create a narrator voice you can preview/)).toBeTruthy();
+    expect(screen.getByText(/exports a chaptered M4B/)).toBeTruthy();
     expect(await violations(container)).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Prepare audiobook" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate audiobook" }));
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
-      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ book_id: "b1", chapters: [1], consent: false });
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ book_id: "b1", automatic: true, chapters: [1], consent: false });
+    });
+  });
+
+  it("can use a later reference clip in audio-only mode", async () => {
+    const clips = Array.from({ length: 7 }, (_, i) => ({ id: String(i), text: `Reference ${i + 1}` }));
+    const fetchMock = mockApi((url, init) => {
+      if (url === "/api/library/books") return Response.json({ books: [book] });
+      if (url === "/api/library/books/b1") return Response.json({ book, chapters: sections });
+      if (url === "/api/datasets") return Response.json({ datasets: [{ id: "d1", name: "Narration" }] });
+      if (url.startsWith("/api/datasets/d1/samples?")) {
+        const offset = Number(new URL(url, "http://localhost").searchParams.get("offset"));
+        return Response.json({ samples: clips.slice(offset) });
+      }
+      return init?.method === "POST" ? Response.json({ id: "p1" }, { status: 201 }) : undefined;
+    });
+    renderAt("/production");
+    fireEvent.click(await screen.findByText("Voice and production settings"));
+    fireEvent.change(screen.getByLabelText(/Reference clip from a dataset/), { target: { value: "d1" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Next clips" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Reference 7" }));
+    fireEvent.change(screen.getByLabelText("How to use the reference"), { target: { value: "audio" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /rights to this recording/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate audiobook" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+        reference_sample_id: "6", audio_only_reference: true, consent: true,
+      });
     });
   });
 

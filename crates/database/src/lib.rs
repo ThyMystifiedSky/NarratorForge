@@ -5,6 +5,7 @@ mod datasets;
 mod generations;
 mod jobs;
 mod library;
+mod listening;
 mod productions;
 mod settings;
 mod training;

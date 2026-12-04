@@ -3,6 +3,7 @@ import { Play, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 
+import { ListeningStudio } from "@/components/training/listening-studio";
 import { LossChart } from "@/components/training/loss-chart";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
@@ -125,6 +126,102 @@ function NewRun({ datasets, defaults }: { datasets: Dataset[]; defaults: Trainin
   );
 }
 
+function CheckpointGuidance({ run, checkpoints }: { run: string; checkpoints: number[] }) {
+  const [step, setStep] = useState(checkpoints[0] ?? 0);
+  const [iterations, setIterations] = useState(10);
+  const [value, setValue] = useState("");
+  const client = useQueryClient();
+  const key = ["checkpoint-guidance", run, step, iterations];
+  const validSteps = Number.isInteger(iterations) && iterations >= 4 && iterations <= 50;
+  const preset = useQuery({
+    queryKey: key,
+    queryFn: () => api.checkpointGuidance(run, step, iterations),
+    enabled: validSteps,
+  });
+  const save = useMutation({
+    mutationFn: (guidance: number | null) => api.setCheckpointGuidance(run, step, iterations, guidance),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["checkpoint-guidance", run] });
+      setValue("");
+    },
+  });
+  return (
+    <details className="mt-2 space-y-2">
+      <summary className="cursor-pointer">Narration guidance for a checkpoint</summary>
+      <p className="text-xs text-muted-foreground">
+        Applies to plain narration on the official engine at the selected generation step count.
+      </p>
+      <div className="grid gap-2 sm:grid-cols-3">
+        <Field label="Checkpoint step">
+          {(a) => (
+            <Select
+              {...a}
+              value={step}
+              onChange={(e) => {
+                setStep(Number(e.target.value));
+                setValue("");
+              }}
+            >
+              {checkpoints.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <Field label="Generation steps">
+          {(a) => (
+            <Input
+              {...a}
+              type="number"
+              min={4}
+              max={50}
+              value={iterations || ""}
+              onChange={(e) => {
+                setIterations(Number(e.target.value));
+                setValue("");
+              }}
+            />
+          )}
+        </Field>
+        <Field label="Guidance">
+          {(a) => (
+            <Input
+              {...a}
+              type="number"
+              min={1}
+              max={5}
+              step="any"
+              placeholder={preset.data?.guidance?.toString() ?? "App default"}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+            />
+          )}
+        </Field>
+      </div>
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          disabled={!validSteps || Number(value) < 1 || Number(value) > 5 || save.isPending}
+          onClick={() => save.mutate(Number(value))}
+        >
+          Save guidance
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={preset.data?.guidance == null || save.isPending}
+          onClick={() => save.mutate(null)}
+        >
+          Use app default
+        </Button>
+      </div>
+      <ErrorNote error={preset.error ?? save.error} />
+    </details>
+  );
+}
+
 function RunDetail({ id }: { id: string }) {
   const client = useQueryClient();
   const detail = useQuery({ queryKey: ["training", id], queryFn: () => api.trainingRun(id) });
@@ -197,6 +294,7 @@ function RunDetail({ id }: { id: string }) {
             <p className="text-xs text-muted-foreground">Steps {checkpoints.map((c) => c.step).join(", ")}</p>
           )}
           <p className="break-all text-xs text-muted-foreground">{folder}</p>
+          {checkpoints.some(c => c.step > 0) && <CheckpointGuidance run={id} checkpoints={checkpoints.filter(c => c.step > 0).map(c => c.step)} />}
         </div>
         <p className="text-xs text-muted-foreground">
           A lower loss does not by itself mean better narration. Listen before choosing a checkpoint.
@@ -253,7 +351,10 @@ export default function TrainingPage() {
           </Card>
         </div>
         <div className="min-w-0 xl:col-span-3">
-          {current ? <RunDetail key={current.run.id} id={current.run.id} /> : null}
+          {current && <div className="space-y-4">
+            <RunDetail key={current.run.id} id={current.run.id} />
+            <ListeningStudio key={`checks-${current.run.id}`} current={current} runs={runs} />
+          </div>}
         </div>
       </div>
     </>

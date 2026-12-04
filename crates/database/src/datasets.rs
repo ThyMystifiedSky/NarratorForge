@@ -50,6 +50,8 @@ pub enum SampleFilter {
     All,
     Included,
     Excluded,
+    Validation,
+    Training,
 }
 
 const DATASETS: &str = "SELECT d.*, \
@@ -234,16 +236,23 @@ impl Db {
     ) -> Result<Vec<SampleRow>> {
         let wanted: Option<i64> = match filter {
             SampleFilter::All => None,
-            SampleFilter::Included => Some(1),
+            SampleFilter::Included | SampleFilter::Training | SampleFilter::Validation => Some(1),
             SampleFilter::Excluded => Some(0),
+        };
+        let split = match filter {
+            SampleFilter::Training => Some("train"),
+            SampleFilter::Validation => Some("validation"),
+            _ => None,
         };
         let rows = sqlx::query(
             "SELECT * FROM samples WHERE dataset_id = ? AND (? IS NULL OR included = ?) \
-             ORDER BY position LIMIT ? OFFSET ?",
+             AND (? IS NULL OR split = ?) ORDER BY position LIMIT ? OFFSET ?",
         )
         .bind(dataset_id.to_string())
         .bind(wanted)
         .bind(wanted)
+        .bind(split)
+        .bind(split)
         .bind(limit)
         .bind(offset)
         .fetch_all(&self.pool)

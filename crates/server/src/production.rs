@@ -41,6 +41,8 @@ pub struct ProductionSettings {
     /// A clip every passage is conditioned on, so that the voice stays the same.
     pub reference: Option<ReferenceAudio>,
     pub cfg_value: f64,
+    #[serde(default)]
+    pub plain_guidance: Option<f64>,
     pub inference_timesteps: u32,
     pub seed: u32,
     pub verification: Option<VerificationPlan>,
@@ -126,6 +128,8 @@ pub struct ProductionParams {
     /// Render only: design the voices so they can be heard, and generate no passages.
     #[serde(default)]
     pub voices_only: bool,
+    #[serde(default)]
+    pub automatic: bool,
 }
 
 pub(crate) fn production_dir(productions_dir: &Path, id: Uuid) -> PathBuf {
@@ -200,6 +204,12 @@ impl ProductionRender {
         model_dir: &Path,
         folder: &Path,
     ) -> Result<(), JobError> {
+        let automatic = parse(&context.job)?.automatic;
+        let retry_offset = if automatic {
+            (context.job.attempts.saturating_sub(1) as u32).wrapping_mul(1009)
+        } else {
+            0
+        };
         for designed in settings.designed_voices() {
             let target = designed.clip(folder);
             if target.is_file() {
@@ -219,6 +229,7 @@ impl ProductionRender {
                 inference_timesteps: settings.inference_timesteps,
                 seed: settings
                     .seed
+                    .wrapping_add(retry_offset)
                     .wrapping_add(designed.seed_offset)
                     .wrapping_add(designed.voice.take.wrapping_mul(101)),
             };
@@ -230,6 +241,12 @@ impl ProductionRender {
                 .await?;
             if verification.status == VerificationStatus::NeedsReview {
                 let _ = tokio::fs::remove_file(&unchecked).await;
+                if automatic {
+                    return Err(JobError::Failed {
+                        message: format!("the voice of {name} failed the preview word check"),
+                        retryable: true,
+                    });
+                }
                 return Err(fail(format!(
                     "the voice of {name} did not say its sample correctly; press Try another \
                      for that voice"
@@ -273,12 +290,17 @@ impl ProductionRender {
                 settings.reference.clone(),
             ),
         };
+        let cfg_value = if reference.is_none() && description.is_none() {
+            settings.plain_guidance.unwrap_or(settings.cfg_value)
+        } else {
+            settings.cfg_value
+        };
         let request = SynthesisRequest {
             text: segment.text.clone(),
             voice_description: description,
             reference,
             voice: settings.voice.clone(),
-            cfg_value: settings.cfg_value,
+            cfg_value,
             inference_timesteps: settings.inference_timesteps,
             seed,
         };
@@ -364,6 +386,9 @@ impl JobHandler for ProductionRender {
             return Ok(json!({ "production_id": id, "voices": settings.designed_voices().len() }));
         }
 
+        if params.automatic && context.job.attempts > 1 {
+            db.retry_failed_segments(id).await.map_err(fail)?;
+        }
         let mut done = 0_u64;
         let mut failures_in_a_row = 0;
         loop {
@@ -399,16 +424,25 @@ impl JobHandler for ProductionRender {
             if updated.status == "failed" {
                 failures_in_a_row += 1;
                 if failures_in_a_row >= FAILURES_BEFORE_STOPPING {
-                    return Err(fail(format!(
-                        "stopped after {FAILURES_BEFORE_STOPPING} passages failed in a row: {}",
-                        updated.error.unwrap_or_default()
-                    )));
+                    return Err(JobError::Failed {
+                        message: format!(
+                            "stopped after {FAILURES_BEFORE_STOPPING} passages failed in a row: {}",
+                            updated.error.unwrap_or_default()
+                        ),
+                        retryable: params.automatic,
+                    });
                 }
             } else {
                 failures_in_a_row = 0;
             }
         }
         let counts = db.segment_counts(id).await.map_err(fail)?;
+        if params.automatic && counts.failed > 0 {
+            return Err(JobError::Failed {
+                message: format!("{} passages failed to generate", counts.failed),
+                retryable: true,
+            });
+        }
         Ok(json!({
             "production_id": id,
             "generated": done,

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use nf_audio::{AudioError, Ffmpeg};
+use nf_characters::find_quotes;
 use nf_core::{Job, JobKind, ResourceRequirements, now_ms};
 use nf_database::{Dataset, Db, Recording, RecordingChapter, SampleFilter, SampleRow};
 use nf_datasets::{
@@ -128,6 +129,9 @@ pub struct BuildParams {
     pub name: String,
     #[serde(default)]
     pub text_source: TextSource,
+    /// Hold back quoted ebook passages from training while preserving validation.
+    #[serde(default)]
+    pub narration_only: bool,
     pub recording_ids: Vec<Uuid>,
     pub options: SegmentOptions,
 }
@@ -383,6 +387,7 @@ impl JobHandler for DatasetBuild {
         let mut rows: Vec<SampleRow> = Vec::new();
         let mut sources = Vec::new();
         let mut chapter_keys: Vec<(Uuid, i64)> = Vec::new();
+        let mut quoted_rows = Vec::new();
 
         let mut recordings = Vec::with_capacity(params.recording_ids.len());
         for &id in &params.recording_ids {
@@ -470,10 +475,32 @@ impl JobHandler for DatasetBuild {
                             .map_err(fail)?;
                         sections.push(full.and_then(|c| c.text).unwrap_or_default());
                     }
-                    let (sentences, samples) =
-                        tokio::task::spawn_blocking(move || segment(&sections, &spoken, options))
-                            .await
-                            .map_err(fail)?;
+                    let narration_only = params.narration_only;
+                    let (sentences, samples, quoted) = tokio::task::spawn_blocking(move || {
+                        let (sentences, samples) = segment(&sections, &spoken, options);
+                        let mut quoted = Vec::new();
+                        if narration_only {
+                            let quotes: Vec<_> =
+                                sections.iter().map(|text| find_quotes(text)).collect();
+                            for (index, sample) in samples.iter().enumerate() {
+                                if let Some(span) = &sample.ebook_span {
+                                    let ranges = &quotes[sample.section as usize];
+                                    let at = ranges
+                                        .partition_point(|quote| quote.span.end <= span.start);
+                                    if ranges
+                                        .get(at)
+                                        .is_some_and(|quote| quote.span.start < span.end)
+                                    {
+                                        quoted.push(index);
+                                    }
+                                }
+                            }
+                        }
+                        (sentences, samples, quoted)
+                    })
+                    .await
+                    .map_err(fail)?;
+                    quoted_rows.extend(quoted.into_iter().map(|index| rows.len() + index));
                     source["book_id"] = json!(book_id);
                     source["book_sha256"] = json!(book.sha256);
                     source["sentences"] = json!(sentences.len());
@@ -553,13 +580,24 @@ impl JobHandler for DatasetBuild {
                 row.split = "validation".into();
             }
         }
+        for index in quoted_rows {
+            let row = &mut rows[index];
+            if row.included && row.split == "train" {
+                row.included = false;
+                row.rejection = Some("quoted_training".into());
+            }
+        }
         let included = rows.iter().filter(|r| r.included).count();
+        let mut options = serde_json::to_value(params.options).map_err(fail)?;
+        if params.narration_only {
+            options["narration_only"] = json!(true);
+        }
         let dataset = Dataset {
             id: dataset_id,
             name: params.name,
             narrator: Some(narrator.clone()),
             text_source: params.text_source.as_str().into(),
-            options: serde_json::to_value(params.options).map_err(fail)?,
+            options,
             sources: Value::Array(sources),
             created_at: now_ms(),
             exported_at: None,

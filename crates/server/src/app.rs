@@ -70,6 +70,11 @@ pub struct AppOptions {
 #[serde(deny_unknown_fields)]
 pub struct ProductionInput {
     pub book_id: Uuid,
+    /// Queue the whole production and its chaptered M4B in the same transaction.
+    #[serde(default)]
+    pub automatic: bool,
+    #[serde(default)]
+    pub remember_series_voice: bool,
     pub title: Option<String>,
     /// Positions of the book's sections to include; all by default.
     pub chapters: Option<Vec<i64>>,
@@ -79,6 +84,9 @@ pub struct ProductionInput {
     pub voice_description: Option<String>,
     /// A training sample every passage is conditioned on.
     pub reference_sample_id: Option<Uuid>,
+    /// Use only the clip's voice, without prompting the model with its transcript.
+    #[serde(default)]
+    pub audio_only_reference: bool,
     /// Rights and speaker consent, required with a reference sample.
     #[serde(default)]
     pub consent: bool,
@@ -88,7 +96,7 @@ pub struct ProductionInput {
     pub verify: Option<bool>,
     /// Read quotes in their speakers' voices, for characters that have a voice description.
     #[serde(default)]
-    pub character_voices: bool,
+    pub character_voices: Option<bool>,
 }
 
 pub(crate) fn production_settings(production: &Production) -> Result<ProductionSettings, AppError> {
@@ -403,27 +411,75 @@ impl App {
         input: SpeechInput,
         reference: Option<ReferenceAudio>,
     ) -> Result<Job, AppError> {
+        let job = self.prepare_speech(input, reference, None).await?;
+        Ok(self.scheduler.submit(job).await?)
+    }
+
+    // Presets are measured for the official engine without a style or reference.
+    async fn plain_guidance(
+        &self,
+        voice: Option<&Voice>,
+        provider: &str,
+        steps: u32,
+        conditioned: bool,
+    ) -> Result<Option<f64>, AppError> {
+        if let Some(voice) = voice
+            && provider == NATIVE_ID
+            && !conditioned
+        {
+            return Ok(self
+                .db
+                .checkpoint_guidance(voice.run_id, voice.step, steps)
+                .await?);
+        }
+        Ok(None)
+    }
+
+    pub(crate) async fn prepare_speech(
+        &self,
+        input: SpeechInput,
+        reference: Option<ReferenceAudio>,
+        retake_limit: Option<u32>,
+    ) -> Result<NewJob, AppError> {
         let settings = self.db.runtime_settings().await?;
         let voice = match input.voice_run {
             Some(run) => Some(self.voice(run, input.voice_step).await?),
             None => None,
         };
+        let steps = input
+            .inference_timesteps
+            .unwrap_or(settings.default_inference_timesteps);
+        let description = input.voice_description.filter(|v| !v.trim().is_empty());
+        let cfg = match input.cfg_value {
+            Some(value) => value,
+            None => self
+                .plain_guidance(
+                    voice.as_ref(),
+                    input.provider.as_deref().unwrap_or(NATIVE_ID),
+                    steps,
+                    reference.is_some() || description.is_some(),
+                )
+                .await?
+                .unwrap_or(settings.default_cfg_value),
+        };
         let request = SynthesisRequest {
             voice,
             text: input.text,
-            voice_description: input.voice_description.filter(|v| !v.trim().is_empty()),
+            voice_description: description,
             reference,
-            cfg_value: input.cfg_value.unwrap_or(settings.default_cfg_value),
-            inference_timesteps: input
-                .inference_timesteps
-                .unwrap_or(settings.default_inference_timesteps),
+            cfg_value: cfg,
+            inference_timesteps: steps,
             // The low bits of a v7 UUID are random. Recorded so a result can be reproduced.
             seed: input
                 .seed
                 .unwrap_or_else(|| Uuid::now_v7().as_u128() as u32),
         };
         request.validate().map_err(AppError::Invalid)?;
-        let (verification, unchecked_reason) = self.verification_plan(input.verify, &settings)?;
+        let (mut verification, unchecked_reason) =
+            self.verification_plan(input.verify, &settings)?;
+        if let (Some(plan), Some(limit)) = (&mut verification, retake_limit) {
+            plan.max_regenerations = plan.max_regenerations.min(limit);
+        }
         let provider = self.speech_provider(input.provider.as_deref())?;
         let params = SynthesisParams {
             provider: provider.descriptor().id.to_string(),
@@ -439,7 +495,7 @@ impl App {
             max_attempts: 2,
             ..NewJob::new(JobKind::SpeechSynthesis, params)
         };
-        Ok(self.scheduler.submit(job).await?)
+        Ok(job)
     }
 
     /// How generated words will be checked, or why they will not be.
@@ -489,15 +545,46 @@ impl App {
     /// Divides a book into passages. Nothing is generated until `render_production`.
     pub async fn create_production(&self, input: ProductionInput) -> Result<Production, AppError> {
         let invalid = |message: &str| AppError::Invalid(message.into());
+        if input.audio_only_reference && input.reference_sample_id.is_none() {
+            return Err(invalid(
+                "choose a reference clip for audio-only conditioning",
+            ));
+        }
         let book = self
             .db
             .book(input.book_id)
             .await?
             .ok_or_else(|| invalid("no such ebook"))?;
         let settings = self.db.runtime_settings().await?;
-        let voice = match input.voice_run {
-            Some(run) => Some(self.voice(run, input.voice_step).await?),
-            None => None,
+        let reuse = input.automatic
+            && input.voice_run.is_none()
+            && input.reference_sample_id.is_none()
+            && input
+                .voice_description
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .is_empty();
+        let saved = match book.series_id {
+            Some(series) if reuse => self.db.series_narrator(series).await?,
+            _ => None,
+        };
+        let voice = match (input.voice_run, saved) {
+            (Some(run), _) => Some(self.voice(run, input.voice_step).await?),
+            (None, Some((run, step))) => Some(self.voice(run, Some(step)).await?),
+            _ => None,
+        };
+        let remember = if input.remember_series_voice {
+            match (book.series_id, input.voice_run, &voice) {
+                (Some(series), Some(run), Some(voice)) => Some((series, run, voice.step)),
+                _ => {
+                    return Err(invalid(
+                        "choose a series and trained voice to save a series narrator",
+                    ));
+                }
+            }
+        } else {
+            None
         };
         let (verification, _) = self.verification_plan(input.verify, &settings)?;
         let provider = self.speech_provider(input.provider.as_deref())?;
@@ -506,7 +593,7 @@ impl App {
             .map(|d| clean_name(&d))
             .filter(|d| !d.is_empty());
 
-        let voiced = if input.character_voices {
+        let voiced = if input.character_voices.unwrap_or(input.automatic) {
             self.voiced_characters(&book).await?
         } else {
             HashMap::new()
@@ -581,7 +668,7 @@ impl App {
         if passages.is_empty() {
             return Err(invalid("the chosen chapters hold no text"));
         }
-        if input.character_voices && speaking.is_empty() {
+        if input.character_voices == Some(true) && speaking.is_empty() {
             return Err(invalid(
                 "none of the voiced characters speaks in the chosen chapters",
             ));
@@ -591,8 +678,13 @@ impl App {
         let folder = self.production_folder(id);
         let reference = match input.reference_sample_id {
             Some(sample) => Some(
-                self.reference_from_sample(sample, input.consent, &folder)
-                    .await?,
+                self.reference_from_sample(
+                    sample,
+                    input.consent,
+                    input.audio_only_reference,
+                    &folder,
+                )
+                .await?,
             ),
             None => None,
         };
@@ -612,7 +704,15 @@ impl App {
                     .and_then(|v| v.name.split(" · ").next().map(String::from))
             })
             .unwrap_or_else(|| "Synthetic voice".into());
-        let production = Production {
+        let plain_guidance = self
+            .plain_guidance(
+                voice.as_ref(),
+                provider.descriptor().id,
+                settings.default_inference_timesteps,
+                reference.is_some() || description.is_some(),
+            )
+            .await?;
+        let mut production = Production {
             id,
             title: input
                 .title
@@ -627,6 +727,7 @@ impl App {
                 voice,
                 voice_description: description,
                 reference,
+                plain_guidance,
                 cfg_value: settings.default_cfg_value,
                 inference_timesteps: settings.default_inference_timesteps,
                 seed: input
@@ -662,7 +763,9 @@ impl App {
                 },
             )
             .collect();
-        self.db.insert_production(&production, &segments).await?;
+        self.db
+            .insert_production(&mut production, &segments, input.automatic, remember)
+            .await?;
         Ok(production)
     }
 
@@ -687,11 +790,6 @@ impl App {
                 (c.id, voice)
             })
             .collect();
-        if voiced.is_empty() {
-            return Err(AppError::Invalid(
-                "analyze this book and describe at least one character's voice first".into(),
-            ));
-        }
         Ok(voiced)
     }
 
@@ -700,6 +798,7 @@ impl App {
         &self,
         sample_id: Uuid,
         consent: bool,
+        audio_only: bool,
         folder: &Path,
     ) -> Result<ReferenceAudio, AppError> {
         let invalid = |message: &str| AppError::Invalid(message.into());
@@ -735,7 +834,7 @@ impl App {
             .map_err(|e| AppError::Invalid(e.to_string()))?;
         Ok(ReferenceAudio {
             path,
-            transcript: Some(sample.corrected.unwrap_or(sample.text)),
+            transcript: (!audio_only).then(|| sample.corrected.unwrap_or(sample.text)),
             consent_confirmed: true,
         })
     }
@@ -1049,6 +1148,11 @@ impl App {
             .collect();
         if build.name.is_empty() {
             return Err(invalid("give the dataset a name"));
+        }
+        if build.narration_only && build.text_source != TextSource::Ebook {
+            return Err(invalid(
+                "excluding quoted training passages requires a linked ebook",
+            ));
         }
         build.recording_ids.dedup();
         if build.recording_ids.is_empty() || build.recording_ids.len() > 500 {

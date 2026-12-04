@@ -20,6 +20,7 @@ pub fn segment_transcript(words: &[SpokenWord], options: SegmentOptions) -> Vec<
         .join(" ");
     let (_, mut samples) = segment(&[text], words, options);
     for sample in &mut samples {
+        sample.ebook_span = None;
         let inside = |w: &&SpokenWord| {
             w.start_secs >= sample.speech_start_secs - 1e-6
                 && w.end_secs <= sample.speech_end_secs + 1e-6

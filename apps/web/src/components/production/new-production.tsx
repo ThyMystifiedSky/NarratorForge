@@ -12,9 +12,11 @@ function ReferencePicker({ chosen, onChoose }: { chosen: string; onChoose: (id: 
   const datasets = useQuery({ queryKey: ["datasets"], queryFn: api.datasets });
   const [datasetId, setDatasetId] = useState("");
   const [playing, setPlaying] = useState("");
+  const [offset, setOffset] = useState(0);
+  const pageSize = 6;
   const samples = useQuery({
-    queryKey: ["datasets", datasetId, "samples", "included", 0],
-    queryFn: () => api.samples(datasetId, "included", 0, 6),
+    queryKey: ["datasets", datasetId, "samples", "included", offset, pageSize + 1],
+    queryFn: () => api.samples(datasetId, "included", offset, pageSize + 1),
     enabled: datasetId !== "",
   });
 
@@ -27,6 +29,8 @@ function ReferencePicker({ chosen, onChoose }: { chosen: string; onChoose: (id: 
             value={datasetId}
             onChange={(e) => {
               setDatasetId(e.target.value);
+              setOffset(0);
+              setPlaying("");
               onChoose("");
             }}
           >
@@ -40,7 +44,7 @@ function ReferencePicker({ chosen, onChoose }: { chosen: string; onChoose: (id: 
         )}
       </Field>
       <ul className="space-y-2">
-        {samples.data?.map((sample) => (
+        {samples.data?.slice(0, pageSize).map((sample) => (
           <li key={sample.id} className="space-y-1 text-sm">
             <label className="flex items-start gap-2">
               <input
@@ -63,6 +67,22 @@ function ReferencePicker({ chosen, onChoose }: { chosen: string; onChoose: (id: 
           </li>
         ))}
       </ul>
+      <ErrorNote error={samples.error} />
+      {(offset > 0 || (samples.data?.length ?? 0) > pageSize) && (
+        <div className="flex gap-2">
+          {[-1, 1].map((direction) => (
+            <Button key={direction} variant="outline" size="sm"
+              disabled={direction < 0 ? offset === 0 : (samples.data?.length ?? 0) <= pageSize}
+              onClick={() => {
+                setOffset(offset + direction * pageSize);
+                setPlaying("");
+                onChoose("");
+              }}>
+              {direction < 0 ? "Previous clips" : "Next clips"}
+            </Button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -78,8 +98,11 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
   const [voice, setVoice] = useState("");
   const [description, setDescription] = useState("");
   const [reference, setReference] = useState("");
+  const [audioOnly, setAudioOnly] = useState(false);
   const [consent, setConsent] = useState(false);
-  const [characterVoices, setCharacterVoices] = useState(false);
+  const [automatic, setAutomatic] = useState(true);
+  const [remember, setRemember] = useState(false);
+  const [characterVoices, setCharacterVoices] = useState<boolean | undefined>();
 
   const book = books.data?.find((b) => b.id === bookId) ?? books.data?.[0];
   const chapters = useQuery({
@@ -102,14 +125,17 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
       const [run, step] = voice.split(":");
       const input: ProductionInput = {
         book_id: book?.id ?? "",
+        automatic,
+        remember_series_voice: Boolean(remember && book?.series_id && voice) || undefined,
         chapters: included.map((c) => c.position),
         provider: provider || undefined,
         voice_run: run || undefined,
         voice_step: step ? Number(step) : undefined,
         voice_description: description || undefined,
         reference_sample_id: reference || undefined,
+        audio_only_reference: (Boolean(reference) && audioOnly) || undefined,
         consent,
-        character_voices: characterVoices && voiced.length > 0 ? true : undefined,
+        character_voices: characterVoices,
       };
       return api.createProduction(input);
     },
@@ -144,7 +170,8 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
             onChange={(e) => {
               setBookId(e.target.value);
               setSkipped([]);
-              setCharacterVoices(false);
+              setCharacterVoices(undefined);
+              setRemember(false);
             }}
           >
             {books.data.map((b) => (
@@ -181,6 +208,9 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
           ))}
         </ul>
       </details>
+      <details>
+        <summary className="cursor-pointer text-sm">Voice and production settings</summary>
+        <div className="mt-3 space-y-3">
       {available.length > 1 && (
         <Field label="Engine">
           {(a11y) => (
@@ -198,7 +228,7 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
         <Field label="Trained voice">
           {(a11y) => (
             <Select {...a11y} value={voice} onChange={(e) => setVoice(e.target.value)}>
-              <option value="">None (base model)</option>
+              <option value="">{automatic ? "Use series narrator when available" : "None (base model)"}</option>
               {voices.map(({ run, checkpoints }) => (
                 <optgroup key={run.id} label={`${run.narrator} · ${run.name}`}>
                   {checkpoints
@@ -214,12 +244,30 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
           )}
         </Field>
       )}
+      {book.series_id && voice && <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
+        Use this checkpoint for future audiobooks in this series
+      </label>}
       <Field label="Voice description (optional)" hint="For example: an older man, warm and unhurried.">
         {(a11y) => (
           <Input {...a11y} value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
         )}
       </Field>
-      <ReferencePicker chosen={reference} onChoose={setReference} />
+      <ReferencePicker chosen={reference} onChoose={(id) => {
+        setReference(id);
+        setConsent(false);
+      }} />
+      {reference && (
+        <Field label="How to use the reference">
+          {(a11y) => (
+            <Select {...a11y} value={audioOnly ? "audio" : "continuation"}
+              onChange={(e) => setAudioOnly(e.target.value === "audio")}>
+              <option value="continuation">Continue the clip using its transcript</option>
+              <option value="audio">Use the voice from the audio alone</option>
+            </Select>
+          )}
+        </Field>
+      )}
       {reference && (
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-1" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
@@ -231,7 +279,7 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
           <input
             type="checkbox"
             className="mt-1"
-            checked={characterVoices}
+            checked={characterVoices ?? automatic}
             onChange={(e) => setCharacterVoices(e.target.checked)}
           />
           <span>
@@ -248,14 +296,23 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
           <Link to="/characters" className="underline">Characters</Link> page.
         </p>
       )}
-      {!voice && !reference && (
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={!automatic} onChange={e => setAutomatic(!e.target.checked)} />
+        Prepare only so I can review before generating
+      </label>
+        </div>
+      </details>
+      {!automatic && !voice && !reference && (
         <p className="text-xs text-muted-foreground">
           NarratorForge will create a narrator voice you can preview before generating the book.
         </p>
       )}
+      {automatic && <p className="text-sm text-muted-foreground">
+        Generates the selected sections and exports a chaptered M4B. The server keeps working when you close this tab.
+      </p>}
       <ErrorNote error={create.error ?? chapters.error} />
       <Button type="submit" disabled={create.isPending || included.length === 0 || (reference !== "" && !consent)}>
-        Prepare audiobook
+        {automatic ? "Generate audiobook" : "Prepare audiobook"}
       </Button>
     </form>
   );

@@ -71,6 +71,12 @@ One audio chapter in ten (or the last, in a short book) is held out whole, chose
 every time. A dataset is a snapshot: later changes to a recording do not alter it. Building
 again makes a new dataset.
 
+To compare narration training with and without quoted passages, use **Exclude quoted passages
+from training**, `dataset build --narration-only`, or `narration_only: true` on the dataset API.
+The filter uses the ebook's quote boundaries and holds back any training clip that overlaps a
+quote. It preserves the clip boundaries, original quality exclusions and validation set. Unquoted
+dialogue and inner monologue can still be present. Quotations for emphasis may be held back too.
+
 ## Verified
 
 A synthetic three-chapter, 73 s audiobook generated with VoxCPM2: the unread copyright page
@@ -137,4 +143,5 @@ several clips at once: 166 s against 875 s, byte-identical output.
 - Sample lengths are measured before cuts move, so a clip can be somewhat under 3 s.
 - A recognizer homophone ("rowed" heard as "rode") counts as a difference.
 - No incremental update of a dataset, no Parquet, no waveform editor for moving cuts.
-- Whether the official trainer loads these manifests as written is **not yet verified**.
+- The official trainer has used these manifests for one book. Training on an export spanning
+  several books still needs a real run.
