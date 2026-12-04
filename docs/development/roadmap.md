@@ -14,17 +14,17 @@ good by a listener.
 
 ## The owner's goal and how it will be tested
 
-Train on the narrator's existing audiobooks of this series (books 2–14; book 1 has an ebook but
-no audiobook), then produce books that have no audiobook. To learn how good that will be, a
+Train on the narrator's existing audiobooks of this series (books 1–14, each with its
+ebook), then produce books that have no audiobook. To learn how good that will be, a
 whole book is regenerated from its ebook and compared with the real narration.
 
 **The compared book must not be in the training data**, or the comparison flatters the model:
 a new book will never have been heard in training. So:
 
-1. Prepare books 2–14 (transcribe, align with their ebooks).
-2. Train on books 2–13, holding out book 14.
+1. Prepare books 1–14 (transcribe, align with their ebooks).
+2. Train on books 1–13, holding out book 14.
 3. Regenerate book 14 and compare it with the original.
-4. When the result is acceptable, retrain on books 2–14 before producing new books.
+4. When the result is acceptable, retrain on books 1–14 before producing new books.
 
 ## Next, in order
 
@@ -37,9 +37,9 @@ a new book will never have been heard in training. So:
    fixed. Check clipped word boundaries and incorrect speaker assignments before adding audio.
 3. Try a clean reference from the same character in another chapter. Compare it with a
    narrator reference and an unconditioned take. Confirm character consistency on unseen
-   scenes before expanding to Books 2-13. Prepare those books with Book 14 reserved for the
+   scenes before expanding to Books 1-13. Prepare those books with Book 14 reserved for the
    final cross-book evaluation.
-4. Train on books 2–13; tune steps and settings using held-out chapters, not book 14.
+4. Train on books 1–13; tune steps and settings using held-out chapters, not book 14.
 5. Choose the production engine by ear; add batched generation to Nano-vLLM.
 6. Regenerate book 14 and compare; then pronunciation and quality checks where it falls short.
 7. Alignment editor and quality review screens, narrator profiles with recorded consent, then
