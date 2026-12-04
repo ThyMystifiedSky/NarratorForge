@@ -297,6 +297,21 @@ reference 113.2 Hz. Reference pitch alone did not predict output pitch. These fi
 narration passages support keeping references optional. Dialogue and other books were
 outside this comparison.
 
+## Words a new book introduces
+
+`python benchmarks/new_words.py "<ebook title>"` reads the database without changing it and
+lists the target ebook's words that appear fewer than three times in the text of every other
+narrated book. Capitalized words, which are mostly names, are listed separately from other
+words. Each entry gives its uses, first chapter and an example. `--json <file>` saves
+the full list. A word in the training text may still be missing from the training audio if
+its clip was held back, so a "seen" count is an upper bound. The script needs only the
+standard library.
+
+Against books 2-13, Book 14 had 332 capitalized words seen fewer than three times, including
+a character named 569 times and never in training text. Book 1, checked against the other
+13 narrated books, had 166, and none appeared more than 41 times. These lists show where to
+listen first. They do not measure pronunciation.
+
 ## Still to measure
 
 Hour-scale sessions, long passages, batched accuracy, profiling, training and transcription
