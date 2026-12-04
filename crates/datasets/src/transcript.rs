@@ -64,7 +64,7 @@ mod tests {
             ("left", 0.97),
             ("at", 0.99),
             ("dawn.", 0.96),
-            ("Randiply", 0.31),
+            ("Torvalen", 0.31),
             ("watched", 0.99),
             ("it", 0.99),
             ("go", 0.98),
@@ -75,7 +75,7 @@ mod tests {
         assert_eq!(samples[0].text, "The ferry left at dawn.");
         assert_eq!(samples[0].rejection, None);
         assert!((samples[0].confidence - 0.96).abs() < 1e-9);
-        assert_eq!(samples[1].text, "Randiply watched it go quietly.");
+        assert_eq!(samples[1].text, "Torvalen watched it go quietly.");
         assert_eq!(samples[1].rejection, Some(Rejection::LowConfidence));
         assert!(samples.iter().all(|s| s.differences.is_empty()));
     }

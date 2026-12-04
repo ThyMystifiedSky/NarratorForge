@@ -684,7 +684,7 @@ mod tests {
         );
 
         // A similar word after a long pause belongs to something else.
-        let book = sections(&["Randiply turned around."]);
+        let book = sections(&["Torvalen turned around."]);
         let spoken = narration("randomly | | | turned around.");
         let (sentences, _) = segment(&book, &spoken, SegmentOptions::default());
         assert_eq!(sentences[0].heard, "turned around.");
