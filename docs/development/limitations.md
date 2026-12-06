@@ -20,7 +20,7 @@ recording's narrator is a plain name, not yet a profile.
 See [production: not done](../architecture/production.md#not-done).
 
 ## Training
-See [training: limits](../architecture/training.md#limits). Two 1,000-step experiments used the same book. A listener compared checkpoints. Cross-book performance and consistent character identity across scenes still need testing.
+See [training: limits](../architecture/training.md#limits). Two 1,000-step experiments used one book, and one 6,000-step run used books 1-13. On short Book 14 passages, the books 1-13 voice measured close to the single-book voice but was not clearly better. Neither has been judged at chapter length. Consistent character identity across scenes still needs testing.
 
 ## Library
 - Import has been tried with generated files and one real audiobook, **not a whole collection**.

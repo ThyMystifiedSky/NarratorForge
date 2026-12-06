@@ -28,20 +28,21 @@ a new book will never have been heard in training. So:
 
 ## Next, in order
 
-1. Compare the full and narration-only Book 14 pilots on a fixed panel across held-out chapters.
-   Include quiet low-register narration, neutral exposition and complete lines of dialogue.
-   Repeat the finalists with several seeds. Record listener votes per passage. The GUI now
-   supports individual blind comparisons. A saved multi-passage panel remains planned.
-2. Isolate the effect of quoted dialogue by training a mixed dataset matched to the 15.23
-   hours in the narration-only export. Keep the training schedule and validation chapters
-   fixed. Check clipped word boundaries and incorrect speaker assignments before adding audio.
-3. Try a clean reference from the same character in another chapter. Compare it with a
-   narrator reference and an unconditioned take. Confirm character consistency on unseen
-   scenes before expanding to Books 1-13. Prepare those books with Book 14 reserved for the
-   final cross-book evaluation.
-4. Train on books 1–13; tune steps and settings using held-out chapters, not book 14.
-5. Choose the production engine by ear; add batched generation to Nano-vLLM.
-6. Regenerate book 14 and compare; then pronunciation and quality checks where it falls short.
+Books 1-14 are imported, transcribed and aligned. A narration-only voice trained for 6,000
+steps on books 1-13; see [Books 1-13 against Book 14](benchmarking.md#books-1-13-against-book-14).
+
+1. Listen to the two blind books 1-13 panels in `<data>/benchmarks/listen/` and record which
+   voice wins. Repeat with `--dialogue` passages and with validation passages from books 1-13.
+2. Generate several complete Book 14 chapters with the chosen books 1-13 checkpoint and
+   compare them with the original at chapter length. A whole-book regeneration remains the
+   final test.
+3. If acceptable, build a narration-only books 1-14 dataset and train about one epoch for
+   production.
+4. Run `benchmarks/new_words.py` on the next ebook and listen to its new names first. Build a
+   pronunciation dictionary for the names the voice gets wrong.
+5. Dialogue: compare a mixed dataset with the narration-only export at matched hours, and try
+   clean references from the same character in another chapter.
+6. Choose the production engine by ear; add batched generation to Nano-vLLM.
 7. Alignment editor and quality review screens, narrator profiles with recorded consent, then
    the desktop app and Docker.
 
@@ -156,7 +157,7 @@ a new book will never have been heard in training. So:
 - [ ] Rank 64 comparison
 - [x] Trained against untrained listening comparison (three short passages, one listener)
 - [ ] Experiment comparison view (Partial: Training Studio compares two checkpoints, delivery instructions and optional references on a validation passage. It saves blind votes and measures pitch, pauses and duration. Multi-passage speaker similarity and word reports are still benchmark scripts.)
-- [ ] Training on several books (Partial: supported by datasets, not tried)
+- [x] Training on several books (books 1-13, 188 h narration-only, 6,000 steps; not yet judged by ear)
 - [ ] Data study: 1, 5, 20, 50, 100+ hours
 - [ ] Early stopping and overfitting detection
 - [ ] Gradient checkpointing and memory-efficient optimizers

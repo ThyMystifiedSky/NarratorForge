@@ -297,6 +297,37 @@ reference 113.2 Hz. Reference pitch alone did not predict output pitch. These fi
 narration passages support keeping references optional. Dialogue and other books were
 outside this comparison.
 
+## Books 1-13 against Book 14
+
+The narration-only export of books 1-13 has 94,622 training clips and 13,492 validation clips,
+188.2 h in total. Each recording matched 96.5-97.7% of its ebook's sentences. A rank 32 LoRA
+used learning rate 1e-4 and batch 4 with 4 accumulation steps. It ran 6,000 steps (1.01
+epochs) in 107 minutes on the RTX 5090, with a median of 0.97 s per step. Held-out loss, which
+scores 40 random validation clips at each check, went from 1.064 to a low of 0.977 at step
+5,000 and ended at 0.992. A 50-step trial on the same export completed before the full run.
+
+Eight passages from Book 14's validation chapters were generated with two seeds each, guidance
+1.5, 10 diffusion steps and no reference. The Book 14 adapter (narration-only, step 750) was
+trained on other chapters of the same book. The books 1-13 adapter had never seen Book 14.
+
+| Voice | Speaker cosine | Worst cosine | Pitch error (semitones) | Mean signed pitch (semitones) | Pitch range error | Duration ratio | Pause error (s) | Whisper differences / 422 words |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Original | 0.863 | 0.811 | 0.00 | 0.00 | 0.00 | 1.000 | 0.000 | 14 (7 per seed) |
+| Base | 0.011 | -0.107 | 12.16 | +11.59 | 4.48 | 1.044 | 0.534 | 18 |
+| Book 14, step 750 | 0.773 | 0.696 | 1.87 | +0.16 | 2.96 | 0.961 | 0.457 | 10 |
+| Books 1-13, step 2000 | 0.718 | 0.637 | 2.36 | +0.13 | 3.02 | 0.981 | 0.335 | 13 |
+| Books 1-13, step 4000 | 0.743 | 0.637 | 2.30 | +0.46 | 2.49 | 0.999 | 0.407 | 12 |
+| Books 1-13, step 6000 | 0.718 | 0.603 | 2.39 | +0.87 | 2.11 | 0.995 | 0.378 | 11 |
+
+On this panel the books 1-13 voice was not clearly better than the single-book voice. Its
+speaker similarity was lower. Its duration was closer to the narrator's, its pause error was
+smaller and its word differences were comparable. The single-book voice had already heard Book
+14's names and recording conditions. On average, every trained voice stayed within 0.9
+semitones of the narrator's median pitch. Passage 6 was an exception: its original measured
+116.5 Hz, but every trained voice generated it at about 85 Hz. Blind listening files for Book 14
+step 750 against books 1-13 step 4000, and step 4000 against step 6000, are in
+`<data>/benchmarks/listen/books1-13-*`. Nobody has judged them by ear yet.
+
 ## Words a new book introduces
 
 `python benchmarks/new_words.py "<ebook title>"` reads the database without changing it and

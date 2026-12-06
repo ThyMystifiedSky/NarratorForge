@@ -41,6 +41,11 @@ In a [three-passage blind comparison](../development/benchmarking.md#first-check
 the listener preferred step 750 to step 1000 overall. The training loss alone did not identify
 that preference.
 
+**A 6,000-step run on books 1-13** (narration-only, 94,622 training clips, batch 4 with 4
+accumulation steps): 107 minutes, median 0.97 s per step, one pass over the data. Held-out
+loss reached its lowest point of 0.977 at step 5,000. See
+[the Book 14 comparison](../development/benchmarking.md#books-1-13-against-book-14).
+
 **Batch size**, all with an effective batch of 16:
 
 | Micro-batch | Seconds per step | Peak allocated / reserved |

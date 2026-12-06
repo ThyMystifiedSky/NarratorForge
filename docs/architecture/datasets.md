@@ -134,8 +134,7 @@ several clips at once: 166 s against 875 s, byte-identical output.
 
 ## Limits
 
-- Ebook alignment tried on two books by two narrators; no music or noise detection, so clips
-  can contain either.
+- No music or noise detection, so clips can contain either.
 - A cut can land inside a word when the recognizer's time for it is far off (see above).
 - Most held-back low-match sentences are short ones holding an invented name; there is no
   pronunciation or name list to match them with.
@@ -143,5 +142,5 @@ several clips at once: 166 s against 875 s, byte-identical output.
 - Sample lengths are measured before cuts move, so a clip can be somewhat under 3 s.
 - A recognizer homophone ("rowed" heard as "rode") counts as a difference.
 - No incremental update of a dataset, no Parquet, no waveform editor for moving cuts.
-- The official trainer has used these manifests for one book. Training on an export spanning
-  several books still needs a real run.
+- The official trainer has used an export from one book and an export from 13 books (188 h).
+- Ebook alignment has been tried on 15 books by two narrators.
