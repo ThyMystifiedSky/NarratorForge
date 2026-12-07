@@ -31,15 +31,17 @@ a new book will never have been heard in training. So:
 Books 1-14 are imported, transcribed and aligned. A narration-only voice trained for 6,000
 steps on books 1-13; see [Books 1-13 against Book 14](benchmarking.md#books-1-13-against-book-14).
 
-1. Listen to the two blind books 1-13 panels in `<data>/benchmarks/listen/` and record which
-   voice wins. Repeat with `--dialogue` passages and with validation passages from books 1-13.
-2. Generate several complete Book 14 chapters with the chosen books 1-13 checkpoint and
-   compare them with the original at chapter length. A whole-book regeneration remains the
-   final test.
-3. If acceptable, build a narration-only books 1-14 dataset and train about one epoch for
-   production.
-4. Run `benchmarks/new_words.py` on the next ebook and listen to its new names first. Build a
-   pronunciation dictionary for the names the voice gets wrong.
+In blind listening, the Book 14 voice (step 750) beat books 1-13 step 4000 on all eight Book 14
+passages. That panel favoured it with a home advantage.
+
+1. Produce Book 15 with the Book 14 voice. Run `benchmarks/new_words.py` on the ebook, then
+   generate and review one complete pilot chapter before the rest. Listen to its new names
+   first; build a pronunciation dictionary for the names the voice gets wrong.
+2. Run a fair test of recency against breadth: compare a Book 13-only voice with the books 1-13
+   voice on Book 14. A books 1-14 production run waits for that test.
+3. Generate several complete chapters and compare them with the original at chapter length.
+   A whole-book regeneration remains the final test.
+4. Repeat the panels with `--dialogue` passages.
 5. Dialogue: compare a mixed dataset with the narration-only export at matched hours, and try
    clean references from the same character in another chapter.
 6. Choose the production engine by ear; add batched generation to Nano-vLLM.
