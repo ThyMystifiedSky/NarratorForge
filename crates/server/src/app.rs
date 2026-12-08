@@ -9,7 +9,7 @@ use nf_audio::Ffmpeg;
 use nf_characters::voiced_pieces;
 use nf_core::speech::{MAX_TEXT_CHARS, ReferenceAudio, SynthesisRequest, Voice};
 use nf_core::training::TrainingConfig;
-use nf_core::{AppConfig, EventBus, Job, JobKind, RuntimeSettings, now_ms};
+use nf_core::{AppConfig, EventBus, Job, JobKind, JobStatus, RuntimeSettings, now_ms};
 use nf_database::{Db, DbError, LibraryBook, NewJob, Production, Segment, TrainingRun};
 use nf_datasets::chunks;
 use nf_hardware::GpuMonitor;
@@ -855,6 +855,21 @@ impl App {
         self.queue_render(id, false).await
     }
 
+    /// Pauses generation after the passage in progress; `render_production` resumes it.
+    pub async fn pause_production(&self, id: Uuid) -> Result<Job, AppError> {
+        self.require_production(id).await?;
+        let job = self
+            .unfinished_for(JobKind::ProductionRender, id)
+            .await?
+            .ok_or_else(|| AppError::Invalid("this audiobook is not being generated".into()))?;
+        if job.status == JobStatus::Queued {
+            return Err(AppError::Invalid(
+                "generation has not started yet; cancel it instead".into(),
+            ));
+        }
+        Ok(self.scheduler.pause(job.id).await?)
+    }
+
     /// Designs the production's voices without generating passages, so they can be heard.
     pub async fn design_production_voices(&self, id: Uuid) -> Result<Job, AppError> {
         self.queue_render(id, true).await
@@ -878,6 +893,17 @@ impl App {
                 return Err(invalid("the voices are still being designed"));
             }
             return Ok(job);
+        }
+        // Resume a paused or interrupted render in place: an automatic export waits on that
+        // job, and its parameters say how the production was started.
+        if !voices_only
+            && let Some(previous) = production.render_job
+            && let Ok(job) = self.db.job(previous).await
+            && job.status == JobStatus::Interrupted
+            && job.params["voices_only"] != true
+        {
+            self.db.retry_failed_segments(id).await?;
+            return Ok(self.scheduler.retry(previous).await?);
         }
         if !voices_only {
             self.db.retry_failed_segments(id).await?;

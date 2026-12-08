@@ -1205,6 +1205,72 @@ async fn automatic_production_exports_from_the_ebook_without_followup_requests()
     server.app.shutdown().await;
 }
 
+#[tokio::test]
+async fn a_paused_production_keeps_its_passages_and_resumes_into_its_export() {
+    let Some(_) = ffmpeg() else { return };
+    let server = server().await;
+    let path = server.dir.path().join("media/long.txt");
+    // One passage per paragraph, so there is time to pause between them.
+    let paragraphs: Vec<String> = (1..=150)
+        .map(|n| format!("Wave number {n} reached the shore."))
+        .collect();
+    std::fs::write(&path, format!("Chapter One\n\n{}", paragraphs.join("\n\n"))).unwrap();
+    let book =
+        import(&server, json!({"kind": "book", "path": path})).await["result"]["book_id"].clone();
+    let (status, production) = call(
+        &server,
+        "POST",
+        "/api/productions",
+        Some(json!({"book_id": book, "automatic": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{production}");
+    let id = production["id"].as_str().unwrap();
+    let base = format!("/api/productions/{id}");
+    let render_id = production["render_job"].as_str().unwrap().to_string();
+    let export_id = production["export_job"].as_str().unwrap().to_string();
+
+    let unknown = format!("/api/productions/{}/pause", uuid::Uuid::nil());
+    let (status, reply) = call(&server, "POST", &unknown, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+    // Pause once a passage or two exist, as someone would partway through a book.
+    for _ in 0..1500 {
+        let (_, summary) = call(&server, "GET", &base, None).await;
+        if summary["counts"]["passed"].as_u64().unwrap_or(0) >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (status, pausing) = call(&server, "POST", &format!("{base}/pause"), None).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{pausing}");
+    assert_eq!(pausing["id"], render_id.as_str());
+
+    let paused = wait_for(&server, &render_id, &["interrupted", "succeeded", "failed"]).await;
+    assert_eq!(paused["status"], "interrupted", "{paused}");
+    assert_eq!(paused["result"], json!({"paused": true}));
+    assert_eq!(paused["message"], "Paused");
+    let (_, summary) = call(&server, "GET", &base, None).await;
+    let counts = &summary["counts"];
+    assert!(counts["pending"].as_u64().unwrap() > 0, "{counts}");
+    assert_eq!(counts["failed"], 0, "{counts}");
+    let made = counts["total"].as_u64().unwrap() - counts["pending"].as_u64().unwrap();
+    assert!(made >= 2, "{counts}");
+    assert_eq!(summary["export_job"]["status"], "queued");
+    let (status, _) = call(&server, "POST", &format!("{base}/pause"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Continuing resumes the same job, so the export that waits on it still runs.
+    let (status, resumed) = call(&server, "POST", &format!("{base}/render"), None).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{resumed}");
+    assert_eq!(resumed["id"], render_id.as_str());
+    let exported = wait_for(&server, &export_id, &["succeeded", "failed"]).await;
+    assert_eq!(exported["status"], "succeeded", "{exported}");
+    let (_, summary) = call(&server, "GET", &base, None).await;
+    assert_eq!(summary["render_job"]["status"], "succeeded");
+    assert_eq!(summary["counts"]["pending"], 0);
+    server.app.shutdown().await;
+}
+
 /// A two-line book whose speaker, Mara, has the given voice. Returns the production request.
 async fn voiced_book(server: &Server, voice: &str) -> Value {
     let path = server.dir.path().join("media/door.txt");

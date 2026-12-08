@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Play, RotateCcw, Square, Trash2 } from "lucide-react";
+import { Download, Pause, Play, RotateCcw, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { NewProduction } from "@/components/production/new-production";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/field";
 import { Badge, Card, Empty, ErrorNote, Loading, Meter, PageHeader, type Tone } from "@/components/ui/layout";
-import { api, type ProductionSummary, type Segment, type SegmentStatus } from "@/lib/api";
+import { api, isPaused, isPausing, type ProductionSummary, type Segment, type SegmentStatus } from "@/lib/api";
 import { formatBytes, formatDuration } from "@/lib/utils";
 
 const PAGE = 25;
@@ -210,6 +210,7 @@ function Detail({ summary }: { summary: ProductionSummary }) {
   };
   const generate = useMutation({ mutationFn: () => api.renderProduction(production.id), onSettled: refresh });
   const cancel = useMutation({ mutationFn: api.cancelJob, onSettled: refresh });
+  const pause = useMutation({ mutationFn: () => api.pauseProduction(production.id), onSettled: refresh });
   const encode = useMutation({
     mutationFn: (format: string) => api.exportProduction(production.id, format),
     onSettled: refresh,
@@ -218,6 +219,8 @@ function Detail({ summary }: { summary: ProductionSummary }) {
 
   const active = (status?: string) => status === "queued" || status === "running";
   const rendering = active(render?.status);
+  const paused = render ? isPaused(render) : false;
+  const pausing = render ? isPausing(render) : false;
   const unfinished = counts.pending + counts.failed;
   const made = counts.total - counts.pending;
   const left = formatDuration(counts.pending_chars / CHARS_PER_SECOND);
@@ -228,13 +231,36 @@ function Detail({ summary }: { summary: ProductionSummary }) {
       actions={
         <div className="flex gap-2">
           {rendering && render ? (
-            <Button size="sm" variant="outline" onClick={() => cancel.mutate(render.id)}>
-              <Square /> Stop
-            </Button>
+            <>
+              {render.status === "running" && (
+                <Button
+                  size="sm"
+                  disabled={pausing || pause.isPending}
+                  title="Finish the current passage, then stop and free the GPU. Resume continues where it stopped."
+                  onClick={() => pause.mutate()}
+                >
+                  <Pause /> {pausing ? "Pausing…" : "Pause"}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      "Stop generating? Finished passages are kept, but a queued export is cancelled. Use Pause to stop for a while.",
+                    )
+                  )
+                    cancel.mutate(render.id);
+                }}
+              >
+                <Square /> Stop
+              </Button>
+            </>
           ) : (
             unfinished > 0 && (
               <Button size="sm" disabled={generate.isPending} onClick={() => generate.mutate()}>
-                <Play /> {made > 0 ? "Continue" : "Generate"}
+                <Play /> {paused ? "Resume" : made > 0 ? "Continue" : "Generate"}
               </Button>
             )
           )}
@@ -267,8 +293,9 @@ function Detail({ summary }: { summary: ProductionSummary }) {
         )}
         {render && render.status !== "succeeded" && (
           <p className="text-xs text-muted-foreground">
-            {render.status}
-            {render.message && ` · ${render.message}`}
+            {paused
+              ? "paused · press Resume to continue where it stopped"
+              : `${render.status}${render.message ? ` · ${render.message}` : ""}`}
           </p>
         )}
         {render?.error && <p className="break-words text-xs text-danger">{render.error}</p>}
@@ -310,7 +337,7 @@ function Detail({ summary }: { summary: ProductionSummary }) {
           </ul>
         )}
         <p className="break-all text-xs text-muted-foreground">{summary.folder}</p>
-        <ErrorNote error={generate.error ?? cancel.error ?? encode.error ?? remove.error} />
+        <ErrorNote error={generate.error ?? cancel.error ?? pause.error ?? encode.error ?? remove.error} />
         <Segments id={production.id} />
       </div>
     </Card>

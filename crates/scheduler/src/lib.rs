@@ -18,8 +18,22 @@ const MAX_CPU_JOBS: usize = 2;
 #[derive(Debug)]
 pub enum JobError {
     Cancelled,
-    Failed { message: String, retryable: bool },
+    /// Stopped at a safe point because a pause was asked for. Recorded as interrupted with
+    /// `{"paused": true}` as its result, so dependents keep waiting and a retry resumes it.
+    Paused,
+    Failed {
+        message: String,
+        retryable: bool,
+    },
 }
+
+/// The result recorded on a job that stopped because it was paused.
+pub fn paused_result() -> Value {
+    serde_json::json!({ "paused": true })
+}
+
+/// The message a running job shows between a pause request and the pause.
+pub const PAUSING_MESSAGE: &str = "Pausing after the current passage";
 
 impl JobError {
     pub fn fatal(message: impl Into<String>) -> Self {
@@ -37,6 +51,12 @@ pub trait JobHandler: Send + Sync {
     /// Asked at dispatch time, so a handler can account for memory it already holds.
     async fn requirements(&self, job: &Job) -> ResourceRequirements;
 
+    /// Whether `run` watches `JobContext::pause_requested` and stops with
+    /// `JobError::Paused` at a point where a retry loses nothing.
+    fn pausable(&self) -> bool {
+        false
+    }
+
     async fn run(&self, context: JobContext) -> Result<Value, JobError>;
 }
 
@@ -49,11 +69,17 @@ pub trait VramProbe: Send + Sync {
 pub struct JobContext {
     pub job: Job,
     pub cancel: CancellationToken,
+    pause: CancellationToken,
     db: Db,
     events: EventBus,
 }
 
 impl JobContext {
+    /// True once someone asked this job to pause at its next safe point.
+    pub fn pause_requested(&self) -> bool {
+        self.pause.is_cancelled()
+    }
+
     pub async fn progress(&self, fraction: f64, message: &str) {
         if let Err(error) = self
             .db
@@ -108,10 +134,14 @@ pub enum SchedulerError {
     NotCancellable(JobStatus),
     #[error("job is {0} and cannot be retried")]
     NotRetryable(JobStatus),
+    #[error("{0}")]
+    NotPausable(String),
 }
 
 struct Running {
     cancel: CancellationToken,
+    pause: CancellationToken,
+    pausable: bool,
     gpu: bool,
 }
 
@@ -231,6 +261,42 @@ impl Scheduler {
         ))
     }
 
+    /// Asks a running job to stop at its next safe point. It then becomes `interrupted`
+    /// with a paused result, and `retry` resumes it. Asking twice is harmless.
+    pub async fn pause(&self, id: JobId) -> Result<Job, SchedulerError> {
+        let job = self.inner.db.job(id).await?;
+        if job.status != JobStatus::Running {
+            return Err(SchedulerError::NotPausable(format!(
+                "job is {} and cannot be paused",
+                job.status
+            )));
+        }
+        let requested = {
+            let running = self.inner.running();
+            match running.get(&id) {
+                Some(r) if r.pausable => {
+                    r.pause.cancel();
+                    true
+                }
+                Some(_) => false,
+                // Finished between the two looks; report what it is now.
+                None => true,
+            }
+        };
+        if !requested {
+            return Err(SchedulerError::NotPausable(format!(
+                "{} jobs cannot be paused; cancel it instead",
+                job.kind
+            )));
+        }
+        self.inner
+            .db
+            .set_progress(id, job.progress, Some(PAUSING_MESSAGE))
+            .await?;
+        publish_job(&self.inner.db, &self.inner.events, id).await;
+        Ok(self.inner.db.job(id).await?)
+    }
+
     pub async fn retry(&self, id: JobId) -> Result<Job, SchedulerError> {
         let job = self.inner.db.job(id).await?;
         if !job.status.can_transition_to(JobStatus::Queued) || job.status == JobStatus::Running {
@@ -341,10 +407,13 @@ async fn dispatch(inner: &Arc<Inner>) -> Result<(), SchedulerError> {
 
         // Registered before claiming so a cancel can never miss a running job.
         let cancel = CancellationToken::new();
+        let pause = CancellationToken::new();
         inner.running().insert(
             job.id,
             Running {
                 cancel: cancel.clone(),
+                pause: pause.clone(),
+                pausable: handler.pausable(),
                 gpu: needs.gpu,
             },
         );
@@ -365,7 +434,7 @@ async fn dispatch(inner: &Arc<Inner>) -> Result<(), SchedulerError> {
         let owner = inner.clone();
         inner
             .tasks
-            .spawn(async move { execute(owner, handler, claimed, cancel).await });
+            .spawn(async move { execute(owner, handler, claimed, cancel, pause).await });
     }
     Ok(())
 }
@@ -375,11 +444,13 @@ async fn execute(
     handler: Arc<dyn JobHandler>,
     job: Job,
     cancel: CancellationToken,
+    pause: CancellationToken,
 ) {
     let id = job.id;
     let context = JobContext {
         job: job.clone(),
         cancel: cancel.clone(),
+        pause,
         db: inner.db.clone(),
         events: inner.events.clone(),
     };
@@ -389,8 +460,13 @@ async fn execute(
         .unwrap_or_else(|e| Err(JobError::fatal(format!("job handler crashed: {e}"))));
 
     let stopping = inner.stop.is_cancelled();
+    let mut message = None;
     let (to, result, error): (JobStatus, Option<Value>, Option<String>) = match outcome {
         Ok(value) => (JobStatus::Succeeded, Some(value), None),
+        Err(JobError::Paused) => {
+            message = Some("Paused");
+            (JobStatus::Interrupted, Some(paused_result()), None)
+        }
         Err(_) if stopping => (
             JobStatus::Interrupted,
             None,
@@ -408,7 +484,7 @@ async fn execute(
     let data = TransitionData {
         result: result.as_ref(),
         error: error.as_deref(),
-        message: None,
+        message,
     };
     if let Err(error) = inner.db.transition(id, JobStatus::Running, to, data).await {
         tracing::error!(%error, job = %id, "could not record job outcome");
@@ -449,6 +525,10 @@ mod tests {
             }
         }
 
+        fn pausable(&self) -> bool {
+            self.1 == JobKind::SpeechSynthesis
+        }
+
         async fn run(&self, context: JobContext) -> Result<Value, JobError> {
             let now = self.0.active.fetch_add(1, Ordering::SeqCst) + 1;
             self.0.peak.fetch_max(now, Ordering::SeqCst);
@@ -458,6 +538,16 @@ mod tests {
                     context.cancel.cancelled().await;
                     Err(JobError::Cancelled)
                 }
+                // Works in small steps and stops between them once asked to pause.
+                "steps" => loop {
+                    if context.cancel.is_cancelled() {
+                        break Err(JobError::Cancelled);
+                    }
+                    if context.pause_requested() {
+                        break Err(JobError::Paused);
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                },
                 "flaky" => Err(JobError::Failed {
                     message: "transient".into(),
                     retryable: true,
@@ -637,6 +727,65 @@ mod tests {
         restarted.scheduler.retry(job.id).await.unwrap();
         wait_for(&restarted.db, job.id, JobStatus::Running).await;
         restarted.scheduler.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_paused_job_keeps_its_dependents_waiting_and_retry_resumes_it() {
+        let h = harness().await;
+        let first = h
+            .scheduler
+            .submit(gpu_job(json!({"mode": "steps"})))
+            .await
+            .unwrap();
+        let second = h
+            .scheduler
+            .submit(NewJob {
+                depends_on: vec![first.id],
+                ..gpu_job(json!({}))
+            })
+            .await
+            .unwrap();
+        wait_for(&h.db, first.id, JobStatus::Running).await;
+        let pausing = h.scheduler.pause(first.id).await.unwrap();
+        assert_eq!(pausing.message.as_deref(), Some(PAUSING_MESSAGE));
+
+        let paused = wait_for(&h.db, first.id, JobStatus::Interrupted).await;
+        assert_eq!(paused.result, Some(paused_result()));
+        assert_eq!(paused.message.as_deref(), Some("Paused"));
+        assert_eq!(paused.error, None);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(h.db.job(second.id).await.unwrap().status, JobStatus::Queued);
+        assert!(matches!(
+            h.scheduler.pause(first.id).await,
+            Err(SchedulerError::NotPausable(_))
+        ));
+
+        // Resuming clears the paused result and runs it again; the dependent follows.
+        let resumed = h.scheduler.retry(first.id).await.unwrap();
+        assert_eq!(resumed.result, None);
+        wait_for(&h.db, first.id, JobStatus::Running).await;
+        h.scheduler.cancel(first.id).await.unwrap();
+        wait_for(&h.db, second.id, JobStatus::Failed).await;
+        h.scheduler.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn jobs_that_do_not_watch_for_a_pause_refuse_one() {
+        let h = harness().await;
+        let job = h
+            .scheduler
+            .submit(NewJob::new(JobKind::ModelVerify, json!({"mode": "wait"})))
+            .await
+            .unwrap();
+        wait_for(&h.db, job.id, JobStatus::Running).await;
+        assert!(matches!(
+            h.scheduler.pause(job.id).await,
+            Err(SchedulerError::NotPausable(_))
+        ));
+        assert_eq!(h.db.job(job.id).await.unwrap().status, JobStatus::Running);
+        h.scheduler.cancel(job.id).await.unwrap();
+        wait_for(&h.db, job.id, JobStatus::Cancelled).await;
+        h.scheduler.shutdown().await;
     }
 
     #[tokio::test]

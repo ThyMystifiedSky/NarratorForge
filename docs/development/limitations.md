@@ -63,7 +63,8 @@ enables `faulthandler`, so a recurrence should be diagnosable.
 - One NVIDIA GPU is assumed for scheduling.
 
 ## Application
-- No pause/resume of jobs.
+- Only audiobook generation can be paused and resumed. Training resumes from its last
+  checkpoint instead; other jobs can only be cancelled and run again.
 - Job and generation lists are not paginated beyond a limit; nothing deletes old audio.
 - Sessions do not expire; no TLS.
 - Model download resume is implemented but only the uninterrupted path ran for real.

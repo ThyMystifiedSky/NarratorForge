@@ -17,7 +17,8 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `GET /jobs?limit=` | Recent jobs |
 | `GET /jobs/{id}` | Job and its state history |
 | `POST /jobs/{id}/cancel` | Cancel a queued, running, failed or interrupted job |
-| `POST /jobs/{id}/retry` | Requeue a failed, cancelled or interrupted job |
+| `POST /jobs/{id}/retry` | Requeue a failed, cancelled or interrupted job; resumes a paused one |
+| `POST /jobs/{id}/pause` | Ask a running job to stop at its next safe point (audiobook generation only; 409 otherwise) |
 | `GET /models` | Pinned model status |
 | `POST /models/{id}/download` | Queue a download (202) |
 | `POST /models/{id}/verify` | Queue a checksum verification (202) |
@@ -43,7 +44,8 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `POST /speech` also takes `voice_run`, `voice_step?` | Speak with a trained checkpoint |
 | `GET /productions`, `POST /productions` `{book_id, chapters?, provider?, voice_run?, voice_description?, reference_sample_id?, consent?, ...}` | List; prepare a book (201) |
 | `GET /productions/{id}`, `DELETE /productions/{id}` | Progress, jobs and exported files; delete with its audio |
-| `POST /productions/{id}/render`, `POST /productions/{id}/export` `{format}` | Generate missing passages; export `m4b`, `mp3` or `flac` (202) |
+| `POST /productions/{id}/render`, `POST /productions/{id}/export` `{format}` | Generate missing passages; export `m4b`, `mp3` or `flac` (202). A paused or interrupted render is resumed as the same job, so an export waiting on it still runs. |
+| `POST /productions/{id}/pause` | Finish the passage in progress, then stop and free GPU memory (202) |
 | `POST /productions/{id}/voices` | Generate preview clips (202) |
 | `POST /productions/{id}/voices/{key}/redo` | Choose a new take and mark that speaker's passages for regeneration |
 | `GET /productions/{id}/voices/{key}/audio` | Play the current preview WAV, with range requests |

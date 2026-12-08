@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 ## [Unreleased]
 
 ### Added
+- Production: Pause finishes the passage in progress, frees the GPU and stops; Resume
+  continues where it stopped, and the automatic export still runs at the end. Pausing loses
+  no generated audio.
 - Book series, character profiles and dialogue attribution by a local or OpenAI-compatible
   language model, with corrections that later analysis keeps.
 - Production: designed voices for the narrator and described characters, with previews to

@@ -63,6 +63,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/jobs/{id}", get(get_job))
         .route("/jobs/{id}/cancel", post(cancel_job))
         .route("/jobs/{id}/retry", post(retry_job))
+        .route("/jobs/{id}/pause", post(pause_job))
         .route("/models", get(list_models))
         .route("/models/{id}/download", post(download_model))
         .route("/models/{id}/verify", post(verify_model))
@@ -103,6 +104,7 @@ pub fn router(app: Arc<App>) -> Router {
             get(get_production).merge(delete(delete_production)),
         )
         .route("/productions/{id}/render", post(render_production))
+        .route("/productions/{id}/pause", post(pause_production))
         .route("/productions/{id}/voices", post(design_voices))
         .route("/productions/{id}/voices/{key}/redo", post(redo_voice))
         .route("/productions/{id}/voices/{key}/audio", get(voice_audio))
@@ -265,6 +267,10 @@ async fn cancel_job(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<nf_co
 
 async fn retry_job(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<nf_core::Job> {
     Ok(Json(app.scheduler.retry(id).await?))
+}
+
+async fn pause_job(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<nf_core::Job> {
+    Ok(Json(app.scheduler.pause(id).await?))
 }
 
 fn model_statuses(app: &App) -> Vec<nf_models::ModelStatus> {
@@ -753,6 +759,13 @@ async fn render_production(
     Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
     Ok((StatusCode::ACCEPTED, Json(app.render_production(id).await?)))
+}
+
+async fn pause_production(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    Ok((StatusCode::ACCEPTED, Json(app.pause_production(id).await?)))
 }
 
 async fn design_voices(

@@ -83,7 +83,7 @@ passages. That panel favoured it with a home advantage.
 ### Jobs
 - [x] Durable states, dependencies, priorities, retries, history, crash recovery
 - [x] Cancellation; no automatic re-run of interrupted jobs
-- [ ] Pause and resume (Partial: only training stops and resumes)
+- [ ] Pause and resume (Partial: audiobook generation pauses after the current passage and resumes in place; training stops and resumes from its last checkpoint; other jobs can only be cancelled)
 
 ### GPU resources (§20)
 - [x] NVML discovery: utilization, memory, temperature, power

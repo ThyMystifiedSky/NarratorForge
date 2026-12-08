@@ -359,6 +359,11 @@ impl JobHandler for ProductionRender {
         self.speech.requirements(&like_a_clip).await
     }
 
+    /// Finished passages are stored one at a time, so stopping between two loses nothing.
+    fn pausable(&self) -> bool {
+        true
+    }
+
     async fn run(&self, context: JobContext) -> Result<Value, JobError> {
         let params = parse(&context.job)?;
         let id = params.production_id;
@@ -394,6 +399,15 @@ impl JobHandler for ProductionRender {
         loop {
             if context.cancel.is_cancelled() {
                 return Err(JobError::Cancelled);
+            }
+            if context.pause_requested() {
+                // Whoever paused probably wants the GPU, so its memory is freed now rather
+                // than after the idle timeout.
+                for provider in &self.speech.providers {
+                    provider.unload().await;
+                }
+                self.speech.transcriber.unload().await;
+                return Err(JobError::Paused);
             }
             let counts = db.segment_counts(id).await.map_err(fail)?;
             let Some(next) = db

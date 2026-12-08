@@ -25,6 +25,23 @@ Every transition is recorded in `job_transitions`.
 - A handler panic fails the job and frees its slot.
 - Output files are written under a temporary name and renamed after validation.
 
+## Pausing
+
+A handler that declares itself pausable watches for a pause request and stops at a point
+where nothing is lost. Only audiobook generation does: it finishes the passage in progress,
+stops the speech and transcription workers so their GPU memory is freed at once, and ends.
+The job is recorded as `interrupted` with the result `{"paused": true}` and the message
+`Paused`. While it finishes the passage, its message reads "Pausing after the current
+passage". A retry resumes it.
+
+`interrupted` is used rather than a separate status for two reasons. Its existing rules are
+the ones a pause needs: dependents keep waiting instead of failing, a retry requeues the job,
+and it is never re-run at startup. A new status would also mean rebuilding the `jobs` table,
+whose `CHECK` constraint lists the statuses and which other tables reference with cascading
+deletes. Resuming the same job, rather than queueing a new render, keeps an automatic
+export attached, because the export depends on that job. A paused job therefore stays paused
+across restarts.
+
 ## Resources
 
 - One GPU job at a time; up to two CPU jobs alongside.
@@ -48,4 +65,5 @@ Every transition is recorded in `job_transitions`.
 
 The VRAM check is a snapshot: another application can allocate right after it. Utilization is
 not considered, so a busy GPU with free memory is used, and generation is slower. Multi-GPU
-placement, pausing and job checkpointing are not implemented.
+placement is not implemented. Only audiobook generation can be paused. Training resumes from
+its last checkpoint instead, and other jobs can only be cancelled.

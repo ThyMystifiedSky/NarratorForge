@@ -21,6 +21,7 @@ export interface Job {
     | "character_analysis";
   status: JobStatus;
   params: { request?: { text: string }; path?: string } & Record<string, unknown>;
+  result?: Record<string, unknown> | null;
   error: string | null;
   progress: number;
   message: string | null;
@@ -30,6 +31,20 @@ export interface Job {
   created_at: number;
   started_at: number | null;
   finished_at: number | null;
+}
+
+/** Kinds that can stop at a safe point and resume later without losing work. */
+export const PAUSABLE_KINDS: ReadonlyArray<Job["kind"]> = ["production_render"];
+/** Shown by the server on a running job between a pause request and the pause. */
+export const PAUSING_MESSAGE = "Pausing after the current passage";
+
+/** A paused job is recorded as interrupted with `{"paused": true}`; a retry resumes it. */
+export function isPaused(job: Pick<Job, "status" | "result">): boolean {
+  return job.status === "interrupted" && job.result?.paused === true;
+}
+
+export function isPausing(job: Pick<Job, "status" | "message">): boolean {
+  return job.status === "running" && job.message === PAUSING_MESSAGE;
 }
 
 export interface JobTransition {
@@ -521,6 +536,7 @@ export const api = {
   job: (id: string) => request<{ job: Job; history: JobTransition[] }>(`/jobs/${id}`),
   cancelJob: (id: string) => post<Job>(`/jobs/${id}/cancel`),
   retryJob: (id: string) => post<Job>(`/jobs/${id}/retry`),
+  pauseJob: (id: string) => post<Job>(`/jobs/${id}/pause`),
   models: () => request<{ models: ModelStatus[] }>("/models").then((r) => r.models),
   downloadModel: (id: string) => post<Job>(`/models/${id}/download`),
   verifyModel: (id: string) => post<Job>(`/models/${id}/verify`),
@@ -576,6 +592,7 @@ export const api = {
     request<{ productions: ProductionSummary[] }>("/productions").then((r) => r.productions),
   createProduction: (input: ProductionInput) => post<Production>("/productions", input),
   renderProduction: (id: string) => post<Job>(`/productions/${id}/render`),
+  pauseProduction: (id: string) => post<Job>(`/productions/${id}/pause`),
   designProductionVoices: (id: string) => post<Job>(`/productions/${id}/voices`),
   redoProductionVoice: (id: string, key: string) =>
     post<ProductionSummary>(`/productions/${id}/voices/${encodeURIComponent(key)}/redo`),
