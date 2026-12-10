@@ -34,6 +34,14 @@ the network, malformed or malicious input, and untrusted model files.
   SHA-256 before every run. It runs offline with caches inside the data directory.
 - Models are pinned by SHA-256; repository Python code is not executed; pickle files are
   loaded with `weights_only=True`.
+- GPU nodes authenticate with their own tokens: random, shown once, stored only as SHA-256
+  hashes, and revoked by removing the node. A node token opens only the node routes, never the
+  API. A node can fetch only files offered to its own running request, and can upload only
+  the outputs of that request, inside the folders the request named; uploads are written
+  under a temporary name and renamed. A node never opens a path the server sends: it rewrites
+  file parameters by role and checks content hashes ([protocol](../../contracts/worker-protocol.md#paths-on-gpu-nodes)).
+  Over plain HTTP the link, the files and the token can be read on the network: use a trusted
+  LAN, or `https://` through a TLS proxy.
 - No telemetry. Outbound connections are a model download you start, and requests to the
   language model server in Settings.
 - Book text goes only to that server. An address other than this computer needs a separate
@@ -47,8 +55,9 @@ the network, malformed or malicious input, and untrusted model files.
 
 TLS (put a reverse proxy in front for anything beyond a trusted network), user accounts,
 login rate limiting beyond a short delay, session expiry (sessions end with the process),
-encrypted credential storage (the language model key lives only in the environment), upload validation (there
-are no uploads). Third-party Python
+encrypted credential storage (the language model key lives only in the environment; the
+desktop app keeps a node token in plain text in its settings file), and limits on what a GPU
+node uploads: a node with a valid token can fill the server's disk. Third-party Python
 packages may have their own network behaviour; the worker sets Hugging Face offline mode but
 is not sandboxed.
 

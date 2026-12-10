@@ -47,6 +47,7 @@ passages. That panel favoured it with a home advantage.
 6. Choose the production engine by ear; add batched generation to Nano-vLLM.
 7. Use the quality review, alignment editor and narrator profiles on real books and
    datasets, then the desktop app and Docker.
+8. Run a hub on the Unraid box with the gaming PC as its GPU node, across the real network.
 
 ## Phase 0: environment, research, repository (§3, §25, §28, §29)
 
@@ -71,7 +72,8 @@ passages. That panel favoured it with a home advantage.
 - [x] Versioned, typed protocol over stdio with shared fixtures
 - [x] Progress, heartbeats, cancellation, timeouts, process-tree cleanup, restart
 - [x] Separate uv environments with lockfiles
-- [ ] Authenticated network protocol for remote workers
+- [x] Authenticated network protocol for remote workers (GPU nodes over a WebSocket, with
+      revocable node tokens and files moved by content hash)
 
 ### Provider interfaces (§9)
 - [x] Speech synthesis, reference conditioning, voice design, capability discovery
@@ -261,8 +263,10 @@ passages. That panel favoured it with a home advantage.
       never built)
 - [ ] Linux compiled and run (Partial: code paths written, never run)
 - [ ] WSL2 workers
-- [ ] Docker Compose
-- [ ] Unraid
-- [ ] Remote and multi-GPU workers
+- [ ] Docker Compose (Partial: Dockerfile and compose file written, never built)
+- [ ] Unraid (Partial: guide written, never run on Unraid)
+- [x] GPU nodes: a server uses another computer's GPU; the desktop app can lend its GPU
+      (server and node tested on one computer over TCP, including real speech on the RTX 5090)
+- [ ] Multi-GPU workers
 - [ ] Inference throughput and training memory optimization (Partial: training is 1.8 times as
       fast per step; speech generation is unchanged)

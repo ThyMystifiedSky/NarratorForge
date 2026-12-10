@@ -17,6 +17,7 @@ use nf_models::{ModelSpec, ModelStore};
 use nf_providers::{LoraTrainer, NATIVE_ID, ProviderDescriptor, SpeechProvider, VoxCpm2Worker};
 use nf_providers::{Transcriber, WhisperWorker};
 use nf_scheduler::{Scheduler, SchedulerError, VramProbe};
+use nf_workers::Launcher;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -31,6 +32,7 @@ use crate::handlers::{
     ModelDownload, ModelVerify, SpeechSynthesis, SynthesisParams, VerificationPlan,
 };
 use crate::library::{AudioImport, BookImport, ImportParams, display_path, within};
+use crate::nodes::{NodeLauncher, Nodes};
 use crate::production::{
     CHUNK_CHARS, CastVoice, FORMATS, ProductionExport, ProductionRender, ProductionSettings,
     production_dir,
@@ -142,11 +144,18 @@ pub struct ProviderStatus {
     pub loaded: bool,
 }
 
-struct Probe(Option<Arc<GpuMonitor>>);
+struct Probe {
+    local: Option<Arc<GpuMonitor>>,
+    nodes: Arc<Nodes>,
+}
 
 impl VramProbe for Probe {
     fn free_vram_mib(&self) -> Option<u64> {
-        Some(self.0.as_ref()?.primary()?.memory_free_mib)
+        // A GPU node's memory counts when work goes there.
+        match self.nodes.node_free_vram_mib() {
+            Some(free) => free,
+            None => Some(self.local.as_ref()?.primary()?.memory_free_mib),
+        }
     }
 }
 
@@ -158,6 +167,7 @@ pub struct App {
     pub events: EventBus,
     pub hardware: Arc<GpuMonitor>,
     pub models: ModelStore,
+    pub(crate) nodes: Arc<Nodes>,
     /// The first entry is the default.
     pub providers: Vec<Arc<dyn SpeechProvider>>,
     pub speech_model: &'static ModelSpec,
@@ -206,13 +216,26 @@ impl App {
         let db = Db::open(&config.database_path()).await?;
         let events = EventBus::default();
         let hardware = Arc::new(GpuMonitor::new());
+        let stop = CancellationToken::new();
+        let nodes = Nodes::new(
+            db.clone(),
+            &db.runtime_settings().await?.gpu_target,
+            stop.clone(),
+        );
         let hub = options
             .hf_hub_dir
             .unwrap_or_else(nf_models::default_hf_hub_dir);
-        let models = ModelStore::new(config.models_dir.clone(), hub);
+        let elsewhere = nodes.clone();
+        let models = ModelStore::new(config.models_dir.clone(), hub)
+            .with_elsewhere(Arc::new(move |_| elsewhere.runs_elsewhere()));
+        let launcher: Arc<dyn Launcher> = Arc::new(NodeLauncher {
+            nodes: nodes.clone(),
+            models: models.clone(),
+        });
         let speech_model = options.speech_model.unwrap_or(&nf_models::VOXCPM2);
-        let mut native = VoxCpm2Worker::native(&config.workers_dir);
-        let mut nanovllm = VoxCpm2Worker::nanovllm(&config.workers_dir);
+        let mut native = VoxCpm2Worker::native(&config.workers_dir).with_launcher(launcher.clone());
+        let mut nanovllm =
+            VoxCpm2Worker::nanovllm(&config.workers_dir).with_launcher(launcher.clone());
         if let Some((program, args)) = options.speech_command {
             native = native.with_command(program.clone(), args.clone());
             nanovllm = nanovllm.with_command(program, args);
@@ -222,19 +245,22 @@ impl App {
         let transcription_model = options
             .transcription_model
             .unwrap_or(&nf_models::WHISPER_LARGE_V3);
-        let mut whisper = WhisperWorker::new(&config.workers_dir);
+        let mut whisper = WhisperWorker::new(&config.workers_dir).with_launcher(launcher.clone());
         if let Some((program, args)) = options.transcription_command {
             whisper = whisper.with_command(program, args);
         }
         let transcriber: Arc<dyn Transcriber> = Arc::new(whisper);
         let specs = vec![speech_model, transcription_model];
-        let mut trainer = LoraTrainer::new(&config.workers_dir);
+        let mut trainer = LoraTrainer::new(&config.workers_dir).with_launcher(launcher);
         if let Some((program, args)) = options.training_command {
             trainer = trainer.with_command(program, args);
         }
         let trainer = Arc::new(trainer);
 
-        let probe = Probe((!options.ignore_gpu).then(|| hardware.clone()));
+        let probe = Probe {
+            local: (!options.ignore_gpu).then(|| hardware.clone()),
+            nodes: nodes.clone(),
+        };
         let synthesis = SpeechSynthesis {
             db: db.clone(),
             models: models.clone(),
@@ -329,12 +355,13 @@ impl App {
             events,
             hardware,
             models,
+            nodes,
             providers,
             speech_model,
             transcriber,
             transcription_model,
             scheduler,
-            stop: CancellationToken::new(),
+            stop,
             _lock: lock,
         });
         tokio::spawn(unload_idle_models(
@@ -345,6 +372,14 @@ impl App {
             app.stop.clone(),
         ));
         Ok(app)
+    }
+
+    /// Starts model workers where the `gpu_target` setting says: here or on a GPU node.
+    pub fn gpu_launcher(&self) -> Arc<dyn Launcher> {
+        Arc::new(NodeLauncher {
+            nodes: self.nodes.clone(),
+            models: self.models.clone(),
+        })
     }
 
     pub fn stop_token(&self) -> CancellationToken {
@@ -387,7 +422,10 @@ impl App {
     /// `Err` explains why generated speech cannot be checked.
     fn transcription_ready(&self) -> Result<(), String> {
         self.transcriber.availability()?;
-        if self.models.locate(self.transcription_model).is_none() {
+        // A GPU node reports its own model in its readiness, checked above.
+        if !self.models.runs_elsewhere(self.transcription_model)
+            && self.models.locate(self.transcription_model).is_none()
+        {
             return Err(format!(
                 "the transcription model is not installed; download {}",
                 self.transcription_model.id

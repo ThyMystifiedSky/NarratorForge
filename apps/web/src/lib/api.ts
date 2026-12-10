@@ -545,6 +545,44 @@ export interface RuntimeSettings {
   llm_url: string;
   llm_model: string;
   llm_allow_remote: boolean;
+  /** "auto", "local" or a GPU node's name. */
+  gpu_target: string;
+}
+
+export interface GpuState {
+  name: string;
+  total_mib: number;
+  free_mib: number;
+}
+
+/** Whether a GPU node can run one kind of worker. */
+export interface Readiness {
+  kind: string;
+  problem: string | null;
+}
+
+export interface GpuNodeRecord {
+  id: string;
+  name: string;
+  created_at: number;
+  last_seen_at: number | null;
+}
+
+export interface GpuNode extends GpuNodeRecord {
+  connected: boolean;
+  version: string | null;
+  gpu: GpuState | null;
+  workers: Readiness[];
+  connected_at: number | null;
+  /** Workers it is running for this server now. */
+  sessions: number;
+}
+
+export interface GpuNodes {
+  nodes: GpuNode[];
+  /** The node GPU work goes to; null when it runs on this server. */
+  using: string | null;
+  version: string;
 }
 
 export interface ListeningCandidate { run: string; step: number; style: string; reference: string }
@@ -667,6 +705,9 @@ export const api = {
   generations: () =>
     request<{ generations: Generation[] }>("/generations?limit=25").then((r) => r.generations),
   audioUrl: (id: string) => `/api/generations/${id}/audio`,
+  nodes: () => request<GpuNodes>("/nodes"),
+  addNode: (name: string) => post<{ node: GpuNodeRecord; token: string }>("/nodes", { name }),
+  removeNode: (id: string) => request<{ ok: boolean }>(`/nodes/${id}`, { method: "DELETE" }),
   settings: () => request<RuntimeSettings>("/settings"),
   saveSettings: (settings: RuntimeSettings) =>
     request<RuntimeSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),

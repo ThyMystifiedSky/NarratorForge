@@ -11,6 +11,7 @@ mod handlers;
 mod library;
 mod listening;
 pub mod narrators;
+pub mod nodes;
 mod production;
 pub mod review;
 mod security;

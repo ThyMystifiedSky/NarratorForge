@@ -292,7 +292,7 @@ impl JobHandler for RecordingTranscribe {
             .await;
         let model_dir = self
             .models
-            .ensure_verified(self.model, &context.cancel, |_, _| {})
+            .worker_dir(self.model, &context.cancel, |_, _| {})
             .await
             .map_err(|e| match e {
                 ModelError::Cancelled => JobError::Cancelled,

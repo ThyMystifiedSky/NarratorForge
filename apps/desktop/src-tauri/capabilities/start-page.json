@@ -1,7 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "start-page",
-  "description": "The bundled start page: choosing this computer or a server, and startup status.",
-  "windows": ["main"],
-  "permissions": ["core:default", "allow-status", "allow-connect", "allow-use-this-computer"]
+  "description": "The bundled start page and chooser: this computer or a server, lending this GPU, and startup status.",
+  "windows": ["main", "chooser"],
+  "permissions": [
+    "core:default",
+    "allow-status",
+    "allow-connect",
+    "allow-use-this-computer",
+    "allow-lending",
+    "allow-lend",
+    "allow-stop-lending"
+  ]
 }

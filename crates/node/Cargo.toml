@@ -1,0 +1,31 @@
+[package]
+name = "nf-node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nf-hardware.workspace = true
+nf-models.workspace = true
+nf-providers.workspace = true
+nf-workers.workspace = true
+anyhow.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+nf-core.workspace = true
+nf-server.workspace = true
+tempfile.workspace = true

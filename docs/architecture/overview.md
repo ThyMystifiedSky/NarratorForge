@@ -28,6 +28,7 @@
 | `crates/scheduler` | Durable job dispatch, GPU slot, VRAM gating |
 | `crates/providers` | Provider traits and the VoxCPM2 native provider |
 | `crates/server` | `App` (the application core), job handlers, API, security |
+| `crates/node` | GPU node: lends this computer's GPU to a server elsewhere |
 | `crates/cli` | `narratorforge` binary |
 | `apps/web` | React UI |
 | `apps/desktop` | Tauri 2 desktop shell (`nf-desktop`) |
@@ -54,6 +55,16 @@ use them:
 
 The shell adds a window, a notification-area icon, notifications and a native folder dialog,
 and no application logic ([ADR 0008](../decisions/0008-desktop-shell-and-gpu-nodes.md)).
+
+## GPU nodes
+
+A server without a suitable GPU, such as one in a Docker container, can run its model
+workers on another computer. That computer runs `narratorforge node` or the desktop app's
+**Lend this GPU**, which dials the server (`crates/node`). Providers start workers through a
+`Launcher` (`crates/workers/src/launch.rs`); the server's launcher (`crates/server/src/nodes.rs`)
+starts them here or opens a session on the node, and relays the worker protocol
+([GPU nodes](../../contracts/worker-protocol.md#gpu-nodes)). Job handlers do not know
+where their worker runs.
 
 ## Data directory
 

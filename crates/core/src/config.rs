@@ -217,6 +217,10 @@ fn find_dir(relative: &str) -> PathBuf {
     found.unwrap_or_else(|| exe.parent().unwrap_or(Path::new("")).join(relative))
 }
 
+/// `RuntimeSettings::gpu_target` values that are not node names.
+pub const GPU_AUTO: &str = "auto";
+pub const GPU_LOCAL: &str = "local";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RuntimeSettings {
@@ -236,6 +240,9 @@ pub struct RuntimeSettings {
     pub llm_model: String,
     /// Permits sending book text to a server that is not this computer.
     pub llm_allow_remote: bool,
+    /// Where GPU work runs: `auto` (a connected GPU node if there is one, otherwise here),
+    /// `local`, or a GPU node's name.
+    pub gpu_target: String,
 }
 
 impl Default for RuntimeSettings {
@@ -250,6 +257,7 @@ impl Default for RuntimeSettings {
             llm_url: DEFAULT_LLM_URL.into(),
             llm_model: String::new(),
             llm_allow_remote: false,
+            gpu_target: GPU_AUTO.into(),
         }
     }
 }
@@ -275,6 +283,9 @@ impl RuntimeSettings {
         }
         if self.llm_url.len() > 500 || self.llm_model.len() > 200 {
             return Err("the language model address or name is too long".into());
+        }
+        if self.gpu_target.trim().is_empty() || self.gpu_target.len() > 100 {
+            return Err("gpu_target must be auto, local or a GPU node's name".into());
         }
         if !(self.llm_url.starts_with("http://") || self.llm_url.starts_with("https://")) {
             return Err("llm_url must start with http:// or https://".into());

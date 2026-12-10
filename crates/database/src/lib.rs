@@ -7,6 +7,7 @@ mod jobs;
 mod library;
 mod listening;
 mod narrators;
+mod nodes;
 mod productions;
 mod settings;
 mod training;
@@ -25,6 +26,7 @@ pub use library::{
     BookChapter, LibraryBook, LibraryStats, Recording, RecordingChapter, RecordingFile,
 };
 pub use narrators::{Consent, Narrator, NewConsent};
+pub use nodes::GpuNode;
 pub use productions::{Production, Segment, SegmentCounts};
 pub use training::{TrainingMetric, TrainingRun};
 

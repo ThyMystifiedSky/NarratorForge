@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lend"
+description = "Enables the lend command without any pre-configured scope."
+commands.allow = ["lend"]
+
+[[permission]]
+identifier = "deny-lend"
+description = "Denies the lend command without any pre-configured scope."
+commands.deny = ["lend"]

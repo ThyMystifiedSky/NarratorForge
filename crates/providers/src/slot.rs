@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use nf_workers::{Update, WorkerError, WorkerProcess, WorkerSpec};
+use nf_workers::{Launcher, Update, Worker, WorkerError, WorkerSpec};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::ProviderError;
 
 struct Loaded {
-    worker: WorkerProcess,
+    worker: Box<dyn Worker>,
     /// The parameters it was loaded with; different parameters mean a reload.
     key: Value,
     report: Value,
@@ -76,6 +76,7 @@ impl WorkerSlot {
     pub async fn call<L: DeserializeOwned, R: DeserializeOwned>(
         &self,
         spec: &WorkerSpec,
+        launcher: &dyn Launcher,
         call: Call<'_>,
     ) -> Result<Reply<L, R>, ProviderError> {
         let mut slot = self.slot.lock().await;
@@ -91,7 +92,7 @@ impl WorkerSlot {
             Some(loaded) => loaded,
             None => {
                 // If loading fails, dropping the worker kills its process tree.
-                let mut worker = WorkerProcess::spawn(spec).await?;
+                let mut worker = launcher.launch(spec).await?;
                 let report = worker
                     .request(
                         "load",

@@ -30,7 +30,8 @@ ebook into a chaptered audiobook. Whether a trained voice or a produced book sou
 | Series, a shared cast and dialogue attribution | Checked on a short public-domain excerpt ([details](docs/architecture/characters.md)) |
 | Narrator profiles with recorded consent | Tested with test data |
 | Desktop app (Tauri 2) | Runs on Windows: its own server, an existing one, or a remote one |
-| Docker, GPU nodes | **Not built** |
+| GPU nodes: a server uses another computer's GPU, and the desktop app can lend its GPU | Tested with server and node on one Windows computer over TCP, including real speech |
+| Docker image for a headless server (Unraid) | Written, never built |
 
 Details and caveats: [known limitations](docs/development/limitations.md).
 

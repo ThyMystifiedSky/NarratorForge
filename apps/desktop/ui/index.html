@@ -25,6 +25,26 @@
         </form>
         <p id="error" class="error" role="alert"></p>
       </section>
+      <section id="lending" hidden>
+        <h2>Lend this GPU to a server</h2>
+        <p class="hint">
+          A NarratorForge server elsewhere, such as on an Unraid box, can run its voice work on
+          this computer's graphics card. On the server, open Settings, add this computer under
+          GPU nodes, and paste its address and the token it shows here.
+        </p>
+        <form id="lend">
+          <label for="hub">Server address</label>
+          <input id="hub" placeholder="tower.local:7878" autocomplete="off" spellcheck="false" />
+          <label for="token">Node token</label>
+          <div class="row">
+            <input id="token" type="password" autocomplete="off" spellcheck="false" />
+            <button type="submit">Lend</button>
+          </div>
+        </form>
+        <p id="lend-status" class="hint" role="status"></p>
+        <button type="button" id="stop-lending" class="quiet" hidden>Stop lending</button>
+        <p id="lend-error" class="error" role="alert"></p>
+      </section>
     </main>
   </body>
 </html>

@@ -245,7 +245,7 @@ impl SpeechSynthesis {
             let report = throttled(&sender, "verifying");
             let found = self
                 .models
-                .ensure_verified(self.transcription_model, &context.cancel, report)
+                .worker_dir(self.transcription_model, &context.cancel, report)
                 .await;
             sender.finish().await;
             match found {
@@ -336,7 +336,7 @@ impl SpeechSynthesis {
     ) -> Result<Option<String>, JobError> {
         let checker = match self
             .models
-            .ensure_verified(self.transcription_model, &context.cancel, |_, _| {})
+            .worker_dir(self.transcription_model, &context.cancel, |_, _| {})
             .await
         {
             Ok(dir) => dir,
@@ -422,7 +422,7 @@ impl JobHandler for SpeechSynthesis {
         let report = throttled(&sender, "verifying");
         let model_dir = self
             .models
-            .ensure_verified(self.model, &context.cancel, report)
+            .worker_dir(self.model, &context.cancel, report)
             .await;
         sender.finish().await;
         let model_dir = model_dir.map_err(model_error)?;

@@ -53,6 +53,16 @@ enum Command {
         #[arg(long)]
         open: bool,
     },
+    /// Lend this computer's GPU to a NarratorForge server elsewhere. Add the node in the
+    /// server's Settings first and set NARRATORFORGE_NODE_TOKEN to the token it shows.
+    Node {
+        /// The server's address, such as http://tower.local:7878.
+        #[arg(long, env = "NARRATORFORGE_HUB")]
+        hub: String,
+        /// How this computer introduces itself in the server's log.
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// Report GPU, tools, storage, model and worker status. Changes nothing.
     Doctor,
     /// Manage pinned models.
@@ -234,6 +244,7 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Command::Serve { bind, open } => serve(AppConfig::load(overrides(bind))?, open).await,
+        Command::Node { hub, name } => node(AppConfig::load(overrides(None))?, hub, name).await,
         Command::Doctor => doctor(AppConfig::load(overrides(None))?).await,
         Command::Models(command) => models(AppConfig::load(overrides(None))?, command).await,
         Command::Import(command) => import(AppConfig::load(overrides(None))?, command).await,
@@ -537,6 +548,51 @@ async fn library(config: AppConfig, command: LibraryCommand) -> anyhow::Result<(
 }
 
 /// Submits one job, follows it, and prints its result.
+async fn node(config: AppConfig, hub: String, name: Option<String>) -> anyhow::Result<()> {
+    // Environment only: command lines are visible to other processes.
+    let token = std::env::var("NARRATORFORGE_NODE_TOKEN").context(
+        "set NARRATORFORGE_NODE_TOKEN to the token the server showed when this node was added",
+    )?;
+    let name = name
+        .or_else(|| std::env::var("COMPUTERNAME").ok())
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .unwrap_or_else(|| "GPU node".into());
+    let options = nf_node::NodeOptions {
+        hub,
+        token,
+        name,
+        workers_dir: config.workers_dir.clone(),
+        models_dir: config.models_dir.clone(),
+        hf_hub_dir: nf_models::default_hf_hub_dir(),
+        work_dir: config.data_dir.join("node"),
+        command: None,
+        model_dir: None,
+        ignore_gpu: false,
+    };
+    let stop = tokio_util::sync::CancellationToken::new();
+    let stopping = stop.clone();
+    tokio::spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        stopping.cancel();
+    });
+    let (sender, mut status) = tokio::sync::watch::channel(nf_node::NodeStatus::Connecting);
+    tokio::spawn(async move {
+        while status.changed().await.is_ok() {
+            let now = status.borrow_and_update().clone();
+            match now {
+                nf_node::NodeStatus::Connected { name } => {
+                    eprintln!("Lending this GPU to the server as {name}. Ctrl+C stops.");
+                }
+                nf_node::NodeStatus::Retrying { error } => {
+                    eprintln!("Not connected ({error}); trying again.");
+                }
+                _ => {}
+            }
+        }
+    });
+    nf_node::run(options, stop, sender).await
+}
+
 async fn run_job<F, Fut>(config: AppConfig, submit: F) -> anyhow::Result<()>
 where
     F: FnOnce(Arc<App>) -> Fut,

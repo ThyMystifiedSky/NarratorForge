@@ -486,7 +486,7 @@ impl JobHandler for ProductionRender {
         let model_dir = self
             .speech
             .models
-            .ensure_verified(self.speech.model, &context.cancel, |_, _| {})
+            .worker_dir(self.speech.model, &context.cancel, |_, _| {})
             .await
             .map_err(model_error)?;
         let folder = production_dir(&self.productions_dir, id).join("segments");

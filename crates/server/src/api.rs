@@ -29,6 +29,7 @@ use crate::app::{App, SpeechInput};
 use crate::datasets::BuildParams;
 use crate::error::ApiError;
 use crate::library::{self, ImportParams};
+use crate::nodes;
 use crate::production;
 use crate::security::{Guard, check_origin, create_session, require_auth};
 
@@ -191,11 +192,29 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/library/books/{id}/analyze", post(analyze_book))
         .route("/library/books/{id}/quotes", get(list_quotes))
         .route("/quotes/{id}", patch(correct_quote))
+        .route("/nodes", get(nodes::list).post(nodes::create))
+        .route("/nodes/{id}", delete(nodes::delete))
         .route_layer(from_fn_with_state(guard.clone(), require_auth))
+        .with_state(app.clone());
+
+    // GPU nodes authenticate with their own tokens, and their uploads may be large.
+    let node = Router::new()
+        .route("/connect", get(nodes::connect))
+        .route("/files/{sha256}", get(nodes::fetch_file))
+        .route(
+            "/sessions/{session}/outputs/{param}",
+            put(nodes::upload_output),
+        )
+        .route(
+            "/sessions/{session}/outputs/{param}/{*relative}",
+            put(nodes::upload_output_in),
+        )
+        .layer(DefaultBodyLimit::disable())
         .with_state(app.clone());
 
     let api = Router::new()
         .route("/health", get(health))
+        .nest("/node", node)
         .route("/session", post(create_session).with_state(guard.clone()))
         .merge(protected)
         .fallback(|| async { ApiError::not_found() });
@@ -399,6 +418,7 @@ async fn put_settings(
         ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", message)
     })?;
     app.db.save_runtime_settings(&settings).await?;
+    app.nodes.set_target(&settings.gpu_target);
     Ok(Json(settings))
 }
 

@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 ## [Unreleased]
 
 ### Added
+- GPU nodes: a NarratorForge server without a suitable GPU, such as one on an Unraid box, can
+  run speech, transcription and voice training on another computer's GPU. Add the computer
+  on the Hardware page, then run `narratorforge node --hub <address>` there, or choose
+  **Lend this GPU** in its desktop app. The node connects to the server, fetches what it
+  needs by content hash, and sends results and training checkpoints back. Settings choose
+  where GPU work runs: a connected node, this computer, or one named node.
+- Dockerfile and compose file for a headless server, not yet built.
 - Desktop app (`Start NarratorForge Desktop.cmd`): NarratorForge in its own window, running
   inside it, showing the one already running, or showing a server elsewhere. Work keeps
   going in the notification area when the window closes. It has notifications for finished

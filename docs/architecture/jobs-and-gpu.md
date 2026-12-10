@@ -61,6 +61,20 @@ across restarts.
 - After out-of-memory the worker is discarded and the job retried once. Precision and
   quantization are never changed.
 
+## GPU nodes
+
+GPU work can run on another computer that connects as a GPU node
+([ADR 0008](../decisions/0008-desktop-shell-and-gpu-nodes.md)). The `gpu_target` setting
+chooses: `auto` uses the connected node with the most free memory and otherwise this
+computer, `local` always uses this computer, and a node's name uses only that node. While
+GPU work goes to a node, the VRAM check reads that node's free memory, reported every five
+seconds, and models are referenced by id so that the node loads its own verified copy. If
+the chosen node is not connected, GPU jobs fail with that reason instead of waiting.
+
+Still one GPU job at a time, wherever it runs. A node that disconnects fails the request in
+progress. Training checkpoints reach the server every minute, and when a run stops, so a
+resumed run starts from the last one that arrived.
+
 ## Limits
 
 The VRAM check is a snapshot: another application can allocate right after it. Utilization is

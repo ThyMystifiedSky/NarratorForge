@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { GpuCard } from "@/components/gpu-card";
+import { GpuNodes } from "@/components/gpu-nodes";
 import { Card, ErrorNote, Loading, Meter, PageHeader } from "@/components/ui/layout";
 import { api } from "@/lib/api";
 import { formatMib } from "@/lib/utils";
@@ -12,7 +13,7 @@ export default function HardwarePage() {
 
   return (
     <>
-      <PageHeader title="Hardware" description="Live readings from this machine." />
+      <PageHeader title="Hardware" description="Live readings from this machine, and the computers that lend it their GPU." />
       <ErrorNote error={system.error} />
       <div className="grid gap-4 xl:grid-cols-2">
         <GpuCard />
@@ -49,6 +50,9 @@ export default function HardwarePage() {
             </div>
           )}
         </Card>
+        <div className="xl:col-span-2">
+          <GpuNodes />
+        </div>
         <Card title="Tools" className="xl:col-span-2">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">

@@ -124,7 +124,25 @@ a profile with consent in force.
 | `GET /library/books/{id}/quotes` | `chapter`, `unknown`, `offset`, `limit`; with text around each |
 | `PATCH /quotes/{id}` | `{character_id}`, null for unknown |
 
-Settings gained `llm_url`, `llm_model` and `llm_allow_remote`.
+Settings gained `llm_url`, `llm_model` and `llm_allow_remote`, then `gpu_target`: `auto` (a
+connected GPU node, otherwise this computer), `local`, or a GPU node's name.
+
+## GPU nodes
+
+| Route | Purpose |
+|---|---|
+| `GET /nodes` | `{nodes, using, version}`: each node with `connected`, `version`, `gpu` (`name`, `total_mib`, `free_mib`), `workers` (`kind`, `problem`), `sessions` and `last_seen_at`; `using` names the node GPU work goes to, or is null |
+| `POST /nodes` `{name}` | Add a computer (201): `{node, token}`. The token is shown only here; 422 if the name is taken, ignoring case |
+| `DELETE /nodes/{id}` | Forget it and close its link; its token stops working |
+
+A node itself uses these, with `Authorization: Bearer <node token>` instead of the API token
+([protocol](../../contracts/worker-protocol.md#gpu-nodes)):
+
+| Route | Purpose |
+|---|---|
+| `GET /node/connect` | WebSocket link |
+| `GET /node/files/{sha256}` | An input file offered to one of its requests |
+| `PUT /node/sessions/{session}/outputs/{param}[/{relative}]` | An output file of its current request; no size limit |
 
 ## Events
 

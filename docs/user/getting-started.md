@@ -96,6 +96,35 @@ programs.
 Set `NARRATORFORGE_API_TOKEN` (24+ characters) and `--bind 0.0.0.0:7878`. There is no TLS, so
 use this only on a network you trust or behind a TLS reverse proxy.
 
+## Using another computer's GPU
+
+NarratorForge can keep the library on one computer and do the voice work on another
+computer's graphics card. For example, a server on an Unraid box can use the gaming PC.
+The computer with the graphics card is called a **GPU node**.
+
+1. On the server, open **Hardware**. Under **GPU nodes**, type a name for the computer,
+   such as Gaming PC, and choose **Add**. Copy the token it shows. It is shown only once.
+2. On the gaming PC, which needs NarratorForge set up with its models downloaded:
+   - **Desktop app:** open the notification-area icon's menu and choose **Choose where it runs
+     or lend this GPU**. Under **Lend this GPU to a server**, enter the server's address
+     (such as `tower.local:7878`) and paste the token.
+   - **Or a terminal:** set `NARRATORFORGE_NODE_TOKEN` to the token and run
+     `narratorforge node --hub http://tower.local:7878`.
+3. The node shows as connected on the server's Hardware page, with its GPU and free memory.
+   Speech, transcription and training now run there. **Settings → Where GPU work runs**
+   can keep work on the server instead, or use only one named node.
+
+The gaming PC connects to the server, so it needs no open port. Both must run the same
+NarratorForge version. Recordings, datasets and voices are copied to the node the first time
+they are needed. Generated audio and training checkpoints come back to the server. A game
+using the graphics card's memory makes jobs wait, as it does on one computer. Removing the
+node on the Hardware page stops its token from working.
+
+Without TLS the traffic, including the token, can be read on your network. Use this on a
+home network you trust, or put the server behind an HTTPS proxy and use `https://`.
+
+To run the server itself in Docker, for example on Unraid, see [Unraid](unraid.md).
+
 ## The desktop window
 
 - Closing the window while work is queued or running keeps the work going. Bring the
@@ -103,6 +132,8 @@ use this only on a network you trust or behind a TLS reverse proxy.
 - **Quit** on that icon stops NarratorForge, and asks first if anything is running.
   Generation and training can be resumed later from where they stopped.
 - **Add folder** in the library opens the system's folder dialog.
+- While the desktop app lends its GPU to a server, closing the window keeps it lending from
+  the notification area. **Stop lending** is in the same chooser window.
 - Notifications tell you when generation, an export, training, a dataset or a
   transcription finishes or fails.
 - The desktop app reads the same `NARRATORFORGE_*` variables as `narratorforge serve`. Its

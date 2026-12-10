@@ -9,7 +9,7 @@ pub mod speech;
 pub mod training;
 pub mod verify;
 
-pub use config::{AppConfig, ConfigError, ConfigOverrides, RuntimeSettings};
+pub use config::{AppConfig, ConfigError, ConfigOverrides, GPU_AUTO, GPU_LOCAL, RuntimeSettings};
 pub use events::{Event, EventBus};
 pub use job::{Job, JobId, JobKind, JobStatus, ResourceRequirements};
 

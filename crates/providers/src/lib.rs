@@ -2,6 +2,7 @@
 //! `WhisperWorker` transcribes. `planned` holds the contracts for later pipeline stages.
 
 mod llm;
+pub mod local;
 pub mod planned;
 mod slot;
 mod train;

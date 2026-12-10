@@ -1,0 +1,13 @@
+{"from":"node","message":{"type":"hello","name":"Gaming PC","version":"0.1.0","link_version":1,"gpu":{"name":"Example GPU","total_mib":32607,"free_mib":28000},"workers":[{"kind":"voxcpm2-native","problem":null},{"kind":"voxcpm2-nanovllm","problem":"the Nano-vLLM environment is not installed"}]}}
+{"from":"node","message":{"type":"status","gpu":null}}
+{"from":"node","message":{"type":"opened","session":"0190aaaa-0000-7000-8000-000000000010"}}
+{"from":"node","message":{"type":"update","session":"0190aaaa-0000-7000-8000-000000000010","update":{"kind":"progress","fraction":0.5,"message":"generating speech"}}}
+{"from":"node","message":{"type":"update","session":"0190aaaa-0000-7000-8000-000000000010","update":{"kind":"metric","name":"train/loss/diff","value":1.1,"step":0}}}
+{"from":"node","message":{"type":"result","session":"0190aaaa-0000-7000-8000-000000000010","data":{"checkpoint":"nf-path:output_dir/checkpoints"}}}
+{"from":"node","message":{"type":"error","session":"0190aaaa-0000-7000-8000-000000000010","error":{"code":"cancelled","message":"cancelled","retryable":false}}}
+{"from":"node","message":{"type":"closed","session":"0190aaaa-0000-7000-8000-000000000010","reason":"the worker exited"}}
+{"from":"hub","message":{"type":"welcome","node_id":"0190aaaa-0000-7000-8000-000000000001","name":"Gaming PC"}}
+{"from":"hub","message":{"type":"open","session":"0190aaaa-0000-7000-8000-000000000010","kind":"voxcpm2-native","request_timeout_secs":900,"heartbeat_timeout_secs":180}}
+{"from":"hub","message":{"type":"request","session":"0190aaaa-0000-7000-8000-000000000010","method":"synthesize","params":{"text":"Hi","reference_path":"take.wav","output_path":"clip.wav"},"job_id":"0190aaaa-0000-7000-8000-000000000002","inputs":[{"param":"reference_path","relative":null,"sha256":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824","size":5}]}}
+{"from":"hub","message":{"type":"cancel","session":"0190aaaa-0000-7000-8000-000000000010"}}
+{"from":"hub","message":{"type":"close","session":"0190aaaa-0000-7000-8000-000000000010"}}

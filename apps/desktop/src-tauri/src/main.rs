@@ -2,7 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! NarratorForge desktop: one window onto NarratorForge, either running inside this process
 //! or on a server elsewhere. The application itself is `nf_server`, unchanged; this shell
-//! adds a window, a notification-area icon, native folder picking and notifications.
+//! adds a window, a notification-area icon, native folder picking and notifications. It can
+//! also lend this computer's GPU to a server elsewhere, as a GPU node (`nf_node`).
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use nf_core::{AppConfig, ConfigOverrides, Event, Job, JobKind, JobStatus};
+use nf_node::{NodeOptions, NodeStatus};
 use nf_server::App;
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
@@ -19,7 +21,8 @@ use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilde
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_window_state::{StateFlags, WindowExt};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
+use tokio_util::sync::CancellationToken;
 
 const MAIN: &str = "main";
 const CHOOSER: &str = "chooser";
@@ -29,6 +32,29 @@ const CHOOSER: &str = "chooser";
 struct Settings {
     /// The server to open; `None` runs NarratorForge on this computer.
     server: Option<String>,
+    /// A server this computer lends its GPU to.
+    #[serde(default)]
+    lend: Option<Lending>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Lending {
+    hub: String,
+    /// The node token the server showed when this computer was added.
+    token: String,
+}
+
+/// This computer working as a GPU node.
+struct Lender {
+    hub: String,
+    stop: CancellationToken,
+    status: watch::Receiver<NodeStatus>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct LendingView {
+    hub: String,
+    status: NodeStatus,
 }
 
 /// What the start page shows while the window has nothing else to show.
@@ -60,6 +86,7 @@ struct Shell {
     /// Set once the embedded server has shut down, so the process may end.
     stopped: AtomicBool,
     told_about_tray: AtomicBool,
+    lender: Mutex<Option<Lender>>,
 }
 
 impl Shell {
@@ -73,6 +100,64 @@ impl Shell {
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .map(|e| e.app.clone())
+    }
+
+    fn lending(&self) -> bool {
+        self.lender
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Starts lending this GPU, replacing any earlier link.
+    fn lend(&self, lending: &Lending) -> Result<(), String> {
+        let config = AppConfig::load(overrides()?).map_err(|e| e.to_string())?;
+        let options = NodeOptions {
+            hub: lending.hub.clone(),
+            token: lending.token.clone(),
+            name: std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_| "NarratorForge desktop".into()),
+            workers_dir: config.workers_dir.clone(),
+            models_dir: config.models_dir.clone(),
+            hf_hub_dir: nf_models::default_hf_hub_dir(),
+            work_dir: config.data_dir.join("node"),
+            command: None,
+            model_dir: None,
+            ignore_gpu: false,
+        };
+        let stop = CancellationToken::new();
+        let (sender, status) = watch::channel(NodeStatus::Connecting);
+        let running = stop.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = nf_node::run(options, running, sender).await {
+                tracing::warn!(%error, "stopped lending this GPU");
+            }
+        });
+        let previous = self
+            .lender
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(Lender {
+                hub: lending.hub.clone(),
+                stop,
+                status,
+            });
+        if let Some(previous) = previous {
+            previous.stop.cancel();
+        }
+        Ok(())
+    }
+
+    fn stop_lending(&self) {
+        let lender = self
+            .lender
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(lender) = lender {
+            lender.stop.cancel();
+        }
     }
 
     /// Stops the embedded server the way Ctrl+C stops `narratorforge serve`: running work is
@@ -318,7 +403,7 @@ fn open_chooser(handle: &AppHandle) {
     let built =
         WebviewWindowBuilder::new(handle, CHOOSER, WebviewUrl::App("index.html?choose".into()))
             .title("Choose where NarratorForge runs")
-            .inner_size(520.0, 460.0)
+            .inner_size(540.0, 760.0)
             .resizable(false)
             .build();
     if let Err(error) = built {
@@ -354,7 +439,9 @@ fn quit(handle: &AppHandle) {
 
 /// Saves the choice and starts again with it, after stopping NarratorForge cleanly.
 async fn switch(handle: AppHandle, server: Option<String>) -> Result<(), String> {
-    save_settings(&handle, &Settings { server })?;
+    let mut settings = load_settings(&handle);
+    settings.server = server;
+    save_settings(&handle, &settings)?;
     handle.state::<Shell>().stop_embedded().await;
     handle.restart();
 }
@@ -382,6 +469,43 @@ async fn connect(handle: AppHandle, server: String) -> Result<(), String> {
 #[tauri::command]
 async fn use_this_computer(handle: AppHandle) -> Result<(), String> {
     switch(handle, None).await
+}
+
+#[tauri::command]
+fn lending(shell: State<'_, Shell>) -> Option<LendingView> {
+    let lender = shell.lender.lock().unwrap_or_else(PoisonError::into_inner);
+    lender.as_ref().map(|l| LendingView {
+        hub: l.hub.clone(),
+        status: l.status.borrow().clone(),
+    })
+}
+
+#[tauri::command]
+async fn lend(handle: AppHandle, hub: String, token: String) -> Result<(), String> {
+    let hub = server_address(&hub)?;
+    let token = token.trim().to_string();
+    if !token.starts_with("nfn_") {
+        return Err(
+            "paste the node token the server showed when you added this computer under GPU nodes"
+                .into(),
+        );
+    }
+    if !answers(&hub).await {
+        return Err(format!("NarratorForge did not answer at {hub}."));
+    }
+    let lending = Lending { hub, token };
+    handle.state::<Shell>().lend(&lending)?;
+    let mut settings = load_settings(&handle);
+    settings.lend = Some(lending);
+    save_settings(&handle, &settings)
+}
+
+#[tauri::command]
+fn stop_lending(handle: AppHandle) -> Result<(), String> {
+    handle.state::<Shell>().stop_lending();
+    let mut settings = load_settings(&handle);
+    settings.lend = None;
+    save_settings(&handle, &settings)
 }
 
 /// A native folder dialog, for adding library folders on this computer.
@@ -416,7 +540,13 @@ fn start_logging(handle: &AppHandle) {
 
 fn tray(app: &tauri::App) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open NarratorForge", true, None::<&str>)?;
-    let choose = MenuItem::with_id(app, "choose", "Choose where it runs…", true, None::<&str>)?;
+    let choose = MenuItem::with_id(
+        app,
+        "choose",
+        "Choose where it runs or lend this GPU…",
+        true,
+        None::<&str>,
+    )?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &choose, &separator, &quit_item])?;
@@ -460,16 +590,26 @@ fn main() {
             embedded: Mutex::new(None),
             stopped: AtomicBool::new(false),
             told_about_tray: AtomicBool::new(false),
+            lender: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             status,
             connect,
             use_this_computer,
-            pick_folder
+            pick_folder,
+            lending,
+            lend,
+            stop_lending
         ])
         .setup(|app| {
             start_logging(app.handle());
             tray(app)?;
+            if let Some(lending) = load_settings(app.handle()).lend {
+                let shell = app.state::<Shell>();
+                if let Err(error) = shell.lend(&lending) {
+                    tracing::warn!(%error, "could not resume lending this GPU");
+                }
+            }
             let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
                 .title("NarratorForge")
                 .inner_size(1280.0, 860.0)
@@ -486,8 +626,9 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let handle = window.app_handle();
                 let shell = handle.state::<Shell>();
-                // Work in progress keeps going; the window comes back from the tray icon.
-                if busy(&shell) > 0 {
+                // Work in progress, and lending, keep going; the window comes back from the
+                // tray icon.
+                if shell.lending() || busy(&shell) > 0 {
                     api.prevent_close();
                     let _ = window.hide();
                     if !shell.told_about_tray.swap(true, Ordering::SeqCst) {

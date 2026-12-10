@@ -86,7 +86,93 @@ While running it sends `progress` and one `metric` per value, named `train/<name
 `val/<name>` with its `step`. A script whose SHA-256 differs from `trainer_sha256` is refused.
 Cancelling kills the trainer; resuming is running `train` again with the same `output_dir`.
 
+## GPU nodes
+
+A GPU node is another computer that runs workers for a server, the **hub** (ADR 0008). The
+worker protocol above is unchanged: the node runs ordinary worker processes and relays their
+messages over one WebSocket. Rust types: `crates/workers/src/link.rs`. Examples, tested by
+Rust: `fixtures/link_v1.jsonl`. The hub side is `crates/server/src/nodes.rs`, the node side
+`crates/node`.
+
+**Connecting.** The node opens `GET /api/node/connect` on the hub's address (`ws://` or
+`wss://`), with `Authorization: Bearer <node token>`. It sends `hello` within 15 seconds; the
+hub answers `welcome` with the name the node was added under, or closes the link if the
+`link_version` differs. The hub drops a link that has said nothing for 60 seconds; the node
+sends `status` every 5 seconds and reconnects after failures, waiting 2 seconds at first and
+up to 60. A node whose token is refused (401) stops trying.
+
+Text frames, one JSON object each, tagged by `type`:
+
+| From | Type | Fields |
+|---|---|---|
+| node | `hello` | `name`, `version`, `link_version` (1), `gpu?`, `workers` |
+| node | `status` | `gpu?` |
+| node | `opened` | `session` |
+| node | `update` | `session`, `update` (a `progress`, `log` or `metric`, tagged by `kind`) |
+| node | `result` | `session`, `data` |
+| node | `error` | `session`, `error` (`code`, `message`, `retryable`) |
+| node | `closed` | `session`, `reason` |
+| hub | `welcome` | `node_id`, `name` |
+| hub | `open` | `session`, `kind`, `request_timeout_secs`, `heartbeat_timeout_secs` |
+| hub | `request` | `session`, `method`, `params`, `job_id?`, `inputs` |
+| hub | `cancel` | `session` |
+| hub | `close` | `session` |
+
+`gpu` is `{ name, total_mib, free_mib }`. `workers` lists, for each worker kind
+(`voxcpm2-native`, `voxcpm2-nanovllm`, `transcription`, `voxcpm-training`), a `problem` that
+stops it from running there, or `null`. A node of another NarratorForge version is shown but
+not used.
+
+**Sessions.** A session is one worker process on the node. `open` starts the worker of `kind`
+with the hub's time limits; the node answers `opened` once the worker is ready, or `closed`
+with the reason. Each `request` ends with exactly one `result` or `error`, after any number of
+`update`s. `cancel` cancels the request in progress; the hub waits 60 seconds for the node to
+report back. `close` stops the worker, which releases its GPU memory. `closed` from the node
+means the worker is gone. When the link drops, every session on it ends: requests in flight
+fail with `node_disconnected`, which is retryable.
+
+## Paths on GPU nodes
+
+A node never opens a path the hub sends. For each worker kind and method,
+`crates/workers/src/roles.rs` lists which parameters name files and what they are. Only the
+methods listed there may run on a node; anything else is refused with `invalid_request`.
+
+| Role | Hub sends | Node uses |
+|---|---|---|
+| Model | `nf-model:<id>` | its own verified copy of the pinned model |
+| Input file | the file name; the file is offered by hash | a fetched copy |
+| Input folder | the folder name; each file is offered by hash | a fetched copy of the folder |
+| Output file | the file name | a file in the session's folder, uploaded after the request |
+| Work folder | the folder name; its current files are offered | a folder kept for the session; changed files are uploaded every minute and at the end, even when the request fails or is cancelled |
+| Scratch | `null` | a folder of its own for that kind |
+| Trainer | `null` | its own copy of the training script |
+
+| Kind and method | Parameters |
+|---|---|
+| speech `load` | `model_dir` model, `lora_dir` input folder |
+| speech `synthesize` | `reference_path` input file, `output_path` output file |
+| transcription `load` | `model_dir` model |
+| transcription `transcribe` | `audio_path` input file |
+| training `train` | `trainer` trainer, `model_dir` model, `dataset_dir` input folder, `output_dir` work folder, `cache_dir` scratch |
+
+**Inputs.** Each request lists its `inputs`: `{ param, relative?, sha256, size }`, where
+`relative` places a file inside a folder with `/` separators. The node fetches files it does not
+have from `GET /api/node/files/{sha256}` into a cache named by hash, checks the hash and size,
+and links or copies them into place. The hub serves a file only to the node whose request
+offered it, and only while that request runs. Cached files unused for 14 days are removed when
+the node starts.
+
+**Outputs.** The node uploads with `PUT /api/node/sessions/{session}/outputs/{param}` for an
+output file, or `.../outputs/{param}/{relative}` for a file in a work folder, each segment
+percent-encoded. The hub accepts only the parameters of the session's current request, keeps
+`relative` inside the folder, and writes each file under a `.partial` name before renaming it.
+Outputs are uploaded before the node sends `result`, so the files are in place when the hub
+reads the result.
+
+**Results.** A path in a result is the node's own. The node replaces each one with
+`nf-path:<param>` followed by the rest of the path, and the hub turns that back into its own
+folder: a training result names the checkpoints folder on the hub.
+
 ## Not covered yet
 
-Remote workers will need an authenticated network transport. Streaming audio has no messages
-yet and will need a new protocol version or additive methods.
+Streaming audio has no messages yet and will need a new protocol version or additive methods.

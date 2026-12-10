@@ -58,3 +58,10 @@ button:disabled { opacity: 0.6; cursor: default; }
 #status, .hint { color: var(--muted-foreground); }
 .hint { font-size: 13px; margin: 6px 0 0; }
 .error { color: var(--danger); min-height: 1.5em; }
+button.quiet {
+  background: transparent;
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  margin-top: 8px;
+}
+#lending { border-top: 1px solid var(--border); margin-top: 24px; }

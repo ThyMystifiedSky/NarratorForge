@@ -4,6 +4,7 @@
 //! `tokenization_voxcpm2.py`); NarratorForge neither downloads nor executes it.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use futures_util::StreamExt;
@@ -153,10 +154,32 @@ pub struct ModelStatus {
     pub path: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone)]
+/// Answers whether a model's worker will run on another machine, with its own copy.
+pub type Elsewhere = Arc<dyn Fn(&ModelSpec) -> bool + Send + Sync>;
+
+/// What a worker on a GPU node is given instead of a folder on this computer. The worker
+/// protocol's file roles (`nf_workers::roles`) use the same prefix.
+pub const MODEL_REF_PREFIX: &str = "nf-model:";
+
+pub fn model_ref(spec: &ModelSpec) -> PathBuf {
+    PathBuf::from(format!("{MODEL_REF_PREFIX}{}", spec.id))
+}
+
+#[derive(Clone)]
 pub struct ModelStore {
     models_dir: PathBuf,
     hf_hub_dir: Option<PathBuf>,
+    elsewhere: Option<Elsewhere>,
+}
+
+impl std::fmt::Debug for ModelStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModelStore")
+            .field("models_dir", &self.models_dir)
+            .field("hf_hub_dir", &self.hf_hub_dir)
+            .field("elsewhere", &self.elsewhere.is_some())
+            .finish()
+    }
 }
 
 /// The Hugging Face hub cache this machine already uses, if any.
@@ -185,7 +208,33 @@ impl ModelStore {
         Self {
             models_dir,
             hf_hub_dir,
+            elsewhere: None,
         }
+    }
+
+    /// Lets [`Self::worker_dir`] hand out model references while GPU work runs elsewhere.
+    pub fn with_elsewhere(mut self, elsewhere: Elsewhere) -> Self {
+        self.elsewhere = Some(elsewhere);
+        self
+    }
+
+    /// Whether `spec`'s worker would run on a GPU node with its own copy.
+    pub fn runs_elsewhere(&self, spec: &ModelSpec) -> bool {
+        self.elsewhere.as_ref().is_some_and(|f| f(spec))
+    }
+
+    /// What to give a worker that loads `spec`: a verified folder here, or a reference that a
+    /// GPU node resolves to its own verified copy.
+    pub async fn worker_dir(
+        &self,
+        spec: &ModelSpec,
+        cancel: &CancellationToken,
+        progress: impl FnMut(f64, &str),
+    ) -> Result<PathBuf, ModelError> {
+        if self.runs_elsewhere(spec) {
+            return Ok(model_ref(spec));
+        }
+        self.ensure_verified(spec, cancel, progress).await
     }
 
     fn managed_dir(&self, spec: &ModelSpec) -> PathBuf {

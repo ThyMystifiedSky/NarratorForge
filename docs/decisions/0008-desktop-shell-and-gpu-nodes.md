@@ -2,7 +2,9 @@
 
 Supersedes [0006](0006-desktop-later.md), which deferred the desktop app.
 
-**Status.** The desktop shell is built. GPU nodes are designed here but **not built yet**.
+**Status.** Built. The desktop shell, and GPU nodes as described here: `narratorforge node`,
+the desktop app's **Lend this GPU**, and the server side. The Docker image for a headless hub
+is written but has not been built.
 
 **Context.** The owner wants three ways to run NarratorForge:
 

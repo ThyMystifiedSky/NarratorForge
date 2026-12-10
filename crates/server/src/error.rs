@@ -28,7 +28,7 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", "not found")
     }
 
-    fn internal(error: impl std::fmt::Display) -> Self {
+    pub(crate) fn internal(error: impl std::fmt::Display) -> Self {
         // Details go to the log, not to the client.
         tracing::error!(%error, "request failed");
         Self::new(

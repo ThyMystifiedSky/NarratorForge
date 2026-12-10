@@ -50,9 +50,74 @@ async function poll() {
   setTimeout(poll, 400);
 }
 
+// Lending this GPU, shown in the chooser window only.
+const lending = document.getElementById("lending");
+const lendStatus = document.getElementById("lend-status");
+const lendError = document.getElementById("lend-error");
+const stopLending = document.getElementById("stop-lending");
+
+function describe(view) {
+  if (!view) return "This computer is not lending its GPU.";
+  const now = view.status;
+  switch (now.state) {
+    case "connected":
+      return `Lending this GPU to ${view.hub}, which calls this computer ${now.name}.`;
+    case "connecting":
+      return `Connecting to ${view.hub}…`;
+    case "retrying":
+      return `Not connected to ${view.hub} (${now.error}). Trying again.`;
+    case "refused":
+      return `${view.hub} refused this computer: ${now.error}`;
+    default:
+      return "Stopped lending.";
+  }
+}
+
+async function showLending() {
+  try {
+    const view = await invoke("lending");
+    lendStatus.textContent = describe(view);
+    stopLending.hidden = !view;
+    if (view && !document.getElementById("hub").value) {
+      document.getElementById("hub").value = view.hub;
+    }
+  } catch (problem) {
+    lendError.textContent = String(problem);
+  }
+}
+
+document.getElementById("lend").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  lendError.textContent = "";
+  lendStatus.textContent = "Checking the server…";
+  try {
+    await invoke("lend", {
+      hub: document.getElementById("hub").value,
+      token: document.getElementById("token").value,
+    });
+    document.getElementById("token").value = "";
+  } catch (problem) {
+    lendError.textContent = String(problem);
+  }
+  showLending();
+});
+
+stopLending.addEventListener("click", async () => {
+  lendError.textContent = "";
+  try {
+    await invoke("stop_lending");
+  } catch (problem) {
+    lendError.textContent = String(problem);
+  }
+  showLending();
+});
+
 if (choosing) {
   status.textContent = "Choosing applies at once and restarts NarratorForge's window.";
   choices.hidden = false;
+  lending.hidden = false;
+  showLending();
+  setInterval(showLending, 2000);
 } else {
   poll();
 }

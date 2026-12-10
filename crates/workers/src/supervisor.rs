@@ -90,7 +90,8 @@ fn tail_suffix(tail: &str) -> String {
 }
 
 /// Non-final messages a request produces.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Update {
     Progress {
         fraction: f64,

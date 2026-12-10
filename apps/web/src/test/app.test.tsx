@@ -69,6 +69,7 @@ const responses: Record<string, unknown> = {
     },
   },
   "/api/models": { models: [model] },
+  "/api/nodes": { nodes: [], using: null, version: "0.1.0" },
   "/api/jobs?limit=100": { jobs: [] },
   "/api/library/roots": { roots: ["D:\\Audio"], removable: [], can_edit: true, config_file: "config.toml" },
   "/api/library/recordings": { recordings: [] },
@@ -638,6 +639,7 @@ describe("word check", () => {
       llm_url: "http://127.0.0.1:11434/v1",
       llm_model: "qwen",
       llm_allow_remote: false,
+      gpu_target: "auto",
     };
     const fetchMock = mockApi((url) =>
       url === "/api/settings" ? Response.json(settings) : undefined,
