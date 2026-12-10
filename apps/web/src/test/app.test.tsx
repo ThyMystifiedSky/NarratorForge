@@ -121,18 +121,18 @@ async function violations(container: Element) {
 }
 
 describe("application", () => {
-  it("shows real data and labels unbuilt features", async () => {
+  it("shows real data", async () => {
     mockApi();
     const { container } = renderAt("/");
     expect(await screen.findByText("Not installed")).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Narrators\s*soon/ })).toBeTruthy();
     expect(await violations(container)).toEqual([]);
   });
 
-  it("marks a planned page as not built", async () => {
+  it("has a page for every navigation entry", async () => {
     mockApi();
     renderAt("/narrators");
-    expect(await screen.findByText("Not built yet")).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Narrators" })).toBeTruthy();
+    expect(screen.queryByText(/soon/i)).toBeNull();
   });
 
   it("validates and submits a generation request", async () => {
@@ -497,6 +497,25 @@ describe("training", () => {
     included: 1,
     validation_secs: 0,
   };
+
+  it("will not start training a voice without its narrator's consent", async () => {
+    mockApi((url) => {
+      if (url === "/api/datasets") return Response.json({ datasets: [dataset] });
+      if (url === "/api/narrators") {
+        return Response.json({
+          narrators: [
+            { name: "a. reader", profile: null, consent: null, recordings: 1, recorded_secs: 1, datasets: 1, voices: 0, productions: 0 },
+          ],
+        });
+      }
+      return undefined;
+    });
+    renderAt("/training");
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "First" } });
+    const link = await screen.findByRole("link", { name: /Record it on the Narrators page/ });
+    expect(link.getAttribute("href")).toBe("/narrators?name=A.%20Reader");
+    expect((screen.getByRole("button", { name: "Start training" }) as HTMLButtonElement).disabled).toBe(true);
+  });
 
   it("asks before taking the GPU, then starts with the shown settings", async () => {
     const confirm = vi.fn(() => false);

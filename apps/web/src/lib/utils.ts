@@ -29,3 +29,9 @@ export function formatBytes(bytes: number): string {
 export function formatTime(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
+
+/** Compares narrator names the way the server does: ignoring ASCII case and outer spaces. */
+export function sameName(a: string, b: string): boolean {
+  const fold = (text: string) => text.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
+  return fold(a) === fold(b);
+}

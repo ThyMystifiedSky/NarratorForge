@@ -1,7 +1,7 @@
 # Known limitations
 
 ## Not built
-Narrator profiles, desktop app, Docker, Unraid, remote and
+Desktop app, Docker, Unraid, remote and
 multi-GPU workers.
 
 ## Characters
@@ -13,8 +13,13 @@ synthetic audio, one real audiobook with and without its ebook, and four chapter
 public-domain audiobook with its ebook. A few exported clips can be cut inside their first or
 last word. Recognizer echoes are removed from datasets but not from the check on
 generated speech, where they could cause a needless retake.
-Transcript-only text is unchecked by anything but the recognizer's own probabilities. A
-recording's narrator is a plain name, not yet a profile.
+Transcript-only text is unchecked by anything but the recognizer's own probabilities.
+
+## Narrators
+A profile gathers recordings, datasets and voices by the narrator's name, ignoring case, so
+a misspelled credit is a different narrator until the recording's credit is corrected.
+Profiles cannot be renamed, because training folders are named after the narrator. Consent
+gates training only; generating with a trained voice is not checked against it.
 
 ## Production
 See [production: not done](../architecture/production.md#not-done).

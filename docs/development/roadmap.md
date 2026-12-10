@@ -45,8 +45,8 @@ passages. That panel favoured it with a home advantage.
 5. Dialogue: compare a mixed dataset with the narration-only export at matched hours, and try
    clean references from the same character in another chapter.
 6. Choose the production engine by ear; add batched generation to Nano-vLLM.
-7. Alignment editor and quality review screens, narrator profiles with recorded consent, then
-   the desktop app and Docker.
+7. Use the quality review, alignment editor and narrator profiles on real books and
+   datasets, then the desktop app and Docker.
 
 ## Phase 0: environment, research, repository (§3, §25, §28, §29)
 
@@ -178,7 +178,8 @@ passages. That panel favoured it with a home advantage.
 - [ ] Emotion, scene, narrator or inner-monologue and performance analysis
 - [ ] Pronunciation suggestions and dictionary (Partial: the book's names are found and
       listed for respelling; nothing suggests a respelling)
-- [ ] Narrator profiles with recorded consent
+- [x] Narrator profiles with recorded consent (notes, consent history, linked recordings,
+      datasets, voices and productions; training refused without consent)
 - [ ] Character reference recordings and dialogue samples from the audiobooks
 - [ ] Accent, pacing and speaking-style profiles
 - [ ] Acoustic embeddings, prosody analysis, voice clustering
@@ -224,7 +225,7 @@ passages. That panel favoured it with a home advantage.
 - [x] Library, series, characters, datasets, training, models, production, jobs, hardware,
       settings, speech lab
 - [ ] Dashboard (Partial: no recent projects or training experiments)
-- [ ] Narrators page
+- [x] Narrators page
 - [x] Alignment editor with waveform and movable cuts (drag, nudge, snap to words, least
       confident first; tested with synthetic audio, not yet used on a real dataset)
 - [x] Quality review page (flagged passages worst first with marked differences, keyboard

@@ -1366,6 +1366,7 @@ impl App {
             .narrator
             .clone()
             .ok_or_else(|| invalid("this dataset has no narrator; build it again"))?;
+        self.require_consent(&narrator).await?;
         let exported = export_dir(&self.config.datasets_dir(), &dataset);
         if dataset.exported_at.is_none() || !exported.join("train.jsonl").is_file() {
             return Err(invalid("export the dataset first"));
@@ -1402,6 +1403,7 @@ impl App {
         if let Some(job) = self.unfinished_training(run_id).await? {
             return Ok(job);
         }
+        self.require_consent(&run.narrator).await?;
         let reached = self
             .training_checkpoints(&run)
             .first()

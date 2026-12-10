@@ -310,6 +310,56 @@ export interface TrainingRun {
   created_at: number;
 }
 
+export interface Narrator {
+  id: string;
+  name: string;
+  /** Voice, pace and style, in the owner's words. */
+  notes: string;
+  created_at: number;
+}
+
+/** One grant of consent to adapt a model to a narrator's voice. */
+export interface Consent {
+  id: string;
+  narrator_id: string;
+  granted_by: string;
+  /** YYYY-MM-DD, as the consent states it. */
+  granted_on: string;
+  scope: string;
+  evidence: string;
+  recorded_at: number;
+  withdrawn_at: number | null;
+}
+
+export type ConsentGrant = Pick<Consent, "granted_by" | "granted_on" | "scope" | "evidence">;
+
+export interface NarratorSummary {
+  name: string;
+  /** Null for a narrator the library names who has no profile yet. */
+  profile: Narrator | null;
+  consent: Consent | null;
+  recordings: number;
+  recorded_secs: number;
+  datasets: number;
+  voices: number;
+  productions: number;
+}
+
+export interface NarratorVoice extends TrainingRun {
+  latest_step: number | null;
+  series: { series_id: string; series: string; step: number }[];
+}
+
+export interface NarratorDetail {
+  profile: Narrator;
+  consent: Consent | null;
+  history: Consent[];
+  recordings: Recording[];
+  datasets: Dataset[];
+  voices: NarratorVoice[];
+  productions: { id: string; title: string; created_at: number }[];
+}
+
 export interface TrainingMetric {
   split: string;
   name: string;
@@ -570,6 +620,13 @@ export const api = {
     post<{ id: string }>(`/training/${run}/checks`, { sample, candidates, reference_sample, consent }),
   voteListeningCheck: (id: string, choice: string) => post<null>(`/listening-checks/${id}/vote`, { choice }),
   llm: () => request<LlmStatus>("/llm"),
+  narrators: () => request<{ narrators: NarratorSummary[] }>("/narrators").then((r) => r.narrators),
+  narrator: (id: string) => request<NarratorDetail>(`/narrators/${id}`),
+  createNarrator: (name: string, notes = "") => post<Narrator>("/narrators", { name, notes }),
+  setNarratorNotes: (id: string, notes: string) => send<NarratorDetail>("PATCH", `/narrators/${id}`, { notes }),
+  deleteNarrator: (id: string) => send<{ ok: boolean }>("DELETE", `/narrators/${id}`),
+  recordConsent: (id: string, grant: ConsentGrant) => post<Consent>(`/narrators/${id}/consent`, grant),
+  withdrawConsent: (id: string) => post<{ withdrawn: number }>(`/narrators/${id}/consent/withdraw`, {}),
   series: () => request<{ series: Series[] }>("/series").then((r) => r.series),
   createSeries: (name: string) => post<Series>("/series", { name }),
   deleteSeries: (id: string) => send<{ ok: boolean }>("DELETE", `/series/${id}`),

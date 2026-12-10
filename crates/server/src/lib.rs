@@ -10,6 +10,7 @@ mod error;
 mod handlers;
 mod library;
 mod listening;
+pub mod narrators;
 mod production;
 pub mod review;
 mod security;

@@ -56,7 +56,7 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `POST /productions/{id}/fix` | Settle flagged passages without a person: hear each again knowing the book's names, give the rest up to five new takes, then export again (202) |
 | `PUT /productions/{id}/pronunciations` `{pronunciations: [{written, spoken}]}` | Replace the book's respellings and regenerate every passage whose wording they change; returns `{redone}` |
 | `GET /productions/{id}/files/{format}/{name}` | Download an exported file |
-| `GET /training`, `POST /training` `{dataset_id, name, config?}` | Runs, availability and default settings; start a run (202) |
+| `GET /training`, `POST /training` `{dataset_id, name, config?}` | Runs, availability and default settings; start a run (202). Needs the narrator's recorded consent |
 | `GET /training/{id}`, `DELETE /training/{id}` | Run, job, checkpoints and loss curves; delete with its files |
 | `POST /training/{id}/resume` | Continue from the last checkpoint (202) |
 | `GET /datasets`, `POST /datasets` `{name, recording_ids, text_source?, min_secs?, max_secs?, min_confidence?, narration_only?}` | List or queue a build. `narration_only` holds quoted ebook passages out of training. |
@@ -94,6 +94,21 @@ Each generation carries `verification`: `status` (`passed`, `needs_review`, `not
 `reason`, `takes` (seed, what was heard, word counts) and `kept`. The stored request's seed
 is the kept take's. `GET /providers` also returns `transcriber` status. Unknown fields are rejected. Reference audio is not accepted over
 HTTP until a validated upload path with consent capture exists.
+
+## Narrators
+
+| Route | Purpose |
+|---|---|
+| `GET /narrators` | Every narrator with a profile or named by a recording, dataset or training run, with counts and the consent in force. `profile` is null for a name without a profile |
+| `POST /narrators` `{name, notes?}` | Create a profile (201). A name that differs only in case is refused |
+| `GET /narrators/{id}` | Profile, consent in force, consent history, and the recordings, datasets, trained voices (with the series that read with them) and credited productions under that name |
+| `PATCH /narrators/{id}` `{notes}` | Voice and style notes |
+| `DELETE /narrators/{id}` | Only while no consent was ever recorded |
+| `POST /narrators/{id}/consent` `{granted_by, granted_on, scope, evidence}` | Record consent to voice adaptation (201). `granted_on` is `YYYY-MM-DD`, not in the future; every field is required |
+| `POST /narrators/{id}/consent/withdraw` | Stamp the consent in force as withdrawn; the record stays |
+
+`POST /training` and `POST /training/{id}/resume` answer 422 until the dataset's narrator has
+a profile with consent in force.
 
 ## Series and characters
 

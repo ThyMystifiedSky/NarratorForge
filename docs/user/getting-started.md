@@ -49,11 +49,13 @@ Each audiobook shows what it needs next.
 
 ## Training a voice
 
-1. In **Training studio**, choose an exported dataset, name the run and set the steps. Try 50
+1. In **Narrators**, open the narrator and record their consent to voice adaptation: who gave
+   it, when, what it covers and where you keep it in writing. Training is refused without it.
+2. In **Training studio**, choose an exported dataset, name the run and set the steps. Try 50
    first. 1,000 steps take about half an hour on an RTX 5090 and use the whole GPU, so close
    games first; speech and transcription wait until training ends.
-2. Watch the loss, **Stop** whenever you like, and **Resume** later from the last checkpoint.
-3. In **Speech lab**, pick a checkpoint under **Trained voice**. Generate the same sentence
+3. Watch the loss, **Stop** whenever you like, and **Resume** later from the last checkpoint.
+4. In **Speech lab**, pick a checkpoint under **Trained voice**. Generate the same sentence
    with the same seed with and without it, and compare by ear.
 
 ## Producing an audiobook

@@ -6,6 +6,7 @@ mod generations;
 mod jobs;
 mod library;
 mod listening;
+mod narrators;
 mod productions;
 mod settings;
 mod training;
@@ -23,6 +24,7 @@ pub use jobs::{JobTransition, NewJob, TransitionData};
 pub use library::{
     BookChapter, LibraryBook, LibraryStats, Recording, RecordingChapter, RecordingFile,
 };
+pub use narrators::{Consent, Narrator, NewConsent};
 pub use productions::{Production, Segment, SegmentCounts};
 pub use training::{TrainingMetric, TrainingRun};
 

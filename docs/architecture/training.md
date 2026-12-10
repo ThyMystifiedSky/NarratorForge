@@ -13,6 +13,8 @@ LoRA fine-tuning of VoxCPM2 on an exported dataset, using the official trainer.
 - **Output**: `<data>/voices/<narrator>/<run name>-<id>/` with `checkpoints/`, `logs/`
   (TensorBoard), `config.yaml` and `trainer-output.log`. A checkpoint holds the adapter
   (about 70 MB) and the optimizer state (about 140 MB).
+- **Consent**: a run starts or resumes only while the dataset's narrator has consent to
+  voice adaptation recorded on the Narrators page (see [security](security.md#consent)).
 - **Stop and resume**: cancelling kills the trainer and frees its GPU memory. Resuming reloads
   weights, optimizer and schedule from the last checkpoint, so up to `save_interval` steps are
   repeated.

@@ -161,6 +161,21 @@ pub fn router(app: Arc<App>) -> Router {
             get(get_book_chapter),
         )
         .route("/llm", get(llm_status))
+        .route(
+            "/narrators",
+            get(crate::narrators::list).post(crate::narrators::create),
+        )
+        .route(
+            "/narrators/{id}",
+            get(crate::narrators::get)
+                .patch(crate::narrators::update)
+                .delete(crate::narrators::delete),
+        )
+        .route("/narrators/{id}/consent", post(crate::narrators::consent))
+        .route(
+            "/narrators/{id}/consent/withdraw",
+            post(crate::narrators::withdraw),
+        )
         .route("/series", get(list_series).post(create_series))
         .route("/series/{id}", delete(delete_series))
         .route(

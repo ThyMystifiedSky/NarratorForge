@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 ## [Unreleased]
 
 ### Added
+- Narrators page: every narrator the library credits, with a profile for voice and style
+  notes, the recordings, datasets, trained voices and productions under that name, and a
+  consent record (who, when, what it covers, where it is kept) with its history. Training a
+  voice is refused until its narrator's consent is recorded, and stops being allowed when it
+  is withdrawn.
 - Alignment editor: a training sample's waveform with the recording around it and the
   transcript's words beneath, least confident samples first. Drag, resize, nudge or snap the
   cut to the words, hear the cut, the context or a single word, and save from the keyboard.

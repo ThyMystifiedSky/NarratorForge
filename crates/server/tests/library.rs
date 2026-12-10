@@ -527,6 +527,98 @@ async fn wait_for(server: &Server, job: &str, wanted: &[&str]) -> Value {
     panic!("job never became {wanted:?}");
 }
 
+fn grant(on: &str) -> Value {
+    json!({
+        "granted_by": "A. Reader",
+        "granted_on": on,
+        "scope": "Adapting a speech model to my voice for private audiobook production",
+        "evidence": "Signed letter, filed with the recording contracts",
+    })
+}
+
+/// Training is refused until the dataset's narrator has a profile with consent on record.
+/// Returns the profile's id.
+async fn narrator_consents_to_training(server: &Server, request: &Value) -> String {
+    let (status, reply) = call(server, "POST", "/api/training", Some(request.clone())).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("A. Reader's consent"),
+        "{reply}"
+    );
+
+    // The library's narrators are listed before anyone makes a profile for them.
+    let (_, listing) = call(server, "GET", "/api/narrators", None).await;
+    let found = &listing["narrators"][0];
+    assert_eq!(found["name"], "A. Reader", "{listing}");
+    assert!(found["profile"].is_null() && found["consent"].is_null());
+    let (_, datasets) = call(server, "GET", "/api/datasets", None).await;
+    let datasets = datasets["datasets"].as_array().unwrap().len();
+    assert_eq!(
+        (&found["recordings"], &found["datasets"]),
+        (&json!(1), &json!(datasets))
+    );
+
+    let (status, created) = call(
+        server,
+        "POST",
+        "/api/narrators",
+        Some(json!({ "name": "A. Reader", "notes": "Warm, unhurried; drops to a near whisper in tense scenes." })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+    let (status, _) = call(
+        server,
+        "POST",
+        "/api/narrators",
+        Some(json!({ "name": "a. reader" })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "names ignore case"
+    );
+
+    let consent = format!("/api/narrators/{id}/consent");
+    for bad in [
+        grant("2026-02-30"),
+        grant("02/01/2026"),
+        grant("2999-01-01"),
+        json!({ "granted_by": " ", "granted_on": "2026-01-01", "scope": "x", "evidence": "y" }),
+        json!({ "granted_by": "A. Reader", "granted_on": "2026-01-01", "scope": "x", "evidence": "" }),
+    ] {
+        let (status, reply) = call(server, "POST", &consent, Some(bad.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad} {reply}");
+    }
+    let (status, recorded) = call(server, "POST", &consent, Some(grant("2026-01-15"))).await;
+    assert_eq!(status, StatusCode::CREATED, "{recorded}");
+    assert_eq!(recorded["granted_on"], "2026-01-15");
+
+    let (_, profile) = call(server, "GET", &format!("/api/narrators/{id}"), None).await;
+    assert_eq!(profile["consent"]["id"], recorded["id"], "{profile}");
+    assert_eq!(profile["recordings"].as_array().unwrap().len(), 1);
+    assert_eq!(profile["datasets"].as_array().unwrap().len(), datasets);
+    // A profile holding consent is the record of it, so it stays.
+    let (status, _) = call(server, "DELETE", &format!("/api/narrators/{id}"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, updated) = call(
+        server,
+        "PATCH",
+        &format!("/api/narrators/{id}"),
+        Some(json!({ "notes": "Warm and unhurried." })),
+    )
+    .await;
+    assert_eq!(
+        (status, &updated["profile"]["notes"]),
+        (StatusCode::OK, &json!("Warm and unhurried."))
+    );
+    id
+}
+
 async fn training_runs_are_recorded_cancelled_resumed_and_removed(server: &Server, dataset: &str) {
     let (_, listing) = call(server, "GET", "/api/training", None).await;
     assert_eq!(listing["available"], true);
@@ -540,6 +632,7 @@ async fn training_runs_are_recorded_cancelled_resumed_and_removed(server: &Serve
 
     // The stand-in hangs at 999 steps after its first checkpoint, so it can be cancelled.
     let request = start(json!({ "steps": 999, "save_interval": 10 }));
+    let narrator = narrator_consents_to_training(server, &request).await;
     let (status, reply) = call(server, "POST", "/api/training", Some(request)).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{reply}");
     let run = reply["run"]["id"].as_str().unwrap().to_string();
@@ -566,6 +659,27 @@ async fn training_runs_are_recorded_cancelled_resumed_and_removed(server: &Serve
     .await;
     wait_for(server, &job, &["cancelled"]).await;
 
+    // Withdrawn consent stops the voice being trained further until it is given again.
+    let consent = format!("/api/narrators/{narrator}/consent");
+    let (status, reply) = call(
+        server,
+        "POST",
+        &format!("{consent}/withdraw"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!((status, &reply["withdrawn"]), (StatusCode::OK, &json!(1)));
+    let (status, reply) = call(server, "POST", &format!("{detail}/resume"), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("consent")
+    );
+    let (status, reply) = call(server, "POST", &consent, Some(grant("2026-02-01"))).await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+
     let (status, resumed) =
         call(server, "POST", &format!("{detail}/resume"), Some(json!({}))).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{resumed}");
@@ -576,6 +690,14 @@ async fn training_runs_are_recorded_cancelled_resumed_and_removed(server: &Serve
     )
     .await;
     assert_eq!(job["status"], "succeeded", "{job}");
+
+    let (_, profile) = call(server, "GET", &format!("/api/narrators/{narrator}"), None).await;
+    assert_eq!(profile["voices"][0]["id"], run.as_str(), "{profile}");
+    assert_eq!(profile["voices"][0]["latest_step"], 999);
+    let history = profile["history"].as_array().unwrap();
+    assert_eq!(history.len(), 2, "{profile}");
+    assert!(history[0]["withdrawn_at"].is_null() && history[1]["withdrawn_at"].is_i64());
+    assert_eq!(profile["consent"]["id"], history[0]["id"]);
 
     let (_, reply) = call(server, "GET", &detail, None).await;
     assert_eq!(reply["run"]["narrator"], "A. Reader");

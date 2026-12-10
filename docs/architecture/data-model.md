@@ -18,6 +18,7 @@ milliseconds, identifiers UUIDv7 text.
 | `productions`, `segments` | Audiobooks being made, passage by passage |
 | `series`, `characters` | Books grouped, and the cast they share |
 | `quotes`, `analyzed_chapters` | Who speaks each quote, and what has been read |
+| `narrators`, `narrator_consents` | Narrator profiles, matched to other tables by name, and their consent history |
 
 Features still to come arrive as new migrations. The sample metadata that is still missing is
 listed in the [project plan](../development/roadmap.md).

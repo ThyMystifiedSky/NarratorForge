@@ -21,26 +21,15 @@ export interface NavItem {
   path: string;
   label: string;
   icon: LucideIcon;
-  /** Set for features that do not exist yet. */
-  planned?: { phase: number; summary: string };
 }
 
 export const navigation: NavItem[] = [
   { path: "/", label: "Dashboard", icon: LayoutDashboard },
   { path: "/library", label: "Audiobook library", icon: Library },
   { path: "/series", label: "Book series", icon: BookOpen },
-  {
-    path: "/narrators",
-    label: "Narrators",
-    icon: Mic,
-    planned: { phase: 5, summary: "Persistent narrator voice and style profiles, with recorded consent." },
-  },
+  { path: "/narrators", label: "Narrators", icon: Mic },
   { path: "/characters", label: "Characters", icon: Drama },
-  {
-    path: "/alignment",
-    label: "Alignment editor",
-    icon: Rows3,
-  },
+  { path: "/alignment", label: "Alignment editor", icon: Rows3 },
   { path: "/datasets", label: "Datasets", icon: Database },
   { path: "/training", label: "Training studio", icon: GraduationCap },
   { path: "/models", label: "Model manager", icon: Boxes },

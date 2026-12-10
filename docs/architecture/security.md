@@ -58,3 +58,11 @@ Anyone who can run processes as your user can read the data directory.
 
 Reference conditioning requires an explicit confirmation of rights and speaker consent
 (`--i-have-consent`). This records intent; it cannot verify it.
+
+Training adapts a model to a narrator's voice, so a training run starts or resumes only
+when that narrator's profile holds consent in force: who gave it, the date, what it covers
+and where the written consent is kept, confirmed by the owner. Withdrawing consent stops
+further training; the record and its withdrawal stay in the profile's history, and a
+profile with any consent record cannot be deleted. NarratorForge cannot check the
+document itself. Voices trained before consent was withdrawn are not deleted, and
+generating speech with a trained voice is not gated.
