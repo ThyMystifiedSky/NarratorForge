@@ -21,12 +21,22 @@ This repository is one: `ca_profile.xml` at the root describes it, and
    Dockerfile or `deploy/` changes, and publishes it to
    `ghcr.io/thymystifiedsky/narratorforge` for a version tag such as `v0.1.0`, or when run by
    hand with **publish** ticked. Version tags get `latest`.
-2. **Make the package public.** A new GitHub package is private. On GitHub, open
-   Packages → narratorforge → Package settings, and change the visibility to public. Unraid
-   cannot pull a private image without credentials.
-3. **Try it on Unraid** before submitting. Without CA, add the template by URL. Or copy
-   `templates/narratorforge.xml` to `/boot/config/plugins/dockerMan/templates-user/` and
-   add the container from the Docker tab.
+2. **Make the package public.** A new GitHub package is private, and Unraid cannot pull a
+   private image without credentials. The package belongs to the `ThyMystifiedSky`
+   organization, so it is listed under the organization's Packages tab, not a personal
+   profile. The organization must first allow public packages: Settings → Packages →
+   Package creation → Public. Then open the package, go to Package settings → Change
+   visibility, and choose Public.
+3. **Try it on Unraid** before submitting. Do not paste the template's address into Add
+   Container: Unraid treats it as an image name, and `docker run` fails. Download the
+   template into Unraid's user templates from the Unraid terminal:
+
+   ```sh
+   wget -O /boot/config/plugins/dockerMan/templates-user/my-NarratorForge.xml \
+     https://raw.githubusercontent.com/ThyMystifiedSky/NarratorForge/main/templates/narratorforge.xml
+   ```
+
+   Then click Add Container on the Docker tab and choose NarratorForge under Template.
 4. **Validate and submit** at <https://ca.unraid.net/submit/new>: sign in, add
    `https://github.com/ThyMystifiedSky/NarratorForge`, run Validate and Scan, fix what they
    report, and submit.
