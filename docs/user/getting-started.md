@@ -67,10 +67,17 @@ Each audiobook shows what it needs next.
 2. Choose the ebook and untick sections you do not want read, such as the copyright page.
 3. Choose a voice. A trained voice or a reference clip keeps it steadier from passage to
    passage.
-4. **Prepare audiobook**, then **Generate**. A whole book takes many hours of GPU time; Stop
-   and Continue whenever you like.
-5. Filter by **needs review** or **failed**, listen, rewrite or redo.
-6. Export M4B, MP3 or FLAC and download it.
+4. Click **Generate audiobook** to queue the render and a chaptered M4B export. Choose
+   **Prepare only** if you want to preview voices before you render. A whole book can take
+   many hours of GPU time. **Pause** finishes the current passage before freeing the GPU,
+   and **Resume** picks up from there.
+5. Open **Quality review** and select the production. **Fix automatically** uses the GPU to
+   recheck flagged passages and generate new takes where needed. Listen to the remaining
+   passages and choose **Keep**, **Redo** or **Edit text**. Audition recurring names before
+   saving respellings, which regenerate every affected passage.
+6. Wait for **Job queue** to show the export has succeeded after your last changes.
+   Download the latest M4B from the production, or choose MP3 or FLAC for separate chapter
+   files. Listen to a few chapter transitions and pronunciation fixes in the exported file.
 
 Try a single short section before committing to a whole book.
 

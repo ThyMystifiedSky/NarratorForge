@@ -8,11 +8,10 @@ GPU nodes were tested with the server and the node on one Windows computer, link
 TCP: speech, its word check, transcription, and training with a cancel and a resume (with
 stand-in workers), plus one sentence of real VoxCPM2 speech and Whisper checking on the
 RTX 5090 through a desktop app lending its GPU. Two separate computers, a Linux node, `wss://`
-through a TLS proxy and a node dropping mid-training have not been tried. The Docker image
-builds in GitHub Actions and is published as `ghcr.io/thymystifiedsky/narratorforge`, but the
-container, its entrypoint, `deploy/compose.yaml` and the Unraid template have not yet run on
-Unraid. Docker is not installed where NarratorForge is developed. The desktop app's chooser window was not clicked through after lending was added
-to it.
+through a TLS proxy and a node dropping mid-training have not been tried. The published image
+at `ghcr.io/thymystifiedsky/narratorforge` started on Unraid using the XML template.
+The Compose workflow and an Unraid-to-PC GPU job still need testing. The desktop app's
+chooser window was not clicked through after lending was added to it.
 
 ## Characters
 See [characters: limits](../architecture/characters.md#limits).
@@ -38,7 +37,8 @@ See [production: not done](../architecture/production.md#not-done).
 See [training: limits](../architecture/training.md#limits). Two 1,000-step experiments used one book, and one 6,000-step run used books 1-13. On short Book 14 passages, the books 1-13 voice measured close to the single-book voice but was not clearly better. Neither has been judged at chapter length. Consistent character identity across scenes still needs testing.
 
 ## Library
-- Import has been tried with generated files and one real audiobook, **not a whole collection**.
+- Real audiobook imports include a multi-book training collection. Large libraries have not
+  been benchmarked.
 - No full decode check, no cover art, no VTT/SRT, no front-matter detection, only narrator and author
   can be edited after import.
 
@@ -77,8 +77,8 @@ it did not recur in later loads. The supervisor now records the exit status and 
 enables `faulthandler`, so a recurrence should be diagnosable.
 
 ## Platform
-- Verified on Windows 11 only. Linux code paths (process groups, venv layout) are **not
-  compiled or run**; CI is written but has never executed.
+- GPU workers have been exercised on Windows 11. Linux CI passed and the Linux container
+  started on Unraid. Linux GPU workers still need a real-model run.
 - Setup scripts have not been run on a clean machine.
 - One NVIDIA GPU is assumed for scheduling.
 

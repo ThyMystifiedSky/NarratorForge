@@ -1,15 +1,17 @@
 # Publishing to Unraid Community Applications
 
 Community Applications (CA) lists apps from GitHub repositories that hold Unraid templates.
-This repository is one: `ca_profile.xml` at the root describes it, and
-`templates/narratorforge.xml` is the server's container template. Requirements were read from
-<https://ca.unraid.net/submit/help> on 2026-12-09. `scripts/check_unraid.py`, part of
-`scripts/check.ps1`, checks the parts that can be checked offline.
+The root `ca_profile.xml` describes this repository, and `templates/narratorforge.xml`
+is the server's container template. `scripts/check_unraid.py` checks the repository files
+offline as part of the project checks. [Unraid submission help](https://ca.unraid.net/submit/help)
+
+The public image has started on Unraid using the template. The Community Apps listing is
+pending submission.
 
 ## What CA needs
 
-- A public repository with an OSI-approved license for its contents. This one is GPL-3.0,
-  in `LICENSE.md`.
+- A public repository with an OSI-approved license for its contents. This repository's
+  GPL-3.0 text is in the root [LICENSE](../../LICENSE).
 - `ca_profile.xml` in the root, with a non-empty `<Profile>`.
 - One XML template per app, with `<Repository>` naming a public image and `<TemplateURL>`
   its own raw URL on `main`.
@@ -27,19 +29,12 @@ This repository is one: `ca_profile.xml` at the root describes it, and
    profile. The organization must first allow public packages: Settings → Packages →
    Package creation → Public. Then open the package, go to Package settings → Change
    visibility, and choose Public.
-3. **Try it on Unraid** before submitting. Do not paste the template's address into Add
-   Container: Unraid treats it as an image name, and `docker run` fails. Download the
-   template into Unraid's user templates from the Unraid terminal:
-
-   ```sh
-   wget -O /boot/config/plugins/dockerMan/templates-user/my-NarratorForge.xml \
-     https://raw.githubusercontent.com/ThyMystifiedSky/NarratorForge/main/templates/narratorforge.xml
-   ```
-
-   Then click Add Container on the Docker tab and choose NarratorForge under Template.
-4. **Validate and submit** at <https://ca.unraid.net/submit/new>: sign in, add
-   `https://github.com/ThyMystifiedSky/NarratorForge`, run Validate and Scan, fix what they
-   report, and submit.
+3. **Try it on Unraid.** Follow the [user template install](../user/unraid.md#install-from-the-unraid-template)
+   and verify that the WebUI opens.
+4. **Validate and submit.** Sign in at [Submit a repository](https://ca.unraid.net/submit/new)
+   and enter `https://github.com/ThyMystifiedSky/NarratorForge` as the repository URL. Run
+   **Validate**, then **Scan**. Once the scan passes and detects NarratorForge, submit and
+   check [My submissions](https://ca.unraid.net/submissions) for the result.
 5. **Optional:** open a support thread on the Unraid forums and put its address in the
    template's `<Support>` and the profile's `<Forum>`. Until then, support points to
    GitHub issues.

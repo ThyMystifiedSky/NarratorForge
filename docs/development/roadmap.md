@@ -261,11 +261,13 @@ passages. That panel favoured it with a home advantage.
       against a local address)
 - [ ] Windows and Linux desktop builds (Partial: Windows builds and runs; no installer; Linux
       never built)
-- [ ] Linux compiled and run (Partial: code paths written, never run)
+- [ ] Linux compiled and run (Partial: Linux CI passed and container server started on
+      Unraid; Linux GPU runtime not verified)
 - [ ] WSL2 workers
-- [ ] Docker Compose (Partial: Dockerfile and compose file written, never built)
+- [ ] Docker Compose (Partial: image built and published by GitHub Actions; Compose setup
+      not exercised)
 - [ ] Unraid (Partial: Community Applications template, image workflow and guide written;
-      image never built or run on Unraid; not submitted)
+      published image started from the template; end-to-end GPU job and submission pending)
 - [x] GPU nodes: a server uses another computer's GPU; the desktop app can lend its GPU
       (server and node tested on one computer over TCP, including real speech on the RTX 5090)
 - [ ] Multi-GPU workers

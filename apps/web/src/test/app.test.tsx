@@ -343,7 +343,12 @@ describe("production", () => {
       return init?.method === "POST" ? Response.json({ id: "p1" }, { status: 201 }) : undefined;
     });
     const { container } = renderAt("/production");
-    fireEvent.click(await screen.findByRole("checkbox", { name: /Copyright/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Clear selection" }));
+    expect((screen.getByRole("button", { name: "Generate audiobook" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Select all sections" }));
+    expect((screen.getByRole("checkbox", { name: /Copyright/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /One/ }));
     expect(screen.getByText(/exports a chaptered M4B/)).toBeTruthy();
     expect(await violations(container)).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Generate audiobook" }));

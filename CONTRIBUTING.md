@@ -1,7 +1,8 @@
 # Contributing
 
-The project is not yet published. Before outside contributions are accepted, the owner needs
-to confirm the licensing terms (a `LICENSE.md` is present) and a contribution policy.
+NarratorForge is licensed under [GPL-3.0](LICENSE). Use
+[GitHub issues](https://github.com/ThyMystifiedSky/NarratorForge/issues) for bugs and feature
+requests.
 
 ## Workflow
 

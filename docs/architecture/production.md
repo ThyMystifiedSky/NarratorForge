@@ -110,7 +110,10 @@ EPUB, no reference recording and no saved narrator. All four passages passed the
 FFprobe found AAC audio, both chapter titles and an 11.96-second duration in the exported M4B.
 The series checkpoint reuse test runs against the test worker.
 
-A full-length novel and sustained listening quality still need evaluation.
+A full-length novel rendered and exported with the official runtime and a trained voice on
+an RTX 5090. The export contained 105 chapters and a little over 21 hours of playback.
+All 7,467 passages had audio, with 157 flagged by word checks. Sustained listening quality
+and the automatic fixes on the full book still need evaluation.
 
 ## Not done
 

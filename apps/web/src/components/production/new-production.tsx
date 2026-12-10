@@ -186,6 +186,18 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
         <summary className="cursor-pointer text-sm">
           Sections: {included.length} of {chapters.data?.length ?? 0} (leave out front matter here)
         </summary>
+        {chapters.data && chapters.data.length > 1 && (
+          <div className="mt-2 flex gap-2">
+            <Button type="button" size="sm" variant="outline"
+              disabled={included.length === chapters.data.length} onClick={() => setSkipped([])}>
+              Select all sections
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={!included.length}
+              onClick={() => setSkipped((chapters.data ?? []).map(c => c.position))}>
+              Clear selection
+            </Button>
+          </div>
+        )}
         <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto text-sm">
           {chapters.data?.map((chapter) => (
             <li key={chapter.position}>

@@ -29,8 +29,8 @@ def check() -> list[str]:
     profile = ET.parse(ROOT / "ca_profile.xml").getroot()
     if profile.tag != "CommunityApplications" or not text(profile, "Profile"):
         problems.append("ca_profile.xml needs a non-empty <Profile> in <CommunityApplications>")
-    if not (ROOT / "LICENSE.md").is_file():
-        problems.append("the repository needs its license file")
+    if not (ROOT / "LICENSE").is_file():
+        problems.append("the repository needs a root LICENSE file")
     templates = sorted((ROOT / "templates").glob("*.xml"))
     if not templates:
         problems.append("no templates in templates/")
