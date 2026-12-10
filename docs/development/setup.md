@@ -56,7 +56,9 @@ It creates `workers\nanovllm\.venv`, compiles `flash-attn` from its source for y
 
 ## Linux (not yet verified)
 
-Needs a C toolchain, `pkg-config` and OpenSSL development headers.
+Needs a C toolchain, `pkg-config` and OpenSSL development headers. The desktop crate also
+needs WebKitGTK and friends (`libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev
+librsvg2-dev` on Debian and Ubuntu); `cargo build -p nf-cli` builds the server without them.
 
 ```sh
 ./scripts/setup.sh             # add --skip-gpu without an NVIDIA GPU

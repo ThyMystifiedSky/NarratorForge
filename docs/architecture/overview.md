@@ -30,6 +30,7 @@
 | `crates/server` | `App` (the application core), job handlers, API, security |
 | `crates/cli` | `narratorforge` binary |
 | `apps/web` | React UI |
+| `apps/desktop` | Tauri 2 desktop shell (`nf-desktop`) |
 | `workers/common` | Python side of the protocol (standard library only) |
 | `workers/voxcpm` | VoxCPM2 environment and engine |
 | `contracts` | Protocol specification and shared fixtures |
@@ -43,9 +44,16 @@
 
 ## Desktop and headless
 
-`nf_server::App` is the whole application and `nf_server::serve` exposes it. The CLI uses
-both. A Tauri shell can embed the same two calls, or point at a remote server. **No Tauri
-application exists yet** ([ADR 0006](../decisions/0006-desktop-later.md)).
+`nf_server::App` is the whole application and `nf_server::serve` exposes it. Two programs
+use them:
+
+- `narratorforge serve` (`crates/cli`): headless, for a browser, a server or a container.
+- `narratorforge-desktop` (`apps/desktop`): a Tauri 2 window. It runs the same two calls in
+  its own process, shows a NarratorForge already running on this computer, or shows one
+  elsewhere.
+
+The shell adds a window, a notification-area icon, notifications and a native folder dialog,
+and no application logic ([ADR 0008](../decisions/0008-desktop-shell-and-gpu-nodes.md)).
 
 ## Data directory
 

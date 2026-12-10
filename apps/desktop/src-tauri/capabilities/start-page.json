@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "start-page",
+  "description": "The bundled start page: choosing this computer or a server, and startup status.",
+  "windows": ["main"],
+  "permissions": ["core:default", "allow-status", "allow-connect", "allow-use-this-computer"]
+}

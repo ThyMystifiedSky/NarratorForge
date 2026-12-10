@@ -1,5 +1,7 @@
 # 0006: Embeddable core now, Tauri shell later
 
+**Superseded** by [0008](0008-desktop-shell-and-gpu-nodes.md).
+
 **Decision.** Keep the application in a library (`nf_server::App` plus `serve`) with no UI
 framework dependency. Build the Tauri 2 shell after the speech and ingestion foundations.
 

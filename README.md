@@ -28,8 +28,9 @@ ebook into a chaptered audiobook. Whether a trained voice or a produced book sou
 | LoRA training with stop and resume; speaking with a trained checkpoint | Runs of up to 40 steps verified, in both engines ([details](docs/architecture/training.md)); quality not evaluated |
 | Audiobook production: resumable generation, passage review, M4B, MP3 and FLAC export | Verified on a five-passage test book ([details](docs/architecture/production.md)) |
 | Series, a shared cast and dialogue attribution | Checked on a short public-domain excerpt ([details](docs/architecture/characters.md)) |
-| Narrator profiles | **Not built** |
-| Desktop app, Docker | **Not built** |
+| Narrator profiles with recorded consent | Tested with test data |
+| Desktop app (Tauri 2) | Runs on Windows: its own server, an existing one, or a remote one |
+| Docker, GPU nodes | **Not built** |
 
 Details and caveats: [known limitations](docs/development/limitations.md).
 

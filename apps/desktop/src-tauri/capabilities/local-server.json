@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/remote-schema.json",
+  "identifier": "local-server",
+  "description": "The web UI served by NarratorForge on this computer may open a native folder picker. A remote server gets no access.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*/*", "http://localhost:*/*"]
+  },
+  "permissions": ["allow-pick-folder"]
+}

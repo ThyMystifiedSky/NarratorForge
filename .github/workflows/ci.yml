@@ -23,7 +23,8 @@ jobs:
           python-version: "3.11"
       # rust-toolchain.toml selects the version and components.
       # The audio tests run FFmpeg; NF_REQUIRE_FFMPEG turns a missing tool into a failure.
-      - run: ${{ runner.os == 'Windows' && 'choco install ffmpeg -y' || 'sudo apt-get update && sudo apt-get install -y ffmpeg' }}
+      # FFmpeg for the audio tests; WebKitGTK and friends for the desktop crate on Linux.
+      - run: ${{ runner.os == 'Windows' && 'choco install ffmpeg -y' || 'sudo apt-get update && sudo apt-get install -y ffmpeg libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev' }}
       - run: rustup toolchain install
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings

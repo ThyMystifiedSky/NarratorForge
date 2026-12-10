@@ -6,7 +6,10 @@ training dataset, train a voice on it, and turn an ebook into a chaptered audiob
 1. Install the tools ([setup](../development/setup.md)), then on Windows double-click
    **Start NarratorForge.cmd**. It builds what changed, installs the model environments the
    first time, and opens <http://127.0.0.1:7878>. Closing its window stops NarratorForge.
-   (By hand: `narratorforge serve`.)
+   (By hand: `narratorforge serve`.) Or double-click **Start NarratorForge Desktop.cmd** for
+   the same thing in its own window: it shows the NarratorForge already running, or runs
+   one inside the window. To use a server elsewhere, right-click its icon in the
+   notification area and choose **Choose where it runs**.
 2. **Model manager**: download VoxCPM2 (about 5 GB), and Whisper large-v3 (about 3 GB) so that
    NarratorForge can check what was actually said.
 3. **Speech lab**: enter text and generate. Optionally describe a voice, or set a seed. If you
@@ -92,6 +95,18 @@ programs.
 
 Set `NARRATORFORGE_API_TOKEN` (24+ characters) and `--bind 0.0.0.0:7878`. There is no TLS, so
 use this only on a network you trust or behind a TLS reverse proxy.
+
+## The desktop window
+
+- Closing the window while work is queued or running keeps the work going. Bring the
+  window back from the notification-area icon.
+- **Quit** on that icon stops NarratorForge, and asks first if anything is running.
+  Generation and training can be resumed later from where they stopped.
+- **Add folder** in the library opens the system's folder dialog.
+- Notifications tell you when generation, an export, training, a dataset or a
+  transcription finishes or fails.
+- The desktop app reads the same `NARRATORFORGE_*` variables as `narratorforge serve`. Its
+  own log is `desktop.log` in `%LOCALAPPDATA%\dev.narratorforge.desktop\logs`.
 
 ## Where files are
 

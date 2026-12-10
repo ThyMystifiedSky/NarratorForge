@@ -254,8 +254,11 @@ passages. That panel favoured it with a home advantage.
 
 ## Phase 7: distribution and scale (§3, §5, §30)
 
-- [ ] Tauri 2 desktop app: native dialogs, notifications, menus, window state, remote server
-- [ ] Windows and Linux desktop builds
+- [x] Tauri 2 desktop app: native folder dialog, notifications, notification-area menu,
+      window state, remote server (run on Windows; the remote-server path tested only
+      against a local address)
+- [ ] Windows and Linux desktop builds (Partial: Windows builds and runs; no installer; Linux
+      never built)
 - [ ] Linux compiled and run (Partial: code paths written, never run)
 - [ ] WSL2 workers
 - [ ] Docker Compose

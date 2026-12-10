@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 ## [Unreleased]
 
 ### Added
+- Desktop app (`Start NarratorForge Desktop.cmd`): NarratorForge in its own window, running
+  inside it, showing the one already running, or showing a server elsewhere. Work keeps
+  going in the notification area when the window closes. It has notifications for finished
+  jobs and the system folder dialog for library folders.
 - Narrators page: every narrator the library credits, with a profile for voice and style
   notes, the recordings, datasets, trained voices and productions under that name, and a
   consent record (who, when, what it covers, where it is kept) with its history. Training a
