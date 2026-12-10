@@ -125,13 +125,13 @@ describe("application", () => {
     mockApi();
     const { container } = renderAt("/");
     expect(await screen.findByText("Not installed")).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Quality review\s*soon/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Alignment editor\s*soon/ })).toBeTruthy();
     expect(await violations(container)).toEqual([]);
   });
 
   it("marks a planned page as not built", async () => {
     mockApi();
-    renderAt("/quality");
+    renderAt("/alignment");
     expect(await screen.findByText("Not built yet")).toBeTruthy();
   });
 

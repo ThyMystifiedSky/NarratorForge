@@ -1,8 +1,8 @@
 # Known limitations
 
 ## Not built
-Alignment waveform editor, narrator profiles, pronunciation,
-quality review screen, desktop app, Docker, Unraid, remote and multi-GPU workers.
+Alignment waveform editor, narrator profiles, desktop app, Docker, Unraid, remote and
+multi-GPU workers.
 
 ## Characters
 See [characters: limits](../architecture/characters.md#limits).
@@ -31,6 +31,11 @@ See [training: limits](../architecture/training.md#limits). Two 1,000-step exper
 - **Both engines sometimes repeat or invent words.** The word check catches phrases that were
   added or lost, but not a single wrong word, mispronunciation, tone or noise. Clips made with
   `--no-verify`, or without the transcription model, are not checked.
+- **Quality review relies on the same recognizer.** Settling a flag by names means Whisper,
+  told the names, heard the right words; it does not prove the name sounds right, so the
+  names list lets you hear each one. Respellings are a guess at how the voice will read them;
+  listen after saving. The speakable-text rules were written for one LitRPG series (stat
+  lists, stretched sound effects) and checked on its flagged passages only.
 - **Pacing is not checked.** One passage showed internal pauses of up to 1.8 s (median of the
   checked clips 0.5 s).
 - Whole English numbers match however they are written. Years read in two halves, decimals,

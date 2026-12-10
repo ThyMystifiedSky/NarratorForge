@@ -66,10 +66,12 @@ returns no torch memory figures and adds `first_audio_seconds` to a synthesis re
 ## Transcription methods
 
 - `load { model_dir }` returns load time, compute type and CTranslate2 version.
-- `transcribe { audio_path, language?, skip_silence? }` returns `text`, `language`, `duration_secs`,
-  `words` (text, start, end, confidence) and `transcribe_seconds`. `skip_silence` marks a long
-  recording: silence is skipped and the audio is decoded in batches of 8. Without it the audio is
-  decoded one piece at a time and nothing is skipped.
+- `transcribe { audio_path, language?, skip_silence?, hotwords? }` returns `text`, `language`,
+  `duration_secs`, `words` (text, start, end, confidence) and `transcribe_seconds`. `skip_silence`
+  marks a long recording: silence is skipped and the audio is decoded in batches of 8. Without it
+  the audio is decoded one piece at a time and nothing is skipped. `hotwords` is a
+  space-separated list of names the text uses, passed to Whisper as hint words so that invented
+  names are spelled as the book spells them.
 
 ## Training method
 

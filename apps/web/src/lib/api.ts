@@ -329,6 +329,50 @@ export interface Segment {
   heard: string | null;
   error: string | null;
   takes_asked: number;
+  /** How a flagged passage was settled: kept by a person, or heard right once the names were known. */
+  review_note?: "kept" | "names" | null;
+  /** The book's wording, when the text was changed. */
+  original_text?: string | null;
+}
+
+export type ReviewMark = "same" | "missing" | "changed" | "added";
+
+export interface ReviewPart {
+  text: string;
+  mark: ReviewMark;
+  /** For a changed word, what was heard instead. */
+  heard?: string;
+}
+
+export interface FlaggedSegment extends Segment {
+  /** What the voice was given, when it differs from the text. */
+  spoken: string | null;
+  parts: ReviewPart[];
+  errors: number;
+}
+
+export interface Pronunciation {
+  written: string;
+  spoken: string;
+}
+
+export interface BookName {
+  name: string;
+  count: number;
+  spoken: string | null;
+  example: { segment_id: string; takes_asked: number } | null;
+}
+
+export interface Review {
+  counts: ProductionSummary["counts"] & { passed: number; not_checked: number };
+  flagged: FlaggedSegment[];
+  kept: number;
+  settled_by_names: number;
+  edited: number;
+  names: BookName[];
+  pronunciations: Pronunciation[];
+  render_job: Job | null;
+  export_job: Job | null;
 }
 
 export interface Production {
@@ -611,8 +655,14 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(change),
     }),
-  segmentAudioUrl: (segment: Segment) =>
+  segmentAudioUrl: (segment: Pick<Segment, "production_id" | "id" | "takes_asked">) =>
     `/api/productions/${segment.production_id}/segments/${segment.id}/audio?take=${segment.takes_asked}`,
+  review: (id: string) => request<Review>(`/productions/${id}/review`),
+  fixFlagged: (id: string) => post<Job>(`/productions/${id}/fix`),
+  keepSegment: (production: string, segment: string) =>
+    post<Segment>(`/productions/${production}/segments/${segment}/keep`),
+  setPronunciations: (id: string, pronunciations: Pronunciation[]) =>
+    send<{ redone: number }>("PUT", `/productions/${id}/pronunciations`, { pronunciations }),
   productionFileUrl: (id: string, format: string, name: string) =>
     `/api/productions/${id}/files/${format}/${encodeURIComponent(name)}`,
   training: () => request<TrainingListing>("/training"),

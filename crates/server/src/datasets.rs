@@ -211,6 +211,7 @@ impl RecordingTranscribe {
             let options = TranscribeOptions {
                 // Skipping silence stops the recognizer inventing words in long pauses.
                 skip_silence: true,
+                ..TranscribeOptions::default()
             };
             let heard = self
                 .transcriber

@@ -1508,3 +1508,202 @@ async fn a_model_is_never_downloaded_or_verified_twice_at_once() {
     }
     server.app.shutdown().await;
 }
+
+/// Passages of the production at `base`, as the API lists them.
+async fn passages(server: &Server, base: &str) -> Vec<Value> {
+    let (_, listed) = call(server, "GET", &format!("{base}/segments?limit=200"), None).await;
+    listed["segments"].as_array().unwrap().clone()
+}
+
+fn passage<'a>(all: &'a [Value], words: &str) -> &'a Value {
+    all.iter()
+        .find(|s| s["text"].as_str().unwrap().contains(words))
+        .unwrap_or_else(|| panic!("no passage says {words}"))
+}
+
+#[tokio::test]
+async fn flagged_passages_are_settled_with_little_listening_and_the_book_is_exported_again() {
+    let Some(_) = ffmpeg() else { return };
+    let server = server().await;
+    let path = server.dir.path().join("media/names.txt");
+    let text = "Chapter One\n\nThe Stormwarden looked at Esmira and smiled.\n\n\
+                Later the hound walked with Esmira to the gate.\n\n\
+                This line mumbles once but is fine.\n\n\
+                This line will stutter always.\n\n\
+                The end came for Esmira at last.";
+    std::fs::write(&path, text).unwrap();
+    let book =
+        import(&server, json!({"kind": "book", "path": path})).await["result"]["book_id"].clone();
+    let (status, production) = call(
+        &server,
+        "POST",
+        "/api/productions",
+        Some(json!({"book_id": book, "automatic": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{production}");
+    let id = production["id"].as_str().unwrap();
+    let base = format!("/api/productions/{id}");
+    let export = production["export_job"].as_str().unwrap().to_string();
+    let done = wait_for(&server, &export, &["succeeded", "failed"]).await;
+    assert_eq!(done["status"], "succeeded", "{done}");
+
+    // The recognizer was told the book's names, so it spelled Esmira the book's way.
+    let all = passages(&server, &base).await;
+    assert_eq!(passage(&all, "looked at Esmira")["status"], "passed");
+    let (status, review) = call(&server, "GET", &format!("{base}/review"), None).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert_eq!(review["counts"]["needs_review"], 2, "{review}");
+    let names: Vec<&str> = review["names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Esmira"]);
+    // A passage that says the name can be played to hear it.
+    let example = review["names"][0]["example"]["segment_id"]
+        .as_str()
+        .unwrap();
+    let listed = passages(&server, &base).await;
+    let said = listed.iter().find(|s| s["id"] == example).unwrap();
+    assert!(said["text"].as_str().unwrap().contains("Esmira"));
+    // The worst passage comes first, with what was heard marked against the text.
+    let worst = &review["flagged"][0];
+    assert!(
+        worst["text"].as_str().unwrap().contains("stutter always"),
+        "{review}"
+    );
+    assert!(
+        worst["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["mark"] == "added")
+    );
+    assert!(
+        review["flagged"][1]["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["mark"] == "changed")
+    );
+
+    // One request settles what it can and exports the book again.
+    let (status, fixing) = call(&server, "POST", &format!("{base}/fix"), None).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{fixing}");
+    let (status, _) = call(&server, "POST", &format!("{base}/fix"), None).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "a second fix waits for the first"
+    );
+    let fixed = wait_for(
+        &server,
+        fixing["id"].as_str().unwrap(),
+        &["succeeded", "failed"],
+    )
+    .await;
+    assert_eq!(fixed["status"], "succeeded", "{fixed}");
+    let (_, review) = call(&server, "GET", &format!("{base}/review"), None).await;
+    let again = review["export_job"]["id"].as_str().unwrap().to_string();
+    assert_ne!(again, export, "the book is exported again after a fix");
+    let exported = wait_for(&server, &again, &["succeeded", "failed"]).await;
+    assert_eq!(exported["status"], "succeeded", "{exported}");
+    let all = passages(&server, &base).await;
+    let mumbled = passage(&all, "mumbles once");
+    assert_eq!(
+        mumbled["status"], "passed",
+        "heard right the second time: {mumbled}"
+    );
+    assert_eq!(mumbled["review_note"], "names");
+    let stutter = passage(&all, "stutter always").clone();
+    assert_eq!(stutter["status"], "needs_review");
+    assert_eq!(stutter["takes_asked"], 1, "new takes were tried: {stutter}");
+
+    // What the machine cannot settle, a person keeps as it is.
+    let keep = format!("{base}/segments/{}/keep", stutter["id"].as_str().unwrap());
+    let (status, kept) = call(&server, "POST", &keep, None).await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(
+        (kept["status"].as_str(), kept["review_note"].as_str()),
+        (Some("passed"), Some("kept"))
+    );
+    let (status, _) = call(&server, "POST", &keep, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, review) = call(&server, "GET", &format!("{base}/review"), None).await;
+    assert_eq!(
+        (review["kept"].as_u64(), review["settled_by_names"].as_u64()),
+        (Some(1), Some(1))
+    );
+    assert_eq!(review["flagged"], json!([]));
+
+    // A respelling regenerates every passage with the name, then the book again.
+    let respell = json!({"pronunciations": [{"written": "Esmira", "spoken": "Ez-meera"}]});
+    let uri = format!("{base}/pronunciations");
+    let (status, reply) = call(&server, "PUT", &uri, Some(respell.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["redone"], 3);
+    let (_, review) = call(&server, "GET", &format!("{base}/review"), None).await;
+    let render = review["render_job"]["id"].as_str().unwrap().to_string();
+    let export = review["export_job"]["id"].as_str().unwrap().to_string();
+    assert_ne!(export, again);
+    assert_eq!(
+        wait_for(&server, &render, &["succeeded", "failed"]).await["status"],
+        "succeeded"
+    );
+    assert_eq!(
+        wait_for(&server, &export, &["succeeded", "failed"]).await["status"],
+        "succeeded"
+    );
+    let (_, review) = call(&server, "GET", &format!("{base}/review"), None).await;
+    assert_eq!(review["names"][0]["spoken"], "Ez-meera");
+    assert_eq!(review["pronunciations"], respell["pronunciations"]);
+    assert_eq!(review["counts"]["pending"], 0);
+    // Saving the same list again changes nothing.
+    let (_, reply) = call(&server, "PUT", &uri, Some(respell)).await;
+    assert_eq!(reply["redone"], 0);
+    let (status, _) = call(
+        &server,
+        "PUT",
+        &uri,
+        Some(json!({"pronunciations": [{"written": "Esmira", "spoken": ""}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // An edited passage remembers the book's wording and is generated without being asked.
+    let target = passage(&passages(&server, &base).await, "The end came").clone();
+    let uri = format!("{base}/segments/{}", target["id"].as_str().unwrap());
+    let (status, edited) = call(
+        &server,
+        "PATCH",
+        &uri,
+        Some(json!({"text": "The end came at last."})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["original_text"], target["text"]);
+    let (_, review) = call(&server, "GET", &format!("{base}/review"), None).await;
+    assert_eq!(review["edited"], 1);
+    let render = review["render_job"]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        wait_for(&server, &render, &["succeeded", "failed"]).await["status"],
+        "succeeded"
+    );
+    // Restoring the book's wording forgets the change.
+    let (_, restored) = call(
+        &server,
+        "PATCH",
+        &uri,
+        Some(json!({"text": target["text"]})),
+    )
+    .await;
+    assert_eq!(restored["original_text"], Value::Null);
+    let render = call(&server, "GET", &base, None).await.1["render_job"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    wait_for(&server, &render, &["succeeded", "failed"]).await;
+    server.app.shutdown().await;
+}

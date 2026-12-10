@@ -52,3 +52,14 @@ def test_only_long_recordings_are_transcribed_in_batches(tmp_path, monkeypatch, 
     assert used.calls[0].get("batch_size") == (8 if skip_silence else None)
     # A check on generated speech must hear everything, repeats included.
     assert used.calls[0]["vad_filter"] is skip_silence
+    assert "hotwords" not in used.calls[0]
+
+
+def test_names_are_passed_as_hotwords(tmp_path):
+    recognizer = FakeRecognizer()
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"x")
+    engine = Engine()
+    engine._model = recognizer
+    engine.transcribe({"audio_path": str(audio), "hotwords": " Stormwarden Esmira "}, FakeContext())
+    assert recognizer.calls[0]["hotwords"] == "Stormwarden Esmira"

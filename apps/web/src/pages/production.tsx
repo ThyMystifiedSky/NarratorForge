@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Pause, Play, RotateCcw, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router";
 
 import { NewProduction } from "@/components/production/new-production";
 import { Button } from "@/components/ui/button";
@@ -287,7 +288,12 @@ function Detail({ summary }: { summary: ProductionSummary }) {
         <Meter label="Passages generated" value={made} max={counts.total} />
         {counts.needs_review + counts.failed > 0 && (
           <p className="flex gap-2">
-            {counts.needs_review > 0 && <Badge tone="warning">{counts.needs_review} to review</Badge>}
+            {counts.needs_review > 0 && (
+              <Link to={`/quality?production=${production.id}`} className="inline-flex items-center gap-1">
+                <Badge tone="warning">{counts.needs_review} to review</Badge>
+                <span className="text-xs text-primary underline">Open quality review</span>
+              </Link>
+            )}
             {counts.failed > 0 && <Badge tone="danger">{counts.failed} failed</Badge>}
           </p>
         )}

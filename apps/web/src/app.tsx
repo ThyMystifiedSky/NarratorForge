@@ -19,6 +19,7 @@ import JobsPage from "@/pages/jobs";
 import LibraryPage from "@/pages/library";
 import ModelsPage from "@/pages/models";
 import ProductionPage from "@/pages/production";
+import QualityPage from "@/pages/quality";
 import SeriesPage from "@/pages/series";
 import SettingsPage from "@/pages/settings";
 import SpeechPage from "@/pages/speech";
@@ -32,6 +33,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/datasets": DatasetsPage,
   "/training": TrainingPage,
   "/production": ProductionPage,
+  "/quality": QualityPage,
   "/models": ModelsPage,
   "/speech": SpeechPage,
   "/jobs": JobsPage,

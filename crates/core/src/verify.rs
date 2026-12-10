@@ -4,6 +4,8 @@
 //! some words their own way ("17th" for "seventeenth", unfamiliar names), so an isolated
 //! difference is tolerated and several in a row are not.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::numbers::{as_digits, join_digit_groups};
@@ -115,10 +117,33 @@ fn tokens(text: &str) -> Vec<String> {
     as_digits(words)
 }
 
+/// Joins two neighbouring words when together they are one word of the other text, since
+/// recognizers split invented compounds ("Stormwarden" heard as "storm warden").
+fn join_split_words(words: Vec<String>, other: &[String]) -> Vec<String> {
+    let known: HashSet<&str> = other.iter().map(String::as_str).collect();
+    let mut joined = Vec::with_capacity(words.len());
+    let mut at = 0;
+    while at < words.len() {
+        if let Some(next) = words.get(at + 1) {
+            let both = format!("{}{next}", words[at]);
+            let each_known = known.contains(words[at].as_str()) && known.contains(next.as_str());
+            if known.contains(both.as_str()) && !each_known {
+                joined.push(both);
+                at += 2;
+                continue;
+            }
+        }
+        joined.push(words[at].clone());
+        at += 1;
+    }
+    joined
+}
+
 /// Word-level edit alignment, counted by kind.
 pub fn compare(expected: &str, heard: &str) -> Comparison {
     let expected = tokens(expected);
-    let mut heard = tokens(heard);
+    let mut heard = join_split_words(tokens(heard), &expected);
+    let expected = join_split_words(expected, &heard);
     heard.truncate(MAX_TOKENS);
     let expected = &expected[..expected.len().min(MAX_TOKENS)];
 
@@ -160,6 +185,125 @@ pub fn compare(expected: &str, heard: &str) -> Comparison {
         missing,
         passed,
     }
+}
+
+/// How one piece of a passage's text compares with what was heard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mark {
+    Same,
+    /// In the text, not heard.
+    Missing,
+    /// Heard as something else, given in `heard`.
+    Changed,
+    /// Heard, not in the text; `text` is what was heard.
+    Added,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Part {
+    pub text: String,
+    pub mark: Mark,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heard: Option<String>,
+}
+
+/// Alignments beyond this many cells are not worth showing word by word.
+const MAX_DIFF_CELLS: usize = 1_000_000;
+
+/// The text cut into pieces marked by how they compare with `heard`, for showing a person
+/// where speech went wrong. Punctuation and spaces are kept as unmarked pieces.
+pub fn diff(expected: &str, heard: &str) -> Vec<Part> {
+    let spans = token_spans(expected);
+    let words: Vec<String> = spans.iter().map(|(w, _)| w.clone()).collect();
+    let heard_words: Vec<String> = token_spans(heard).into_iter().map(|(w, _)| w).collect();
+    let heard_words = join_split_words(heard_words, &words);
+    let (n, m) = (words.len(), heard_words.len());
+    let whole = || {
+        vec![Part {
+            text: expected.to_string(),
+            mark: Mark::Same,
+            heard: None,
+        }]
+    };
+    if (n + 1) * (m + 1) > MAX_DIFF_CELLS {
+        return whole();
+    }
+
+    // cost[i][j]: edits to turn the first i text words into the first j heard words.
+    let width = m + 1;
+    let mut cost = vec![0_u32; (n + 1) * width];
+    for (j, cell) in cost.iter_mut().take(width).enumerate() {
+        *cell = j as u32;
+    }
+    for i in 1..=n {
+        cost[i * width] = i as u32;
+        for j in 1..=m {
+            let wrong = u32::from(words[i - 1] != heard_words[j - 1]);
+            cost[i * width + j] = (cost[(i - 1) * width + j - 1] + wrong)
+                .min(cost[(i - 1) * width + j] + 1)
+                .min(cost[i * width + j - 1] + 1);
+        }
+    }
+    // Walk back: for each text word its mark, and the heard words added before it.
+    let mut marks = vec![(Mark::Same, None::<String>); n];
+    let mut added_before: Vec<Vec<String>> = vec![Vec::new(); n + 1];
+    let (mut i, mut j) = (n, m);
+    while i > 0 || j > 0 {
+        let here = cost[i * width + j];
+        if i > 0 && j > 0 {
+            let wrong = u32::from(words[i - 1] != heard_words[j - 1]);
+            if here == cost[(i - 1) * width + j - 1] + wrong {
+                if wrong == 1 {
+                    marks[i - 1] = (Mark::Changed, Some(heard_words[j - 1].clone()));
+                }
+                i -= 1;
+                j -= 1;
+                continue;
+            }
+        }
+        if i > 0 && here == cost[(i - 1) * width + j] + 1 {
+            marks[i - 1] = (Mark::Missing, None);
+            i -= 1;
+        } else {
+            added_before[i].insert(0, heard_words[j - 1].clone());
+            j -= 1;
+        }
+    }
+
+    let mut parts: Vec<Part> = Vec::new();
+    let mut push = |text: &str, mark: Mark, heard: Option<String>| {
+        if text.is_empty() {
+            return;
+        }
+        if mark == Mark::Same
+            && let Some(last) = parts.last_mut()
+            && last.mark == Mark::Same
+        {
+            last.text.push_str(text);
+            return;
+        }
+        parts.push(Part {
+            text: text.to_string(),
+            mark,
+            heard,
+        });
+    };
+    let mut at = 0;
+    for (index, (_, span)) in spans.iter().enumerate() {
+        push(&expected[at..span.start], Mark::Same, None);
+        for word in &added_before[index] {
+            push(word, Mark::Added, None);
+        }
+        let (mark, heard) = marks[index].clone();
+        push(&expected[span.clone()], mark, heard);
+        at = span.end;
+    }
+    for word in &added_before[n] {
+        push(word, Mark::Added, None);
+    }
+    push(&expected[at..], Mark::Same, None);
+    if parts.is_empty() { whole() } else { parts }
 }
 
 #[cfg(test)]
@@ -261,6 +405,56 @@ mod tests {
         assert!(!compare(LINE, "a ramp on a widow has seen bark or free flights").passed);
         assert!(!compare(LINE, "").passed);
         assert!(!compare("", "").passed);
+    }
+
+    #[test]
+    fn names_the_recognizer_splits_in_two_still_match() {
+        let text = "The Stormwarden snorted and looked at Esmira.";
+        let result = compare(text, "The storm warden snorted and looked at Esmira.");
+        assert_eq!((result.errors(), result.passed), (0, true));
+        // The other way round too.
+        assert_eq!(compare("Storm Warden", "stormwarden").errors(), 0);
+        // Two real words of the text are not merged.
+        assert_eq!(
+            compare("every one of them, everyone", "every one of them everyone").errors(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_diff_marks_missing_changed_and_added_words_in_the_original_text() {
+        let parts = diff(
+            "He looked at Esmira, then left.",
+            "he looked at his mira then left quickly",
+        );
+        let shown: Vec<(&str, Mark, Option<&str>)> = parts
+            .iter()
+            .map(|p| (p.text.as_str(), p.mark, p.heard.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("He looked at ", Mark::Same, None),
+                ("his", Mark::Added, None),
+                ("Esmira", Mark::Changed, Some("mira")),
+                (", then left", Mark::Same, None),
+                ("quickly", Mark::Added, None),
+                (".", Mark::Same, None),
+            ]
+        );
+        let dropped = diff("One two three.", "one three");
+        assert!(
+            dropped
+                .iter()
+                .any(|p| p.text == "two" && p.mark == Mark::Missing)
+        );
+        // The pieces always put the text back together, apart from added words.
+        let text: String = dropped
+            .iter()
+            .filter(|p| p.mark != Mark::Added)
+            .map(|p| p.text.as_str())
+            .collect();
+        assert_eq!(text, "One two three.");
     }
 
     #[test]

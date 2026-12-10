@@ -47,12 +47,7 @@ export const navigation: NavItem[] = [
   { path: "/models", label: "Model manager", icon: Boxes },
   { path: "/speech", label: "Speech lab", icon: AudioLines },
   { path: "/production", label: "Production studio", icon: Clapperboard },
-  {
-    path: "/quality",
-    label: "Quality review",
-    icon: ListChecks,
-    planned: { phase: 6, summary: "Catch skipped, repeated or invented words and compare takes." },
-  },
+  { path: "/quality", label: "Quality review", icon: ListChecks },
   { path: "/jobs", label: "Job queue", icon: Activity },
   { path: "/hardware", label: "Hardware", icon: Cpu },
   { path: "/settings", label: "Settings", icon: Settings },

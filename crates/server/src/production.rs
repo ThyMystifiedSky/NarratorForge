@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use nf_audio::{AudioError, BookTags, ChapterAudio, Ffmpeg, Passage};
+use nf_core::narration::{NameList, Pronunciation, proper_names, speakable};
 use nf_core::speech::{ReferenceAudio, SynthesisRequest, Voice};
-use nf_core::verify::{Verification, VerificationStatus};
+use nf_core::verify::{Verification, VerificationStatus, compare};
 use nf_core::{Job, JobKind, ResourceRequirements};
 use nf_database::{Db, Production, Segment};
 use nf_scheduler::{JobContext, JobError, JobHandler};
@@ -21,6 +22,8 @@ use crate::handlers::{SpeechSynthesis, SynthesisParams, VerificationPlan, model_
 pub(crate) const CHUNK_CHARS: usize = 300;
 /// This many failures in a row means something is wrong with more than the text.
 const FAILURES_BEFORE_STOPPING: u32 = 3;
+/// Takes tried for a flagged passage when its flags are being fixed.
+const FIX_RETAKES: u32 = 4;
 const PAUSE_SENTENCE: f64 = 0.25;
 const PAUSE_PARAGRAPH: f64 = 0.7;
 const PAUSE_TITLE: f64 = 1.2;
@@ -52,6 +55,12 @@ pub struct ProductionSettings {
     /// The narrator's designed voice, when no trained voice or reference clip holds it steady.
     #[serde(default)]
     pub narrator_voice: Option<CastVoice>,
+    /// The book's series, whose later books inherit these respellings.
+    #[serde(default)]
+    pub series_id: Option<Uuid>,
+    /// Words said differently from how they are written, for the whole book.
+    #[serde(default)]
+    pub pronunciations: Vec<Pronunciation>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,6 +139,10 @@ pub struct ProductionParams {
     pub voices_only: bool,
     #[serde(default)]
     pub automatic: bool,
+    /// Render only: settle the flagged passages first. Each is listed with its take count when
+    /// the fix was asked for, so a resumed fix does not redo a passage it already redid.
+    #[serde(default)]
+    pub fix: Vec<(Uuid, i64)>,
 }
 
 pub(crate) fn production_dir(productions_dir: &Path, id: Uuid) -> PathBuf {
@@ -164,16 +177,25 @@ impl ProductionRender {
         &self,
         context: &JobContext,
         settings: &ProductionSettings,
+        names: Vec<String>,
         model_dir: &Path,
         request: SynthesisRequest,
         target: &Path,
     ) -> Result<(f64, Verification), JobError> {
+        let fixing = parse(&context.job).is_ok_and(|p| !p.fix.is_empty());
+        let verification = settings.verification.clone().map(|mut plan| {
+            plan.names = names;
+            if fixing {
+                plan.max_regenerations = plan.max_regenerations.max(FIX_RETAKES);
+            }
+            plan
+        });
         let params = SynthesisParams {
             provider: settings.provider.clone(),
             model_id: self.speech.model.id.to_string(),
             model_revision: settings.model_revision.clone(),
             request,
-            verification: settings.verification.clone(),
+            verification,
             unchecked_reason: None,
         };
         params.request.validate().map_err(JobError::fatal)?;
@@ -237,7 +259,14 @@ impl ProductionRender {
             // sample, so one that failed the word check must not be used or found by a retry.
             let unchecked = target.with_extension("unchecked.wav");
             let (_, verification) = self
-                .clip(context, settings, model_dir, request, &unchecked)
+                .clip(
+                    context,
+                    settings,
+                    Vec::new(),
+                    model_dir,
+                    request,
+                    &unchecked,
+                )
                 .await?;
             if verification.status == VerificationStatus::NeedsReview {
                 let _ = tokio::fs::remove_file(&unchecked).await;
@@ -257,11 +286,79 @@ impl ProductionRender {
         Ok(())
     }
 
+    /// Listens again to each flagged passage with the book's names in mind. Passages heard
+    /// correctly are settled; the rest are queued for new takes.
+    async fn recheck_flagged(
+        &self,
+        context: &JobContext,
+        settings: &ProductionSettings,
+        names: &NameList,
+        folder: &Path,
+        production: Uuid,
+        flagged: &[(Uuid, i64)],
+    ) -> Result<(), JobError> {
+        let db = &self.speech.db;
+        let mut redo = Vec::new();
+        for (index, (id, takes)) in flagged.iter().enumerate() {
+            if context.cancel.is_cancelled() {
+                return Err(JobError::Cancelled);
+            }
+            if context.pause_requested() {
+                self.release_gpu().await;
+                return Err(JobError::Paused);
+            }
+            let Some(segment) = db.segment(*id).await.map_err(fail)? else {
+                continue;
+            };
+            // Already redone by this fix, settled, or changed by someone since.
+            if segment.status != "needs_review" || segment.takes_asked != *takes {
+                continue;
+            }
+            context
+                .progress(
+                    index as f64 / flagged.len().max(1) as f64,
+                    &format!(
+                        "re-checking flagged passage {} of {}",
+                        index + 1,
+                        flagged.len()
+                    ),
+                )
+                .await;
+            let spoken = speakable(&segment.text, &settings.pronunciations);
+            let heard = match &segment.audio {
+                Some(audio) => {
+                    self.speech
+                        .recheck(context, &folder.join(audio), &names.found_in(&spoken))
+                        .await?
+                }
+                None => None,
+            };
+            match heard {
+                Some(heard) if compare(&spoken, &heard).passed => {
+                    db.settle_by_names(*id, &heard).await.map_err(fail)?;
+                }
+                _ => redo.push(*id),
+            }
+        }
+        for audio in db.redo_segments(production, &redo).await.map_err(fail)? {
+            let _ = tokio::fs::remove_file(folder.join(audio)).await;
+        }
+        Ok(())
+    }
+
+    async fn release_gpu(&self) {
+        for provider in &self.speech.providers {
+            provider.unload().await;
+        }
+        self.speech.transcriber.unload().await;
+    }
+
     /// Generates one segment and returns it updated.
     async fn segment(
         &self,
         context: &JobContext,
         settings: &ProductionSettings,
+        names: &NameList,
         model_dir: &Path,
         folder: &Path,
         mut segment: Segment,
@@ -295,8 +392,10 @@ impl ProductionRender {
         } else {
             settings.cfg_value
         };
+        let text = speakable(&segment.text, &settings.pronunciations);
+        let hints = names.found_in(&text);
         let request = SynthesisRequest {
-            text: segment.text.clone(),
+            text,
             voice_description: description,
             reference,
             voice: settings.voice.clone(),
@@ -306,7 +405,14 @@ impl ProductionRender {
         };
         let name = format!("{:06}-{}.wav", segment.position, segment.takes_asked);
         let outcome = self
-            .clip(context, settings, model_dir, request, &folder.join(&name))
+            .clip(
+                context,
+                settings,
+                hints,
+                model_dir,
+                request,
+                &folder.join(&name),
+            )
             .await;
         match outcome {
             Ok((duration, verification)) => {
@@ -394,6 +500,16 @@ impl JobHandler for ProductionRender {
         if params.automatic && context.job.attempts > 1 {
             db.retry_failed_segments(id).await.map_err(fail)?;
         }
+        let texts = db.segment_texts(id).await.map_err(fail)?;
+        let names = NameList::new(
+            proper_names(texts.iter().map(String::as_str))
+                .into_iter()
+                .map(|(name, _)| name),
+        );
+        if !params.fix.is_empty() {
+            self.recheck_flagged(&context, &settings, &names, &folder, id, &params.fix)
+                .await?;
+        }
         let mut done = 0_u64;
         let mut failures_in_a_row = 0;
         loop {
@@ -403,10 +519,7 @@ impl JobHandler for ProductionRender {
             if context.pause_requested() {
                 // Whoever paused probably wants the GPU, so its memory is freed now rather
                 // than after the idle timeout.
-                for provider in &self.speech.providers {
-                    provider.unload().await;
-                }
-                self.speech.transcriber.unload().await;
+                self.release_gpu().await;
                 return Err(JobError::Paused);
             }
             let counts = db.segment_counts(id).await.map_err(fail)?;
@@ -426,7 +539,7 @@ impl JobHandler for ProductionRender {
                 )
                 .await;
             let updated = self
-                .segment(&context, &settings, &model_dir, &folder, next)
+                .segment(&context, &settings, &names, &model_dir, &folder, next)
                 .await?;
             // Edited or reset while generating: the result no longer matches, so it goes.
             if !db.finish_segment(&updated).await.map_err(fail)?

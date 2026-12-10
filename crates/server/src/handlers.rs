@@ -40,6 +40,9 @@ pub struct SynthesisParams {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerificationPlan {
     pub max_regenerations: u32,
+    /// Names the text uses, given to the recognizer so it spells them the book's way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
 }
 
 pub(crate) fn model_error(error: ModelError) -> JobError {
@@ -184,6 +187,7 @@ impl SpeechSynthesis {
         context: &JobContext,
         model_dir: &Path,
         audio: &Path,
+        names: &[String],
     ) -> Result<Transcription, ProviderError> {
         let progress = context.progress_channel();
         let mut on_update = |update: Update| {
@@ -198,7 +202,10 @@ impl SpeechSynthesis {
             .transcribe(
                 audio,
                 model_dir,
-                TranscribeOptions::default(),
+                TranscribeOptions {
+                    hotwords: (!names.is_empty()).then(|| names.join(" ")),
+                    ..TranscribeOptions::default()
+                },
                 context.job.id,
                 &context.cancel,
                 &mut on_update,
@@ -274,8 +281,9 @@ impl SpeechSynthesis {
             let Some(checker_dir) = &checker else {
                 return Ok((candidate, Verification::not_checked(unchecked)));
             };
+            let names = params.verification.as_ref().map_or(&[][..], |p| &p.names);
             let heard = match self
-                .transcribe(context, checker_dir, &candidate.partial)
+                .transcribe(context, checker_dir, &candidate.partial, names)
                 .await
             {
                 Ok(transcription) => transcription.text,
@@ -316,6 +324,30 @@ impl SpeechSynthesis {
             kept,
         };
         Ok((best, verification))
+    }
+
+    /// What the recognizer hears in existing audio, given the names it should contain.
+    /// `None` when nothing can check it.
+    pub(crate) async fn recheck(
+        &self,
+        context: &JobContext,
+        audio: &Path,
+        names: &[String],
+    ) -> Result<Option<String>, JobError> {
+        let checker = match self
+            .models
+            .ensure_verified(self.transcription_model, &context.cancel, |_, _| {})
+            .await
+        {
+            Ok(dir) => dir,
+            Err(ModelError::Cancelled) => return Err(JobError::Cancelled),
+            Err(_) => return Ok(None),
+        };
+        match self.transcribe(context, &checker, audio, names).await {
+            Ok(transcription) => Ok(Some(transcription.text)),
+            Err(error) if error.is_cancelled() => Err(JobError::Cancelled),
+            Err(_) => Ok(None),
+        }
     }
 }
 

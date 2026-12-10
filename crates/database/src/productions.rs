@@ -36,6 +36,11 @@ pub struct Segment {
     pub heard: Option<String>,
     pub error: Option<String>,
     pub takes_asked: i64,
+    /// How a flagged passage was settled: `kept` by a person, or `names` when a check that
+    /// knew the book's names heard it correctly.
+    pub review_note: Option<String>,
+    /// The book's wording, when the text was changed.
+    pub original_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
@@ -86,6 +91,8 @@ fn segment(row: &SqliteRow) -> Result<Segment> {
         heard: row.try_get("heard")?,
         error: row.try_get("error")?,
         takes_asked: row.try_get("takes_asked")?,
+        review_note: row.try_get("review_note")?,
+        original_text: row.try_get("original_text")?,
     })
 }
 
@@ -272,7 +279,8 @@ impl Db {
     /// Records the outcome of generating a segment, unless it was changed meanwhile.
     pub async fn finish_segment(&self, segment: &Segment) -> Result<bool> {
         let changed = sqlx::query(
-            "UPDATE segments SET status = ?, audio = ?, duration_secs = ?, heard = ?, error = ? \
+            "UPDATE segments SET status = ?, audio = ?, duration_secs = ?, heard = ?, error = ?, \
+             review_note = NULL \
              WHERE id = ? AND status = 'pending' AND text = ? AND takes_asked = ?",
         )
         .bind(segment.status.as_str())
@@ -289,12 +297,17 @@ impl Db {
         Ok(changed > 0)
     }
 
-    /// Marks a segment to be generated again, optionally with new text.
+    /// Marks a segment to be generated again, optionally with new text. The book's wording
+    /// is remembered the first time it changes and forgotten when it is restored.
     pub async fn redo_segment(&self, id: Uuid, text: Option<&str>) -> Result<bool> {
         let changed = sqlx::query(
-            "UPDATE segments SET status = 'pending', text = COALESCE(?, text), audio = NULL, \
-             duration_secs = NULL, heard = NULL, error = NULL, takes_asked = takes_asked + 1 \
-             WHERE id = ?",
+            "UPDATE segments SET status = 'pending', text = COALESCE(?1, text), audio = NULL, \
+             duration_secs = NULL, heard = NULL, error = NULL, takes_asked = takes_asked + 1, \
+             review_note = NULL, original_text = CASE \
+               WHEN ?1 IS NULL THEN original_text \
+               WHEN ?1 = COALESCE(original_text, text) THEN NULL \
+               ELSE COALESCE(original_text, text) END \
+             WHERE id = ?2",
         )
         .bind(text)
         .bind(id.to_string())
@@ -302,6 +315,84 @@ impl Db {
         .await?
         .rows_affected();
         Ok(changed > 0)
+    }
+
+    /// Marks several segments of one production to be generated again with their text
+    /// unchanged. Returns the audio files that no longer belong to a passage.
+    pub async fn redo_segments(&self, production_id: Uuid, ids: &[Uuid]) -> Result<Vec<String>> {
+        let mut tx = self.pool.begin().await?;
+        let mut discarded = Vec::new();
+        for id in ids {
+            let audio: Option<Option<String>> =
+                sqlx::query_scalar("SELECT audio FROM segments WHERE id = ? AND production_id = ?")
+                    .bind(id.to_string())
+                    .bind(production_id.to_string())
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            let Some(audio) = audio else { continue };
+            sqlx::query(
+                "UPDATE segments SET status = 'pending', audio = NULL, duration_secs = NULL, \
+                 heard = NULL, error = NULL, takes_asked = takes_asked + 1, review_note = NULL \
+                 WHERE id = ?",
+            )
+            .bind(id.to_string())
+            .execute(&mut *tx)
+            .await?;
+            discarded.extend(audio);
+        }
+        tx.commit().await?;
+        Ok(discarded)
+    }
+
+    /// Accepts a flagged passage as it is. `false` if it was not waiting for review.
+    pub async fn keep_segment(&self, production_id: Uuid, id: Uuid) -> Result<bool> {
+        let changed = sqlx::query(
+            "UPDATE segments SET status = 'passed', review_note = 'kept' \
+             WHERE id = ? AND production_id = ? AND status IN ('needs_review', 'not_checked')",
+        )
+        .bind(id.to_string())
+        .bind(production_id.to_string())
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(changed > 0)
+    }
+
+    /// Settles a flagged passage that a check knowing the book's names heard correctly.
+    pub async fn settle_by_names(&self, id: Uuid, heard: &str) -> Result<bool> {
+        let changed = sqlx::query(
+            "UPDATE segments SET status = 'passed', review_note = 'names', heard = ? \
+             WHERE id = ? AND status = 'needs_review'",
+        )
+        .bind(heard)
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(changed > 0)
+    }
+
+    /// Every passage's text, in reading order.
+    pub async fn segment_texts(&self, production_id: Uuid) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT text FROM segments WHERE production_id = ? ORDER BY position",
+        )
+        .bind(production_id.to_string())
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn set_production_settings(
+        &self,
+        production_id: Uuid,
+        settings: &serde_json::Value,
+    ) -> Result<()> {
+        sqlx::query("UPDATE productions SET settings = ? WHERE id = ?")
+            .bind(settings.to_string())
+            .bind(production_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     /// Stores new settings and marks every passage of one speaker (`None`: the narrator) to be

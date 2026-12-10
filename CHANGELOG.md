@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 ## [Unreleased]
 
 ### Added
+- Quality review page: flagged passages worst first, with missing, misheard and added words
+  marked in the text; keyboard listening (keep, new take, edit, hear the passage before);
+  **Fix automatically**, which hears every flagged passage again knowing the book's names and
+  retakes the rest; a list of the book's names with a passage to hear each in and
+  respellings that regenerate every passage using them. Changes are generated and the book
+  exported again without further clicks.
+- Production: the voice is given speakable text (respellings, shortened sound effects,
+  stat-list symbols read as pauses), and the word check is told the passage's names.
 - Production: Pause finishes the passage in progress, frees the GPU and stops; Resume
   continues where it stopped, and the automatic export still runs at the end. Pausing loses
   no generated audio.
@@ -15,6 +23,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 - The project brief and a staged progress checklist in `docs/`.
 
 ### Fixed
+- Word check: a name the recognizer splits in two ("storm warden") no longer counts as two
+  errors.
 - Datasets: words Whisper reports twice are merged, and a pause swallowed by a sentence's first
   word is found, so more samples are kept with cleaner edges.
 - Datasets: a misheard first or last word (often an invented name) now stays in its sentence

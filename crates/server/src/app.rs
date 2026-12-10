@@ -511,6 +511,7 @@ impl App {
             Ok(()) => Ok((
                 Some(VerificationPlan {
                     max_regenerations: settings.max_regenerations,
+                    names: Vec::new(),
                 }),
                 None,
             )),
@@ -520,7 +521,10 @@ impl App {
     }
 
     /// Never substitutes another engine silently: output differs between them.
-    fn speech_provider(&self, wanted: Option<&str>) -> Result<&Arc<dyn SpeechProvider>, AppError> {
+    pub(crate) fn speech_provider(
+        &self,
+        wanted: Option<&str>,
+    ) -> Result<&Arc<dyn SpeechProvider>, AppError> {
         let wanted = wanted.unwrap_or(NATIVE_ID);
         let provider = self
             .providers
@@ -535,7 +539,7 @@ impl App {
         production_dir(&self.config.productions_dir(), id)
     }
 
-    async fn require_production(&self, id: Uuid) -> Result<Production, AppError> {
+    pub(crate) async fn require_production(&self, id: Uuid) -> Result<Production, AppError> {
         self.db
             .production(id)
             .await?
@@ -712,6 +716,11 @@ impl App {
                 reference.is_some() || description.is_some(),
             )
             .await?;
+        // Names are said the same way throughout a series.
+        let pronunciations = match book.series_id {
+            Some(series) => self.series_pronunciations(series).await?,
+            None => Vec::new(),
+        };
         let mut production = Production {
             id,
             title: input
@@ -736,6 +745,8 @@ impl App {
                 verification,
                 cast: speaking,
                 narrator_voice,
+                series_id: book.series_id,
+                pronunciations,
             })
             .map_err(|e| AppError::Invalid(e.to_string()))?,
             render_job: None,
@@ -760,6 +771,8 @@ impl App {
                     heard: None,
                     error: None,
                     takes_asked: 0,
+                    review_note: None,
+                    original_text: None,
                 },
             )
             .collect();
@@ -839,7 +852,7 @@ impl App {
         })
     }
 
-    async fn unfinished_for(
+    pub(crate) async fn unfinished_for(
         &self,
         kind: JobKind,
         production: Uuid,
@@ -875,7 +888,7 @@ impl App {
         self.queue_render(id, true).await
     }
 
-    async fn queue_render(&self, id: Uuid, voices_only: bool) -> Result<Job, AppError> {
+    pub(crate) async fn queue_render(&self, id: Uuid, voices_only: bool) -> Result<Job, AppError> {
         let invalid = |message: &str| AppError::Invalid(message.into());
         let _queueing = self.queueing.lock().await;
         let production = self.require_production(id).await?;
@@ -1018,6 +1031,11 @@ impl App {
                 .join("segments")
                 .join(audio);
             let _ = tokio::fs::remove_file(path).await;
+        }
+        // The new take is generated and the book exported again without being asked. The
+        // passage is already marked, so a refusal here leaves it for the next render.
+        if let Err(error) = self.queue_update(production).await {
+            tracing::warn!(%error, "could not queue generation after a redo");
         }
         Ok(self.db.segment(segment).await?)
     }

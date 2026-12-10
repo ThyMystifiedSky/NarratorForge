@@ -176,7 +176,8 @@ passages. That panel favoured it with a home advantage.
 - [ ] Splitting profiles
 - [ ] Titles and relationships
 - [ ] Emotion, scene, narrator or inner-monologue and performance analysis
-- [ ] Pronunciation suggestions and dictionary
+- [ ] Pronunciation suggestions and dictionary (Partial: the book's names are found and
+      listed for respelling; nothing suggests a respelling)
 - [ ] Narrator profiles with recorded consent
 - [ ] Character reference recordings and dialogue samples from the audiobooks
 - [ ] Accent, pacing and speaking-style profiles
@@ -194,6 +195,7 @@ passages. That panel favoured it with a home advantage.
 - [x] Edit and regenerate single passages
 - [x] Voice previews before generating
 - [ ] Choose series, narrator profile, pronunciation dictionary and performance settings
+      (Partial: respellings per book, inherited within a series)
 - [ ] Continuity conditioning between passages
 - [ ] Emotion and performance direction
 - [ ] One whole real book produced
@@ -224,9 +226,11 @@ passages. That panel favoured it with a home advantage.
 - [ ] Dashboard (Partial: no recent projects or training experiments)
 - [ ] Narrators page
 - [ ] Alignment editor with waveform and movable cuts
-- [ ] Quality review page
+- [x] Quality review page (flagged passages worst first with marked differences, keyboard
+      listening, automatic fix, names and respellings; tested with the test workers, not yet
+      used on a real book)
 - [ ] Production studio ebook import (Partial: import is on the library page)
-- [ ] Pronunciation corrections
+- [x] Pronunciation corrections (per book, inherited within a series)
 - [ ] Audio comparison in the training studio
 - [ ] Keyboard navigation and contrast review (Partial: automated axe checks only)
 

@@ -112,6 +112,13 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/productions/{id}/segments", get(list_segments))
         .route("/productions/{id}/segments/{segment}", patch(redo_segment))
         .route(
+            "/productions/{id}/segments/{segment}/keep",
+            post(keep_segment),
+        )
+        .route("/productions/{id}/review", get(production_review))
+        .route("/productions/{id}/fix", post(fix_flagged))
+        .route("/productions/{id}/pronunciations", put(set_pronunciations))
+        .route(
             "/productions/{id}/segments/{segment}/audio",
             get(segment_audio),
         )
@@ -856,6 +863,43 @@ async fn redo_segment(
 ) -> ApiResult<nf_database::Segment> {
     let updated = app.redo_segment(id, segment, change.text).await?;
     Ok(Json(updated.ok_or_else(ApiError::not_found)?))
+}
+
+async fn keep_segment(
+    State(app): Shared,
+    Path((id, segment)): Path<(Uuid, Uuid)>,
+) -> ApiResult<nf_database::Segment> {
+    let kept = app.keep_segment(id, segment).await?;
+    Ok(Json(kept.ok_or_else(ApiError::not_found)?))
+}
+
+async fn production_review(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> ApiResult<crate::review::Review> {
+    Ok(Json(app.review(id).await?))
+}
+
+async fn fix_flagged(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    Ok((StatusCode::ACCEPTED, Json(app.fix_flagged(id).await?)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pronunciations {
+    pronunciations: Vec<nf_core::narration::Pronunciation>,
+}
+
+async fn set_pronunciations(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(input): Body<Pronunciations>,
+) -> ApiResult<Value> {
+    let redone = app.set_pronunciations(id, input.pronunciations).await?;
+    Ok(Json(json!({ "redone": redone })))
 }
 
 async fn serve_file(path: std::path::PathBuf, request: Request) -> Result<Response, ApiError> {

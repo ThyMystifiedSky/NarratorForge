@@ -50,7 +50,11 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `POST /productions/{id}/voices/{key}/redo` | Choose a new take and mark that speaker's passages for regeneration |
 | `GET /productions/{id}/voices/{key}/audio` | Play the current preview WAV, with range requests |
 | `GET /productions/{id}/segments?status=&offset=&limit=` | Passages |
-| `PATCH /productions/{id}/segments/{segment}` `{text?}`, `GET .../audio` | Redo a passage; its audio |
+| `PATCH /productions/{id}/segments/{segment}` `{text?}`, `GET .../audio` | Redo a passage, generate it straight away and export the book again afterwards; its audio. The book's wording is kept in `original_text` while the text differs. |
+| `POST /productions/{id}/segments/{segment}/keep` | Accept a flagged passage as it sounds (`review_note: "kept"`) |
+| `GET /productions/{id}/review` | Flagged passages worst first, each with the spoken text marked against what was heard (`parts`), the book's names with an example passage, and the respellings |
+| `POST /productions/{id}/fix` | Settle flagged passages without a person: hear each again knowing the book's names, give the rest up to five new takes, then export again (202) |
+| `PUT /productions/{id}/pronunciations` `{pronunciations: [{written, spoken}]}` | Replace the book's respellings and regenerate every passage whose wording they change; returns `{redone}` |
 | `GET /productions/{id}/files/{format}/{name}` | Download an exported file |
 | `GET /training`, `POST /training` `{dataset_id, name, config?}` | Runs, availability and default settings; start a run (202) |
 | `GET /training/{id}`, `DELETE /training/{id}` | Run, job, checkpoints and loss curves; delete with its files |

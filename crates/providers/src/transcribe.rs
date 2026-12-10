@@ -31,11 +31,13 @@ pub struct Transcription {
 }
 
 /// English only for now.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct TranscribeOptions {
     /// Drop long silences before recognition. Off when checking generated speech, where
     /// everything that was said must be seen.
     pub skip_silence: bool,
+    /// Names the speech should contain, as hint words for the recognizer.
+    pub hotwords: Option<String>,
 }
 
 #[async_trait]
@@ -131,6 +133,7 @@ impl Transcriber for WhisperWorker {
                 "audio_path": audio,
                 "language": "en",
                 "skip_silence": options.skip_silence,
+                "hotwords": options.hotwords,
             }),
             job_id,
             cancel,
