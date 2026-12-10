@@ -61,9 +61,10 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `POST /training/{id}/resume` | Continue from the last checkpoint (202) |
 | `GET /datasets`, `POST /datasets` `{name, recording_ids, text_source?, min_secs?, max_secs?, min_confidence?, narration_only?}` | List or queue a build. `narration_only` holds quoted ebook passages out of training. |
 | `GET /datasets/{id}`, `DELETE /datasets/{id}` | One dataset; delete it and its export |
-| `GET /datasets/{id}/samples?filter=&offset=&limit=` | `all`, `included`, `excluded`, `train` or `validation`. Split filters return included samples |
-| `PATCH /samples/{id}` `{included?, corrected?}` | Review; empty `corrected` clears it |
-| `GET /samples/{id}/audio` | The clip as FLAC, cut on demand |
+| `GET /datasets/{id}/samples?filter=&offset=&limit=&order=` | `all`, `included`, `excluded`, `train` or `validation`. Split filters return included samples. `order=confidence` lists the least confident first |
+| `PATCH /samples/{id}` `{included?, corrected?, start_secs?, end_secs?}` | Review; empty `corrected` clears it. A new cut needs both times (0.3–60 s long), refuses while the dataset exports, recomputes the heard text and marks the dataset as needing export again |
+| `GET /samples/{id}/audio?pad=` | The clip as FLAC, cut on demand; `pad` (up to 10 s) adds recording either side |
+| `GET /samples/{id}/alignment?pad=` | The sample, the padded window it sits in, and the transcript's timed words in that window, each marked as inside the cut or not |
 | `POST /datasets/{id}/export` | Queue an export (202) |
 | `DELETE /library/books/{id}` | Remove from the library; the original stays |
 

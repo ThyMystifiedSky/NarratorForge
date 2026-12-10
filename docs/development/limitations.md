@@ -1,7 +1,7 @@
 # Known limitations
 
 ## Not built
-Alignment waveform editor, narrator profiles, desktop app, Docker, Unraid, remote and
+Narrator profiles, desktop app, Docker, Unraid, remote and
 multi-GPU workers.
 
 ## Characters

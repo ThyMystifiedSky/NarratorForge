@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Play, Trash2 } from "lucide-react";
+import { Download, Play, Scissors, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
@@ -115,7 +115,7 @@ function NewDataset() {
   );
 }
 
-function SampleRow({ sample, source }: { sample: Sample; source: TextSource }) {
+function SampleRow({ sample, source, dataset }: { sample: Sample; source: TextSource; dataset: string }) {
   const client = useQueryClient();
   const [playing, setPlaying] = useState(false);
   const [text, setText] = useState(sample.corrected ?? sample.text);
@@ -177,9 +177,16 @@ function SampleRow({ sample, source }: { sample: Sample; source: TextSource }) {
         // eslint-disable-next-line jsx-a11y/media-has-caption -- the text is shown above
         <audio controls autoPlay src={api.sampleAudioUrl(sample.id)} className="h-9 w-full" />
       ) : (
-        <Button variant="outline" size="sm" onClick={() => setPlaying(true)}>
-          <Play /> Listen
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={() => setPlaying(true)}>
+            <Play /> Listen
+          </Button>
+          <Button variant="ghost" size="sm" asChild>
+            <Link to={`/alignment?dataset=${dataset}&sample=${sample.id}`}>
+              <Scissors /> Adjust the cut
+            </Link>
+          </Button>
+        </div>
       )}
     </li>
   );
@@ -265,7 +272,7 @@ function DatasetDetail({ dataset }: { dataset: Dataset }) {
       {samples.data?.length === 0 && <Empty>No samples here.</Empty>}
       <ul className="divide-y divide-border">
         {samples.data?.map((sample) => (
-          <SampleRow key={sample.id} sample={sample} source={dataset.text_source} />
+          <SampleRow key={sample.id} sample={sample} source={dataset.text_source} dataset={dataset.id} />
         ))}
       </ul>
     </Card>

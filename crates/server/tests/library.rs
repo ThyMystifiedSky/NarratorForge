@@ -937,6 +937,83 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
     .await;
     assert_eq!(corrected["corrected"], "Fixed words.");
 
+    // The alignment editor shows a cut against the words heard around it, and moves it.
+    let (status, aligned) = call(
+        &server,
+        "GET",
+        &format!("/api/samples/{second_id}/alignment?pad=2"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{aligned}");
+    let start = aligned["sample"]["start_secs"].as_f64().unwrap();
+    assert!(aligned["window_start"].as_f64().unwrap() <= start);
+    assert!(
+        aligned["window_end"].as_f64().unwrap() > aligned["sample"]["end_secs"].as_f64().unwrap()
+    );
+    let inside: Vec<&Value> = aligned["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["inside"] == true)
+        .collect();
+    assert!(inside.len() >= 2, "{aligned}");
+    // Cut off the first word.
+    let new_start = inside[1]["start_secs"].as_f64().unwrap();
+    let end = aligned["sample"]["end_secs"].as_f64().unwrap();
+    let (status, recut) = call(
+        &server,
+        "PATCH",
+        &patch(second_id),
+        Some(json!({ "start_secs": new_start, "end_secs": end })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{recut}");
+    assert!((recut["start_secs"].as_f64().unwrap() - new_start).abs() < 0.001);
+    let first_word = inside[0]["text"].as_str().unwrap().trim();
+    assert!(
+        !recut["heard"].as_str().unwrap().starts_with(first_word),
+        "{recut}"
+    );
+    assert_eq!(
+        recut["corrected"], "Fixed words.",
+        "the rest of the review is kept"
+    );
+    for bad in [
+        json!({ "start_secs": new_start }),
+        json!({ "start_secs": new_start, "end_secs": new_start + 0.1 }),
+        json!({ "start_secs": -1.0, "end_secs": 2.0 }),
+    ] {
+        let (status, _) = call(&server, "PATCH", &patch(second_id), Some(bad.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    let request = Request::builder()
+        .uri(format!("/api/samples/{second_id}/audio?pad=1"))
+        .header(header::HOST, "127.0.0.1:7878")
+        .body(Body::empty())
+        .unwrap();
+    let response = server.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    // The editor can start with the samples aligned least confidently.
+    let (_, weakest) = call(
+        &server,
+        "GET",
+        &format!("{samples_url}?order=confidence&limit=500"),
+        None,
+    )
+    .await;
+    let confidences: Vec<f64> = weakest["samples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["confidence"].as_f64().unwrap())
+        .collect();
+    assert!(confidences.len() > 1);
+    assert!(
+        confidences.windows(2).all(|pair| pair[0] <= pair[1]),
+        "{confidences:?}"
+    );
+
     let export = format!("/api/datasets/{dataset}/export");
     let exported = finish(
         &server,
@@ -976,6 +1053,19 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
         assert!(line["duration"].as_f64().unwrap() > 0.0);
     }
     assert!(folder.join("dataset.json").is_file());
+
+    // A cut moved after export means the export is out of date until it is made again.
+    let dataset_uri = format!("/api/datasets/{dataset}");
+    assert!(call(&server, "GET", &dataset_uri, None).await.1["exported_at"].is_i64());
+    let (status, _) = call(
+        &server,
+        "PATCH",
+        &patch(second_id),
+        Some(json!({ "start_secs": start, "end_secs": end })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(call(&server, "GET", &dataset_uri, None).await.1["exported_at"].is_null());
 
     // Asking twice queues one export: two would write into the same folder.
     let (first, second) = tokio::join!(

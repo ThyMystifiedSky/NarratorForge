@@ -225,7 +225,8 @@ passages. That panel favoured it with a home advantage.
       settings, speech lab
 - [ ] Dashboard (Partial: no recent projects or training experiments)
 - [ ] Narrators page
-- [ ] Alignment editor with waveform and movable cuts
+- [x] Alignment editor with waveform and movable cuts (drag, nudge, snap to words, least
+      confident first; tested with synthetic audio, not yet used on a real dataset)
 - [x] Quality review page (flagged passages worst first with marked differences, keyboard
       listening, automatic fix, names and respellings; tested with the test workers, not yet
       used on a real book)

@@ -11,6 +11,7 @@ import { useLiveEvents } from "@/lib/live";
 import { applyTheme, useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { navigation, type NavItem } from "@/navigation";
+import AlignmentPage from "@/pages/alignment";
 import CharactersPage from "@/pages/characters";
 import DashboardPage from "@/pages/dashboard";
 import DatasetsPage from "@/pages/datasets";
@@ -34,6 +35,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/training": TrainingPage,
   "/production": ProductionPage,
   "/quality": QualityPage,
+  "/alignment": AlignmentPage,
   "/models": ModelsPage,
   "/speech": SpeechPage,
   "/jobs": JobsPage,

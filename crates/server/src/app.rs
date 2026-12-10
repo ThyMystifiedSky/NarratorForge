@@ -1257,7 +1257,7 @@ impl App {
     }
 
     /// Refuses to read or remove a dataset's folder while it is being written.
-    async fn not_exporting(&self, dataset_id: Uuid) -> Result<(), AppError> {
+    pub(crate) async fn not_exporting(&self, dataset_id: Uuid) -> Result<(), AppError> {
         match self.unfinished_export(dataset_id).await? {
             Some(_) => Err(AppError::Invalid(
                 "this dataset is being exported; wait for it or cancel it".into(),

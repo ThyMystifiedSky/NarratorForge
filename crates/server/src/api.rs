@@ -150,6 +150,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/datasets/{id}/export", post(export_dataset))
         .route("/samples/{id}", patch(review_sample))
         .route("/samples/{id}/audio", get(sample_audio))
+        .route("/samples/{id}/alignment", get(sample_alignment))
         .route("/library/books", get(list_books))
         .route(
             "/library/books/{id}",
@@ -1092,6 +1093,8 @@ async fn delete_dataset(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<V
 #[derive(Deserialize)]
 struct SampleQuery {
     filter: Option<String>,
+    /// `confidence` lists the least confidently aligned samples first.
+    order: Option<String>,
     offset: Option<u32>,
     limit: Option<u32>,
 }
@@ -1111,7 +1114,13 @@ async fn list_samples(
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let samples = app
         .db
-        .samples(id, filter, query.offset.unwrap_or(0), limit)
+        .samples(
+            id,
+            filter,
+            query.order.as_deref() == Some("confidence"),
+            query.offset.unwrap_or(0),
+            limit,
+        )
         .await?;
     Ok(Json(json!({ "samples": samples })))
 }
@@ -1129,6 +1138,9 @@ struct Review {
     included: Option<bool>,
     /// Replacement text; an empty string removes an earlier correction.
     corrected: Option<String>,
+    /// A new cut, in seconds within the recording file; both or neither.
+    start_secs: Option<f64>,
+    end_secs: Option<f64>,
 }
 
 async fn review_sample(
@@ -1147,6 +1159,19 @@ async fn review_sample(
             "the corrected text is too long",
         ));
     }
+    match (review.start_secs, review.end_secs) {
+        (Some(start), Some(end)) => {
+            app.recut_sample(id, start, end).await?;
+        }
+        (None, None) => {}
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_request",
+                "give both the start and the end of the cut",
+            ));
+        }
+    }
     let corrected = review.corrected.as_deref().map(str::trim);
     if !app.db.review_sample(id, review.included, corrected).await? {
         return Err(ApiError::not_found());
@@ -1156,10 +1181,28 @@ async fn review_sample(
     ))
 }
 
-/// The sample's audio, cut from its source on demand for listening.
+#[derive(Deserialize)]
+struct Window {
+    /// Seconds of recording either side of the cut.
+    pad: Option<f64>,
+}
+
+async fn sample_alignment(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Query(window): Query<Window>,
+) -> ApiResult<crate::alignment::Alignment> {
+    Ok(Json(
+        app.sample_alignment(id, window.pad.unwrap_or(2.0)).await?,
+    ))
+}
+
+/// The sample's audio, cut from its source on demand for listening. With `pad`, the
+/// recording either side of the cut is included, as the alignment editor shows it.
 async fn sample_audio(
     State(app): Shared,
     Path(id): Path<Uuid>,
+    Query(window): Query<Window>,
     request: Request,
 ) -> Result<Response, ApiError> {
     let sample = app.db.sample(id).await?.ok_or_else(ApiError::not_found)?;
@@ -1169,6 +1212,7 @@ async fn sample_audio(
         .find(|f| f.position == sample.file_position)
         .ok_or_else(ApiError::not_found)?;
     let gone = |_| ApiError::not_found();
+    let pad = window.pad.filter(|p| p.is_finite()).unwrap_or(0.0);
     let tools = nf_audio::Ffmpeg::locate().map_err(gone)?;
     let temp = app.config.temp_dir();
     tokio::fs::create_dir_all(&temp)
@@ -1178,8 +1222,8 @@ async fn sample_audio(
     tools
         .extract_clip(
             FsPath::new(&file.path),
-            sample.start_secs,
-            sample.end_secs,
+            crate::alignment::window_start(sample.start_secs, pad),
+            sample.end_secs + pad.clamp(0.0, crate::alignment::MAX_PAD_SECS),
             &clip,
             &app.stop_token(),
         )

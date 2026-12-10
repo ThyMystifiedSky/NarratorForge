@@ -40,7 +40,6 @@ export const navigation: NavItem[] = [
     path: "/alignment",
     label: "Alignment editor",
     icon: Rows3,
-    planned: { phase: 3, summary: "Review how ebook text lines up with the recording." },
   },
   { path: "/datasets", label: "Datasets", icon: Database },
   { path: "/training", label: "Training studio", icon: GraduationCap },

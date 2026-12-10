@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 ## [Unreleased]
 
 ### Added
+- Alignment editor: a training sample's waveform with the recording around it and the
+  transcript's words beneath, least confident samples first. Drag, resize, nudge or snap the
+  cut to the words, hear the cut, the context or a single word, and save from the keyboard.
 - Quality review page: flagged passages worst first, with missing, misheard and added words
   marked in the text; keyboard listening (keep, new take, edit, hear the passage before);
   **Fix automatically**, which hears every flagged passage again knowing the book's names and

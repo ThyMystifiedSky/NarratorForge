@@ -227,10 +227,12 @@ impl Db {
         row.as_ref().map(dataset).transpose()
     }
 
+    /// Samples in reading order, or the least confidently aligned first.
     pub async fn samples(
         &self,
         dataset_id: Uuid,
         filter: SampleFilter,
+        weakest_first: bool,
         offset: u32,
         limit: u32,
     ) -> Result<Vec<SampleRow>> {
@@ -244,19 +246,23 @@ impl Db {
             SampleFilter::Validation => Some("validation"),
             _ => None,
         };
-        let rows = sqlx::query(
+        let sql = if weakest_first {
             "SELECT * FROM samples WHERE dataset_id = ? AND (? IS NULL OR included = ?) \
-             AND (? IS NULL OR split = ?) ORDER BY position LIMIT ? OFFSET ?",
-        )
-        .bind(dataset_id.to_string())
-        .bind(wanted)
-        .bind(wanted)
-        .bind(split)
-        .bind(split)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&self.pool)
-        .await?;
+             AND (? IS NULL OR split = ?) ORDER BY confidence, position LIMIT ? OFFSET ?"
+        } else {
+            "SELECT * FROM samples WHERE dataset_id = ? AND (? IS NULL OR included = ?) \
+             AND (? IS NULL OR split = ?) ORDER BY position LIMIT ? OFFSET ?"
+        };
+        let rows = sqlx::query(sql)
+            .bind(dataset_id.to_string())
+            .bind(wanted)
+            .bind(wanted)
+            .bind(split)
+            .bind(split)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&self.pool)
+            .await?;
         rows.iter().map(sample).collect()
     }
 
@@ -288,6 +294,29 @@ impl Db {
         .execute(&self.pool)
         .await?
         .rows_affected();
+        Ok(changed > 0)
+    }
+
+    /// Moves a sample's cut and records what the transcript heard inside it. The dataset's
+    /// export no longer matches, so it is marked as needing another.
+    pub async fn recut_sample(&self, id: Uuid, start: f64, end: f64, heard: &str) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let changed =
+            sqlx::query("UPDATE samples SET start_secs = ?, end_secs = ?, heard = ? WHERE id = ?")
+                .bind(start)
+                .bind(end)
+                .bind(heard)
+                .bind(id.to_string())
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        sqlx::query(
+            "UPDATE datasets SET exported_at = NULL WHERE id = (SELECT dataset_id FROM samples WHERE id = ?)",
+        )
+        .bind(id.to_string())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         Ok(changed > 0)
     }
 

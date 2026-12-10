@@ -40,7 +40,11 @@ of 2,606 words, including a whole passage, and the name still varied.
      "sand bar") are not differences, except at the very end of a sentence.
    - Join short sentences into samples of 3 to 15 s, never across audio chapters.
    - Move each cut into a measured pause (FFmpeg `silencedetect`, below -40 dB for 80 ms).
-3. **Review** in the Datasets page: listen, include or exclude, correct the text.
+3. **Review** in the Datasets page: listen, include or exclude, correct the text. The
+   **Alignment editor** shows a sample's waveform with two seconds either side and the
+   transcript's words under it, least confident samples first. The cut can be dragged,
+   resized, nudged by 50 ms or snapped to the words it overlaps. Saving a cut recomputes
+   the heard text from the words wholly inside it and marks the dataset for export again.
 4. **Export** (`dataset_export`): the dataset's folder, with `audio/*.flac` (mono, source
    sample rate, no filtering or level changes), `train.jsonl`, `validation.jsonl`
    (`audio`, `text`, `duration`; paths relative to the folder) and `dataset.json` with the
@@ -141,6 +145,8 @@ several clips at once: 166 s against 875 s, byte-identical output.
 - No duplicate detection between samples, no speaker or character labels, no emotion labels.
 - Sample lengths are measured before cuts move, so a clip can be somewhat under 3 s.
 - A recognizer homophone ("rowed" heard as "rode") counts as a difference.
-- No incremental update of a dataset, no Parquet, no waveform editor for moving cuts.
+- No incremental update of a dataset, no Parquet.
+- Moving a cut by hand does not recompute the sample's confidence or recorded differences,
+  and cannot move a sample across a chapter boundary or split one sample in two.
 - The official trainer has used an export from one book and an export from 13 books (188 h).
 - Ebook alignment has been tried on 15 books by two narrators.

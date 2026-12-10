@@ -1,6 +1,7 @@
 //! The application core plus its HTTP API. The CLI and any desktop shell embed this crate;
 //! nothing here depends on a UI framework.
 
+pub mod alignment;
 mod analysis;
 mod api;
 mod app;

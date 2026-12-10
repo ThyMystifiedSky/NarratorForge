@@ -649,7 +649,7 @@ impl DatasetExport {
         loop {
             let batch = self
                 .db
-                .samples(dataset_id, SampleFilter::Included, offset, 200)
+                .samples(dataset_id, SampleFilter::Included, false, offset, 200)
                 .await
                 .map_err(fail)?;
             if batch.is_empty() {

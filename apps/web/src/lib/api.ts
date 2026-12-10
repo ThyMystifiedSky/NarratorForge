@@ -271,6 +271,24 @@ export interface Sample {
 
 export type SampleFilter = "all" | "included" | "excluded" | "validation" | "train";
 
+export interface AlignedWord {
+  text: string;
+  start_secs: number;
+  end_secs: number;
+  confidence: number | null;
+  /** Wholly inside the cut. */
+  inside: boolean;
+}
+
+export interface Alignment {
+  sample: Sample;
+  /** The recording the padded audio covers, in seconds within the file. */
+  window_start: number;
+  window_end: number;
+  words: AlignedWord[];
+  dataset_exported: boolean;
+}
+
 export interface TrainingConfig {
   steps: number;
   batch_size: number;
@@ -676,13 +694,16 @@ export const api = {
     post<{ run: TrainingRun; job: Job }>("/training", input),
   resumeTraining: (id: string) => post<Job>(`/training/${id}/resume`),
   deleteTraining: (id: string) => request<{ ok: boolean }>(`/training/${id}`, { method: "DELETE" }),
-  samples: (id: string, filter: SampleFilter, offset: number, limit: number) =>
+  samples: (id: string, filter: SampleFilter, offset: number, limit: number, weakestFirst = false) =>
     request<{ samples: Sample[] }>(
-      `/datasets/${id}/samples?filter=${filter}&offset=${offset}&limit=${limit}`,
+      `/datasets/${id}/samples?filter=${filter}&offset=${offset}&limit=${limit}${weakestFirst ? "&order=confidence" : ""}`,
     ).then((r) => r.samples),
-  reviewSample: (id: string, change: { included?: boolean; corrected?: string }) =>
-    request<Sample>(`/samples/${id}`, { method: "PATCH", body: JSON.stringify(change) }),
-  sampleAudioUrl: (id: string) => `/api/samples/${id}/audio`,
+  reviewSample: (
+    id: string,
+    change: { included?: boolean; corrected?: string; start_secs?: number; end_secs?: number },
+  ) => request<Sample>(`/samples/${id}`, { method: "PATCH", body: JSON.stringify(change) }),
+  sampleAudioUrl: (id: string, pad?: number) => `/api/samples/${id}/audio${pad ? `?pad=${pad}` : ""}`,
+  sampleAlignment: (id: string, pad: number) => request<Alignment>(`/samples/${id}/alignment?pad=${pad}`),
   exportDataset: (id: string) => post<Job>(`/datasets/${id}/export`),
   deleteDataset: (id: string) => request<{ ok: boolean }>(`/datasets/${id}`, { method: "DELETE" }),
   recording: (id: string) =>
