@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>
+NarratorForge is a local-first studio for audiobook voices: it builds training datasets from
+your own audiobooks, trains LoRA voices for VoxCPM2 with recorded narrator consent, and produces
+whole audiobooks with word checking, review and chaptered M4B export.
+
+This repository ships one app, the NarratorForge server: the library, the jobs and the web UI.
+Voice work runs on a GPU node, a computer with an NVIDIA graphics card that runs NarratorForge
+and lends its GPU to the server. Report problems on GitHub: https://github.com/ThyMystifiedSky/NarratorForge/issues
+  </Profile>
+  <Icon>https://raw.githubusercontent.com/ThyMystifiedSky/NarratorForge/main/apps/desktop/src-tauri/icons/128x128@2x.png</Icon>
+  <WebPage>https://github.com/ThyMystifiedSky/NarratorForge</WebPage>
+</CommunityApplications>

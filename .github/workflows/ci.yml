@@ -44,6 +44,7 @@ jobs:
           uv run --locked ruff check . ../voxcpm ../nanovllm ../transcription ../../benchmarks ../../crates ../../scripts
           uv run --locked ruff format --check . ../voxcpm ../nanovllm ../transcription ../../benchmarks ../../crates ../../scripts
           uv run --locked mypy nf_worker
+          uv run --locked python ../../scripts/check_unraid.py
       # Request validation does not need PyTorch; the GPU environment is not installed here.
       - working-directory: workers/voxcpm
         run: uv run --no-project --with pytest pytest -q tests/test_request.py

@@ -11,7 +11,9 @@ the network, malformed or malicious input, and untrusted model files.
 - Without a token, the `Host` header must be a known local name.
 - State-changing requests from another origin are rejected. No CORS headers are sent.
 - With a token: bearer header, or a random session id in an HttpOnly, SameSite=Strict
-  cookie. The token is compared in constant time and read only from the environment.
+  cookie. The token is compared in constant time and read only from the environment. The
+  container image makes one on first start if none is given, and keeps it readable only by
+  its owner in `api-token` in the data folder.
 - Content-Security-Policy and related headers.
 - 64 KiB request bodies; bounded text lengths; unknown fields rejected.
 - Workers are started with a fixed program and arguments, never through a shell, with tokens

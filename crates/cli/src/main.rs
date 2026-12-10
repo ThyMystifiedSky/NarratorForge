@@ -377,14 +377,39 @@ async fn serve(config: AppConfig, open: bool) -> anyhow::Result<()> {
         open_browser(&format!("http://127.0.0.1:{port}"));
     }
     nf_server::serve(app, listener, async {
-        if let Err(error) = tokio::signal::ctrl_c().await {
-            tracing::error!(%error, "cannot listen for Ctrl+C");
-            std::future::pending::<()>().await;
-        }
+        stop_requested().await;
         tracing::info!("shutting down");
     })
     .await?;
     Ok(())
+}
+
+/// Ctrl+C, or SIGTERM where there is one: `docker stop` sends it, and should stop the server
+/// as cleanly as Ctrl+C does.
+async fn stop_requested() {
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "cannot listen for SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => {
+            if let Err(error) = result {
+                tracing::error!(%error, "cannot listen for Ctrl+C");
+                std::future::pending::<()>().await;
+            }
+        }
+        () = terminate => {}
+    }
 }
 
 /// Follows a job to completion, printing changes. Ctrl+C cancels the job.
@@ -572,7 +597,7 @@ async fn node(config: AppConfig, hub: String, name: Option<String>) -> anyhow::R
     let stop = tokio_util::sync::CancellationToken::new();
     let stopping = stop.clone();
     tokio::spawn(async move {
-        let _ = tokio::signal::ctrl_c().await;
+        stop_requested().await;
         stopping.cancel();
     });
     let (sender, mut status) = tokio::sync::watch::channel(nf_node::NodeStatus::Connecting);

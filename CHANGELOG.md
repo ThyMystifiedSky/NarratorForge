@@ -11,7 +11,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
   **Lend this GPU** in its desktop app. The node connects to the server, fetches what it
   needs by content hash, and sends results and training checkpoints back. Settings choose
   where GPU work runs: a connected node, this computer, or one named node.
-- Dockerfile and compose file for a headless server, not yet built.
+- Dockerfile and compose file for a headless server, not yet built. The container runs as
+  PUID and PGID (Unraid's 99 and 100 by default), and makes an API token on first start if
+  none is set.
+- Unraid Community Applications template (`templates/narratorforge.xml`, `ca_profile.xml`)
+  and a workflow that publishes the image to `ghcr.io/thymystifiedsky/narratorforge` for
+  version tags.
 - Desktop app (`Start NarratorForge Desktop.cmd`): NarratorForge in its own window, running
   inside it, showing the one already running, or showing a server elsewhere. Work keeps
   going in the notification area when the window closes. It has notifications for finished
@@ -55,6 +60,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 - Training: a larger batch no longer silently drops the longer clips.
 
 ### Changed
+- `narratorforge serve` and `narratorforge node` stop as cleanly on SIGTERM, which
+  `docker stop` sends, as on Ctrl+C.
 - Training defaults to a batch of 4 and keeps PyTorch within the free memory: 1.8 times as fast
   per step. It measures every 250 steps instead of 100, and dataset export cuts several
   clips at once.

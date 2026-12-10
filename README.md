@@ -31,7 +31,7 @@ ebook into a chaptered audiobook. Whether a trained voice or a produced book sou
 | Narrator profiles with recorded consent | Tested with test data |
 | Desktop app (Tauri 2) | Runs on Windows: its own server, an existing one, or a remote one |
 | GPU nodes: a server uses another computer's GPU, and the desktop app can lend its GPU | Tested with server and node on one Windows computer over TCP, including real speech |
-| Docker image for a headless server (Unraid) | Written, never built |
+| Docker image for a headless server, and an Unraid Community Applications template | Written, never built; [Unraid guide](docs/user/unraid.md) |
 
 Details and caveats: [known limitations](docs/development/limitations.md).
 

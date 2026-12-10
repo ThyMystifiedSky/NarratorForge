@@ -1,16 +1,19 @@
-# A NarratorForge hub. Not yet tested by the project; see docs/user/unraid.md.
+# A NarratorForge hub built from source; see docs/user/unraid.md. Unraid users can install
+# the published image from Community Applications instead (unraid/narratorforge.xml).
 services:
   narratorforge:
     build: ..
     image: narratorforge:local
     restart: unless-stopped
-    # Unraid's nobody:users; the data folder must be writable by this user.
-    user: "99:100"
     ports:
       - "7878:7878"
     environment:
-      # At least 24 characters. Put it in a .env file beside this one, not here.
-      NARRATORFORGE_API_TOKEN: ${NARRATORFORGE_API_TOKEN:?set NARRATORFORGE_API_TOKEN}
+      # Who owns the files: Unraid's nobody:users.
+      PUID: "99"
+      PGID: "100"
+      # Optional, 24+ characters, in a .env file beside this one. Without it, one is made on
+      # first start, printed in the log and kept in api-token in the data folder.
+      NARRATORFORGE_API_TOKEN: ${NARRATORFORGE_API_TOKEN:-}
     volumes:
       - /mnt/user/appdata/narratorforge:/data
       # Your audiobooks and ebooks; read-only is enough unless you copy files into the library.

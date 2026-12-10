@@ -17,6 +17,7 @@ Invoke-Step "workers/common" { uv run --locked pytest -q }
 Invoke-Step "workers/common" { uv run --locked ruff check . ../voxcpm ../nanovllm ../transcription ../../benchmarks ../../crates ../../scripts }
 Invoke-Step "workers/common" { uv run --locked ruff format --check . ../voxcpm ../nanovllm ../transcription ../../benchmarks ../../crates ../../scripts }
 Invoke-Step "workers/common" { uv run --locked mypy nf_worker }
+Invoke-Step "workers/common" { uv run --locked python ../../scripts/check_unraid.py }
 if (Test-Path (Join-Path $root "workers/voxcpm/.venv")) {
     Invoke-Step "workers/voxcpm" { uv run --locked pytest -q }
 }

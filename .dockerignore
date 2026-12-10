@@ -7,6 +7,7 @@
 !apps/web/
 !apps/desktop/src-tauri/
 !contracts/
+!deploy/entrypoint.sh
 apps/web/node_modules/
 apps/web/dist/
 apps/desktop/src-tauri/gen/

@@ -8,8 +8,8 @@ GPU nodes were tested with the server and the node on one Windows computer, link
 TCP: speech, its word check, transcription, and training with a cancel and a resume (with
 stand-in workers), plus one sentence of real VoxCPM2 speech and Whisper checking on the
 RTX 5090 through a desktop app lending its GPU. Two separate computers, a Linux node, `wss://`
-through a TLS proxy and a node dropping mid-training have not been tried. The Dockerfile and
-`deploy/compose.yaml` have never been built: Docker is not installed where NarratorForge is
+through a TLS proxy and a node dropping mid-training have not been tried. The Dockerfile, its
+entrypoint, `deploy/compose.yaml` and the Unraid template have never been built or run: Docker is not installed where NarratorForge is
 developed. The desktop app's chooser window was not clicked through after lending was added
 to it.
 

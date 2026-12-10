@@ -264,7 +264,8 @@ passages. That panel favoured it with a home advantage.
 - [ ] Linux compiled and run (Partial: code paths written, never run)
 - [ ] WSL2 workers
 - [ ] Docker Compose (Partial: Dockerfile and compose file written, never built)
-- [ ] Unraid (Partial: guide written, never run on Unraid)
+- [ ] Unraid (Partial: Community Applications template, image workflow and guide written;
+      image never built or run on Unraid; not submitted)
 - [x] GPU nodes: a server uses another computer's GPU; the desktop app can lend its GPU
       (server and node tested on one computer over TCP, including real speech on the RTX 5090)
 - [ ] Multi-GPU workers
