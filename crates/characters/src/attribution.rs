@@ -7,7 +7,7 @@ use crate::quotes::{Quote, paragraphs};
 
 /// Most quotes asked about at once, so one bad reply costs little.
 const MAX_QUOTES: usize = 25;
-/// Paragraphs before the first quote, shown for context only.
+/// Paragraphs before and after a group, shown for context only.
 const CONTEXT_PARAGRAPHS: usize = 2;
 const MAX_NAME_CHARS: usize = 80;
 const MAX_DESCRIPTION_CHARS: usize = 500;
@@ -75,6 +75,15 @@ pub fn windows(text: &str, quotes: &[Quote], max_chars: usize) -> Vec<Window> {
             end = paragraph;
             next = after;
         }
+        for _ in 0..CONTEXT_PARAGRAPHS {
+            let Some(following) = paragraphs.get(end + 1) else {
+                break;
+            };
+            if following.end - paragraphs[start].start > max_chars {
+                break;
+            }
+            end += 1;
+        }
         let mut passage = String::new();
         for range in &paragraphs[start..=end] {
             let mut at = range.start;
@@ -107,8 +116,10 @@ Rules:\n\
 the text calls them something else.\n\
 - Otherwise use the character's most complete proper name, or a short consistent description \
 such as \"the farmer\" if they are never named.\n\
+- The person being addressed is different from the speaker. Use speech tags and the surrounding \
+conversation to distinguish them.\n\
 - If you cannot tell who speaks, or the quotation is not speech (a sign, a title, a quoted \
-word), use null.\n\
+word, a displayed system notification, an unspoken thought), use null.\n\
 - confidence is from 0 to 1.\n\
 - In characters, list every speaker with other names the passage uses for them and one short \
 description of who they are and how they sound, based only on the passage.\n\
@@ -300,6 +311,15 @@ mod tests {
             [0..2, 2..3]
         );
         assert!(!small[1].passage.contains("[Q1]"));
+    }
+
+    #[test]
+    fn windows_include_following_context_without_labeling_it_twice() {
+        let text = "“Enough.”\n\nMara lowered her voice.\n\nEveryone stopped moving.";
+        let result = windows(text, &find_quotes(text), 500);
+        assert_eq!(result[0].quotes, 0..1);
+        assert!(result[0].passage.contains("Mara lowered her voice."));
+        assert!(!result[0].passage.contains("[Q2]"));
     }
 
     #[test]

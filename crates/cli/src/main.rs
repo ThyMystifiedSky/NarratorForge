@@ -95,9 +95,12 @@ enum Command {
     /// Find who speaks each quote in an ebook, using the language model from Settings.
     Analyze {
         book: uuid::Uuid,
-        /// Read every chapter again; corrections are kept.
+        /// Read the selected chapters again; corrections are kept.
         #[arg(long)]
         restart: bool,
+        /// Chapter position, starting at zero. Repeat to select multiple chapters.
+        #[arg(long = "chapter")]
+        chapters: Vec<i64>,
         /// Choose the model first; saved to Settings.
         #[arg(long)]
         model: Option<String>,
@@ -311,6 +314,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Analyze {
             book,
             restart,
+            chapters,
             model,
         } => {
             let config = AppConfig::load(overrides(None))?;
@@ -320,7 +324,12 @@ async fn main() -> anyhow::Result<()> {
                     settings.llm_model = model;
                     app.db.save_runtime_settings(&settings).await?;
                 }
-                app.submit_analysis(book, restart).await
+                if chapters.is_empty() {
+                    app.submit_analysis(book, restart).await
+                } else {
+                    app.submit_analysis_for_chapters(book, restart, Some(chapters))
+                        .await
+                }
             })
             .await
         }

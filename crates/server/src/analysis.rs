@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nf_characters::{
-    KnownCharacter, Roster, find_quotes, parse_reply, reply_schema, speaker_name, system_prompt,
-    user_prompt, windows,
+    KnownCharacter, Roster, find_quotes, parse_reply, reply_schema, resolve, speaker_name,
+    system_prompt, tagged_speaker, user_prompt, windows,
 };
 use nf_core::speech::MAX_VOICE_DESCRIPTION_CHARS;
 use nf_core::{Job, JobKind, ResourceRequirements, RuntimeSettings, now_ms};
@@ -31,6 +31,8 @@ const MAX_ALIASES: usize = 40;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AnalysisParams {
     pub book_id: Uuid,
+    #[serde(default)]
+    pub chapters: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -128,6 +130,10 @@ impl CharacterAnalysis {
                 aliases: member.known.aliases.clone(),
                 description: member.description.clone(),
                 voice_description: old.map(|c| c.voice_description.clone()).unwrap_or_default(),
+                reference_sample_id: old.and_then(|c| c.reference_sample_id),
+                reference_variants: old
+                    .map(|c| c.reference_variants.clone())
+                    .unwrap_or_default(),
                 created_at: old.map_or_else(now_ms, |c| c.created_at),
                 quotes: 0,
             };
@@ -190,10 +196,21 @@ impl CharacterAnalysis {
             let done = window.quotes.start as f64 / quotes.len().max(1) as f64;
             context.progress(base + share * done, label).await;
             let known = roster(&self.db.characters(series).await.map_err(fail)?).known();
-            let reply = Self::ask(llm, &window, &known, &context.cancel).await?;
+            let mut reply = Self::ask(llm, &window, &known, &context.cancel).await?;
             // Read again: the model may take a minute, and edits made meanwhile must stand.
             let existing = self.db.characters(series).await.map_err(fail)?;
             let mut roster = roster(&existing);
+            let known = roster.known();
+            for attribution in &mut reply.attributions {
+                if let Some(name) = quotes
+                    .get(attribution.quote)
+                    .and_then(|quote| tagged_speaker(&text, quote))
+                    && let Some(index) = resolve(name, &known)
+                {
+                    attribution.speaker = Some(known[index].name.clone());
+                    attribution.confidence = 1.0;
+                }
+            }
             let speakers = roster.absorb(&reply);
             let ids = self.store(series, &roster, &existing).await?;
             for speaker in speakers {
@@ -249,7 +266,19 @@ impl JobHandler for CharacterAnalysis {
             self.transcriber.unload().await;
         }
 
-        let chapters = self.db.book_chapters(book.id).await.map_err(fail)?;
+        let chapters: Vec<_> = self
+            .db
+            .book_chapters(book.id)
+            .await
+            .map_err(fail)?
+            .into_iter()
+            .filter(|chapter| {
+                params
+                    .chapters
+                    .as_ref()
+                    .is_none_or(|selected| selected.contains(&chapter.position))
+            })
+            .collect();
         let done = self.db.analyzed_chapters(book.id).await.map_err(fail)?;
         let total: i64 = chapters.iter().map(|c| c.words).sum();
         let mut finished = 0_i64;
@@ -384,6 +413,8 @@ impl App {
             aliases: Vec::new(),
             description: String::new(),
             voice_description: String::new(),
+            reference_sample_id: None,
+            reference_variants: Default::default(),
             created_at: now_ms(),
             quotes: 0,
         };
@@ -431,6 +462,50 @@ impl App {
             return Err(invalid("the series already has a character of that name"));
         }
         Ok(Some(character))
+    }
+
+    pub async fn set_character_reference(
+        &self,
+        id: Uuid,
+        sample: Option<Uuid>,
+        consent: bool,
+    ) -> Result<Option<Character>, AppError> {
+        let _queueing = self.queueing.lock().await;
+        let Some(character) = self.db.character(id).await? else {
+            return Ok(None);
+        };
+        if let Some(sample) = sample {
+            if !consent {
+                return Err(invalid(
+                    "confirm the rights and narrator's consent for this reference",
+                ));
+            }
+            self.character_reference_sample(sample, character.series_id)
+                .await?;
+        }
+        self.db.set_character_reference(id, sample).await?;
+        self.db.character(id).await.map_err(Into::into)
+    }
+
+    pub(crate) async fn character_reference_sample(
+        &self,
+        sample_id: Uuid,
+        series: Uuid,
+    ) -> Result<nf_database::SampleRow, AppError> {
+        let sample = self
+            .db
+            .sample(sample_id)
+            .await?
+            .ok_or_else(|| invalid("no such reference sample"))?;
+        let recording = self.db.recording(sample.recording_id).await?;
+        if let Some(book_id) = recording.and_then(|r| r.book_id)
+            && self.db.book(book_id).await?.and_then(|b| b.series_id) == Some(series)
+        {
+            return Ok(sample);
+        }
+        Err(invalid(
+            "choose a sample from a recording linked to an ebook in this series",
+        ))
     }
 
     /// Makes two characters one: `into` takes `from`'s dialogue and names.
@@ -494,11 +569,33 @@ impl App {
     /// Queues dialogue attribution. A book outside any series gets one of its own title.
     /// `restart` reads every chapter again; corrections are kept either way.
     pub async fn submit_analysis(&self, book_id: Uuid, restart: bool) -> Result<Job, AppError> {
+        self.submit_analysis_for_chapters(book_id, restart, None)
+            .await
+    }
+
+    pub async fn submit_analysis_for_chapters(
+        &self,
+        book_id: Uuid,
+        restart: bool,
+        mut chapters: Option<Vec<i64>>,
+    ) -> Result<Job, AppError> {
         let book = self
             .db
             .book(book_id)
             .await?
             .ok_or_else(|| invalid("no such ebook"))?;
+        if let Some(selected) = &mut chapters {
+            selected.sort_unstable();
+            selected.dedup();
+            let available = self.db.book_chapters(book_id).await?;
+            if selected.is_empty()
+                || selected
+                    .iter()
+                    .any(|p| !available.iter().any(|c| c.position == *p))
+            {
+                return Err(invalid("choose chapters from this ebook"));
+            }
+        }
         let settings = self.db.runtime_settings().await?;
         if settings.llm_model.is_empty() {
             return Err(invalid("choose a language model in Settings first"));
@@ -510,6 +607,11 @@ impl App {
             .unfinished_job(JobKind::CharacterAnalysis, "book_id", book_id)
             .await?
         {
+            if job.params["chapters"] != serde_json::json!(chapters) {
+                return Err(invalid(
+                    "a dialogue analysis for different chapters is already running",
+                ));
+            }
             return Ok(job);
         }
         if book.series_id.is_none() {
@@ -525,9 +627,11 @@ impl App {
                 .await?;
         }
         if restart {
-            self.db.forget_analysis(book_id).await?;
+            self.db
+                .forget_analysis(book_id, chapters.as_deref())
+                .await?;
         }
-        let params = serde_json::to_value(AnalysisParams { book_id })
+        let params = serde_json::to_value(AnalysisParams { book_id, chapters })
             .map_err(|e| AppError::Invalid(e.to_string()))?;
         // Finished chapters are kept, so a retry continues.
         let job = NewJob {
