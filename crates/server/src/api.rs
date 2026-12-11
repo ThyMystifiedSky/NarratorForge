@@ -105,6 +105,7 @@ pub fn router(app: Arc<App>) -> Router {
             get(get_production).merge(delete(delete_production)),
         )
         .route("/productions/{id}/render", post(render_production))
+        .route("/productions/{id}/cast-revision", post(revise_cast))
         .route("/productions/{id}/pause", post(pause_production))
         .route("/productions/{id}/voices", post(design_voices))
         .route("/productions/{id}/voices/{key}/redo", post(redo_voice))
@@ -184,10 +185,18 @@ pub fn router(app: Arc<App>) -> Router {
             get(list_characters).post(add_character),
         )
         .route(
+            "/series/{id}/character-references",
+            post(find_character_references),
+        )
+        .route(
             "/characters/{id}",
             patch(change_character).merge(delete(delete_character)),
         )
         .route("/characters/{id}/merge", post(merge_character))
+        .route(
+            "/characters/{id}/reference",
+            put(set_character_reference).delete(clear_character_reference),
+        )
         .route("/library/books/{id}/series", put(set_book_series))
         .route("/library/books/{id}/analyze", post(analyze_book))
         .route("/library/books/{id}/quotes", get(list_quotes))
@@ -258,14 +267,12 @@ async fn dashboard(State(app): Shared) -> ApiResult<Value> {
 
 async fn system(State(app): Shared) -> ApiResult<Value> {
     let data_dir = app.config.data_dir.clone();
-    // Runs external tools, so it must not block the async workers.
-    let (host, tools) = tokio::task::spawn_blocking(move || {
-        (
-            nf_hardware::host_info(&data_dir),
-            nf_hardware::tool_report(),
-        )
-    })
-    .await
+    // Cache tool versions while the hardware page continues to poll live host usage.
+    let (host, tools) = tokio::try_join!(
+        tokio::task::spawn_blocking(move || nf_hardware::host_info(&data_dir)),
+        app.tool_versions
+            .get_or_try_init(|| tokio::task::spawn_blocking(nf_hardware::tool_report)),
+    )
     .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?;
     Ok(Json(json!({
         "host": host,
@@ -747,6 +754,9 @@ async fn production_summary(
                 "name": d.voice.name,
                 "description": d.voice.description,
                 "take": d.voice.take,
+                "recorded": d.voice.reference.is_some(),
+                "transcript": d.voice.reference.as_ref().and_then(|r| r.transcript.as_deref())
+                    .unwrap_or(crate::production::VOICE_SAMPLE),
                 "ready": d.clip(&clips).is_file(),
             })
         })
@@ -778,6 +788,27 @@ async fn create_production(
     Ok((
         StatusCode::CREATED,
         Json(app.create_production(input).await?),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastRevisionRequest {
+    book_id: Uuid,
+    title: Option<String>,
+}
+
+async fn revise_cast(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(request): Body<CastRevisionRequest>,
+) -> Result<(StatusCode, Json<nf_database::Production>), ApiError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            app.revise_production_cast(id, request.book_id, request.title)
+                .await?,
+        ),
     ))
 }
 
@@ -1307,6 +1338,14 @@ async fn list_characters(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<
     Ok(Json(json!({ "characters": app.db.characters(id).await? })))
 }
 
+async fn find_character_references(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(request): Body<crate::reference_search::ReferenceSearch>,
+) -> ApiResult<crate::reference_search::ReferenceSearchResult> {
+    Ok(Json(app.find_character_references(id, request).await?))
+}
+
 async fn add_character(
     State(app): Shared,
     Path(id): Path<Uuid>,
@@ -1325,6 +1364,37 @@ async fn change_character(
 ) -> ApiResult<nf_database::Character> {
     let changed = app.change_character(id, change).await?;
     Ok(Json(changed.ok_or_else(ApiError::not_found)?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CharacterReferenceRequest {
+    sample_id: Uuid,
+    #[serde(default)]
+    consent: bool,
+}
+
+async fn set_character_reference(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(request): Body<CharacterReferenceRequest>,
+) -> ApiResult<nf_database::Character> {
+    let character = app
+        .set_character_reference(id, Some(request.sample_id), request.consent)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(character))
+}
+
+async fn clear_character_reference(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> ApiResult<nf_database::Character> {
+    let character = app
+        .set_character_reference(id, None, false)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(character))
 }
 
 #[derive(Deserialize)]
@@ -1372,9 +1442,10 @@ async fn set_book_series(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AnalyzeRequest {
-    /// Read every chapter again.
+    /// Read the selected chapters again.
     #[serde(default)]
     restart: bool,
+    chapters: Option<Vec<i64>>,
 }
 
 async fn analyze_book(
@@ -1384,7 +1455,10 @@ async fn analyze_book(
 ) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
     Ok((
         StatusCode::ACCEPTED,
-        Json(app.submit_analysis(id, request.restart).await?),
+        Json(
+            app.submit_analysis_for_chapters(id, request.restart, request.chapters)
+                .await?,
+        ),
     ))
 }
 

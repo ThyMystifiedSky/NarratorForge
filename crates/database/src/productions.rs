@@ -130,8 +130,9 @@ impl Db {
         for s in segments {
             sqlx::query(
                 "INSERT INTO segments (id, production_id, position, chapter, chapter_title, \
-                 ends_paragraph, text, speaker, status) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')",
+                 ends_paragraph, text, speaker, status, audio, duration_secs, heard, error,
+                 takes_asked, review_note, original_text) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(s.id.to_string())
             .bind(id.as_str())
@@ -141,6 +142,14 @@ impl Db {
             .bind(i64::from(s.ends_paragraph))
             .bind(s.text.as_str())
             .bind(s.speaker.as_deref())
+            .bind(&s.status)
+            .bind(&s.audio)
+            .bind(s.duration_secs)
+            .bind(&s.heard)
+            .bind(&s.error)
+            .bind(s.takes_asked)
+            .bind(&s.review_note)
+            .bind(&s.original_text)
             .execute(&mut *tx)
             .await?;
         }

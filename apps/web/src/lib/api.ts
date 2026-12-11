@@ -198,6 +198,8 @@ export interface Character {
   aliases: string[];
   description: string;
   voice_description: string;
+  reference_sample_id?: string | null;
+  reference_variants?: Record<string, string>;
   quotes: number;
 }
 
@@ -447,13 +449,13 @@ export interface Production {
   id: string;
   title: string;
   narrator: string;
-  settings: { provider: string; voice: { name: string; step: number } | null };
+  settings: { provider: string; voice: { name: string; step: number } | null; book_id?: string; revision_of?: string };
   created_at: number;
 }
 
 export interface ProductionSummary {
   production: Production;
-  voices: { key: string; name: string; description: string; take: number; ready: boolean }[];
+  voices: { key: string; name: string; description: string; take: number; ready: boolean; recorded?: boolean; transcript?: string }[];
   voice_preview_text: string;
   counts: {
     total: number;
@@ -672,17 +674,24 @@ export const api = {
     send<{ ok: boolean }>("PUT", `/library/books/${book}/series`, { series_id, number }),
   characters: (series: string) =>
     request<{ characters: Character[] }>(`/series/${series}/characters`).then((r) => r.characters),
+  findCharacterReferences: (series: string, book_id: string, dataset_ids: string[], consent: boolean) =>
+    post<{ dataset_id: string | null; total_quotes: number; named_quotes: number; speakers: number; with_reference: number; references_added: number; added: string[] }>(
+      `/series/${series}/character-references`, { book_id, dataset_ids, consent },
+    ),
   addCharacter: (series: string, name: string) =>
     post<Character>(`/series/${series}/characters`, { name }),
   changeCharacter: (id: string, change: CharacterChange) =>
     send<Character>("PATCH", `/characters/${id}`, change),
+  setCharacterReference: (id: string, sample_id: string, consent: boolean) =>
+    send<Character>("PUT", `/characters/${id}/reference`, { sample_id, consent }),
+  clearCharacterReference: (id: string) => send<Character>("DELETE", `/characters/${id}/reference`),
   mergeCharacter: (id: string, into: string) => post<Character>(`/characters/${id}/merge`, { into }),
   deleteCharacter: (id: string) => send<{ ok: boolean }>("DELETE", `/characters/${id}`),
-  analyzeBook: (book: string, restart: boolean) =>
-    post<Job>(`/library/books/${book}/analyze`, { restart }),
-  quotes: (book: string, unknown: boolean, offset: number, limit: number) =>
+  analyzeBook: (book: string, restart: boolean, chapters?: number[]) =>
+    post<Job>(`/library/books/${book}/analyze`, { restart, chapters }),
+  quotes: (book: string, unknown: boolean, offset: number, limit: number, chapter?: number) =>
     request<QuotePage>(
-      `/library/books/${book}/quotes?unknown=${unknown}&offset=${offset}&limit=${limit}`,
+      `/library/books/${book}/quotes?unknown=${unknown}&offset=${offset}&limit=${limit}${chapter === undefined ? "" : `&chapter=${chapter}`}`,
     ),
   setSpeaker: (quote: string, character_id: string | null) =>
     send<unknown>("PATCH", `/quotes/${quote}`, { character_id }),
@@ -752,6 +761,8 @@ export const api = {
     request<{ productions: ProductionSummary[] }>("/productions").then((r) => r.productions),
   createProduction: (input: ProductionInput) => post<Production>("/productions", input),
   renderProduction: (id: string) => post<Job>(`/productions/${id}/render`),
+  reviseProductionCast: (id: string, book_id: string) =>
+    post<Production>(`/productions/${id}/cast-revision`, { book_id }),
   pauseProduction: (id: string) => post<Job>(`/productions/${id}/pause`),
   designProductionVoices: (id: string) => post<Job>(`/productions/${id}/voices`),
   redoProductionVoice: (id: string, key: string) =>

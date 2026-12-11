@@ -46,6 +46,7 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `GET /productions/{id}`, `DELETE /productions/{id}` | Progress, jobs and exported files; delete with its audio |
 | `POST /productions/{id}/render`, `POST /productions/{id}/export` `{format}` | Generate missing passages; export `m4b`, `mp3` or `flac` (202). A paused or interrupted render is resumed as the same job, so an export waiting on it still runs. |
 | `POST /productions/{id}/pause` | Finish the passage in progress, then stop and free GPU memory (202) |
+| `POST /productions/{id}/cast-revision` | `{book_id, title?}`. Prepare a separate edition with the current cast and reuse matching narration (201). |
 | `POST /productions/{id}/voices` | Generate preview clips (202) |
 | `POST /productions/{id}/voices/{key}/redo` | Choose a new take and mark that speaker's passages for regeneration |
 | `GET /productions/{id}/voices/{key}/audio` | Play the current preview WAV, with range requests |
@@ -119,8 +120,10 @@ a profile with consent in force.
 | `PUT /library/books/{id}/series` | `{series_id, number}` |
 | `GET, POST /series/{id}/characters` | The cast |
 | `PATCH, DELETE /characters/{id}` | `{name, aliases, description, voice_description}` |
+| `PUT, DELETE /characters/{id}/reference` | Set the default dataset clip with `{sample_id, consent: true}` or clear the character's saved clips. The recording's linked ebook must belong to the character's series. |
+| `POST /series/{id}/character-references` | `{book_id, dataset_ids, consent: true}`. Find missing reference clips by delivery in earlier ebook-aligned recordings. Returns `references_added`, new speakers in `added`, and coverage counts. `GET /series/{id}/characters` includes alternate sample IDs in `reference_variants`, keyed by delivery. |
 | `POST /characters/{id}/merge` | `{into}` |
-| `POST /library/books/{id}/analyze` | `{restart}`; queues a `character_analysis` job |
+| `POST /library/books/{id}/analyze` | `{restart, chapters?}`; queues a `character_analysis` job for the ebook or selected chapter positions |
 | `GET /library/books/{id}/quotes` | `chapter`, `unknown`, `offset`, `limit`; with text around each |
 | `PATCH /quotes/{id}` | `{character_id}`, null for unknown |
 

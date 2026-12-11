@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use nf_core::now_ms;
 use serde::Serialize;
 use sqlx::Row;
@@ -24,6 +26,8 @@ pub struct Character {
     pub description: String,
     /// How this character should sound, for voice design.
     pub voice_description: String,
+    pub reference_sample_id: Option<Uuid>,
+    pub reference_variants: BTreeMap<String, Uuid>,
     pub created_at: i64,
     pub quotes: i64,
 }
@@ -67,6 +71,7 @@ fn character(row: &SqliteRow) -> Result<Character> {
     let id: String = row.try_get("id")?;
     let series_id: String = row.try_get("series_id")?;
     let aliases: String = row.try_get("aliases")?;
+    let reference: Option<String> = row.try_get("reference_sample_id")?;
     Ok(Character {
         id: parse_uuid(&id)?,
         series_id: parse_uuid(&series_id)?,
@@ -74,6 +79,8 @@ fn character(row: &SqliteRow) -> Result<Character> {
         aliases: parse_json(&aliases)?,
         description: row.try_get("description")?,
         voice_description: row.try_get("voice_description")?,
+        reference_sample_id: reference.as_deref().map(parse_uuid).transpose()?,
+        reference_variants: parse_json(&row.try_get::<String, _>("reference_variants")?)?,
         created_at: row.try_get("created_at")?,
         quotes: row.try_get("quotes")?,
     })
@@ -113,7 +120,11 @@ macro_rules! select_characters {
     ($tail:literal) => {
         concat!(
             "SELECT c.*, ",
-            "(SELECT COUNT(*) FROM quotes q WHERE q.character_id = c.id) AS quotes ",
+            "(SELECT COUNT(*) FROM quotes q WHERE q.character_id = c.id) AS quotes, ",
+            "(SELECT json_group_object(v.delivery, v.sample_id) FROM character_reference_variants v ",
+            "JOIN samples s ON s.id = v.sample_id JOIN recordings r ON r.id = s.recording_id ",
+            "JOIN books b ON b.id = r.book_id ",
+            "WHERE v.character_id = c.id AND b.series_id = c.series_id) AS reference_variants ",
             "FROM characters c ",
             $tail
         )
@@ -301,6 +312,23 @@ impl Db {
         Ok(done.rows_affected() > 0)
     }
 
+    pub async fn set_character_reference(&self, id: Uuid, sample: Option<Uuid>) -> Result<bool> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let done = sqlx::query("UPDATE characters SET reference_sample_id = ? WHERE id = ?")
+            .bind(sample.map(|id| id.to_string()))
+            .bind(id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        if sample.is_none() {
+            sqlx::query("DELETE FROM character_reference_variants WHERE character_id = ?")
+                .bind(id.to_string())
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     /// Gives `from`'s dialogue to `into`, which also takes `aliases`, then removes `from`.
     pub async fn merge_characters(&self, from: Uuid, into: Uuid, aliases: &[String]) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -309,11 +337,26 @@ impl Db {
             .bind(from.to_string())
             .execute(&mut *tx)
             .await?;
-        sqlx::query("UPDATE characters SET aliases = ? WHERE id = ?")
-            .bind(aliases_json(aliases))
-            .bind(into.to_string())
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE characters SET aliases = ?,
+                reference_sample_id = COALESCE(
+                    reference_sample_id, (SELECT reference_sample_id FROM characters WHERE id = ?)
+                ) WHERE id = ?",
+        )
+        .bind(aliases_json(aliases))
+        .bind(from.to_string())
+        .bind(into.to_string())
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO character_reference_variants (character_id, delivery, sample_id) \
+             SELECT ?, delivery, sample_id FROM character_reference_variants WHERE character_id = ? \
+             ON CONFLICT (character_id, delivery) DO NOTHING",
+        )
+        .bind(into.to_string())
+        .bind(from.to_string())
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("DELETE FROM characters WHERE id = ?")
             .bind(from.to_string())
             .execute(&mut *tx)
@@ -393,12 +436,25 @@ impl Db {
         .await?)
     }
 
-    /// Makes the next analysis of a book start over.
-    pub async fn forget_analysis(&self, book: Uuid) -> Result<()> {
-        sqlx::query("DELETE FROM analyzed_chapters WHERE book_id = ?")
-            .bind(book.to_string())
-            .execute(&self.pool)
-            .await?;
+    /// Makes the next analysis of selected chapters (or the whole book) start over.
+    pub async fn forget_analysis(&self, book: Uuid, chapters: Option<&[i64]>) -> Result<()> {
+        let book = book.to_string();
+        if let Some(chapters) = chapters {
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+            for chapter in chapters {
+                sqlx::query("DELETE FROM analyzed_chapters WHERE book_id = ? AND chapter = ?")
+                    .bind(&book)
+                    .bind(chapter)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            tx.commit().await?;
+        } else {
+            sqlx::query("DELETE FROM analyzed_chapters WHERE book_id = ?")
+                .bind(book)
+                .execute(&self.pool)
+                .await?;
+        }
         Ok(())
     }
 

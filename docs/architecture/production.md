@@ -17,14 +17,21 @@ Existing attributed dialogue uses the series cast by default. Unattributed passa
 the narrator. Character analysis is still a separate operation. **Prepare only** keeps the
 manual preview, render and export steps available.
 
+On a finished production, **Prepare a cast revision** makes a separate draft for the same
+ebook and chapters. It keeps the original voice settings and copies audio for unchanged
+narration. Changed voice boundaries, character lines and recognized stat readouts are
+queued only when you start generation. The draft can then be exported as a new M4B.
+
 ## Steps
 
 1. **Prepare** (no GPU): the chosen sections are cut into passages of whole sentences up to
    300 characters, never across a paragraph. A longer sentence breaks at punctuation, then
    between words. A section's heading is read first unless its text already starts with it.
-2. **Generate** (`production_render`, GPU): one passage at a time, with the same word check
-   and retakes as single clips. It holds the GPU until done. Stopping keeps finished passages;
-   three failures in a row stop the job.
+2. **Generate** (`production_render`, GPU) speaks one passage at a time with the same word check
+   and retakes as single clips. Recorded character dialogue chooses a reference from the draft's
+   saved clips based on the line's punctuation, with the character's default as a fallback.
+   The job holds the GPU until done. Stopping keeps finished passages, and three failures in a
+   row stop the job.
 3. **Review** (see [Quality review](#quality-review)): the app settles what it can, then you
    listen to the rest, keep it, ask for another take or rewrite it. Only changed and failed
    passages are generated again, and the book is exported again afterwards.
@@ -47,7 +54,9 @@ The passage text stays as the book has it. The voice is given a speakable versio
 - letters held for effect are shortened ("WHOOOOSH" to "Whoosh", "Ruuummmble" to "Rumble");
 - skill-list symbols are read as pauses ("|" becomes a comma, brackets are dropped), short
   rarity tags such as "(R)" and "(Un)" are dropped, "Lvl" is read as "Level", "170k" as
-  "170 thousand" and "&" as "and".
+  "170 thousand" and "&" as "and". Known readout labels such as "Agi: 8" expand to
+  "Agility: 8". The word check requires the numeric values in recognized stat readouts
+  to match in order.
 
 The word check compares what is heard with this speakable text, and the recognizer is told
 the book's names that occur in the passage, so that it spells "Esmira" the book's way
@@ -84,7 +93,8 @@ VoxCPM2 can sound different from passage to passage. A production can use a trai
 consent must be confirmed and the clip is copied into the production), or a designed narrator
 voice. NarratorForge generates a short reference for the designed narrator and for each
 character with a voice description and dialogue attribution. Each speaker's passages use
-their own reference clip. When word checking is enabled, a preview that fails the check
+their own reference clip. A character with a [recorded reference](characters.md#voices-from-recordings)
+uses that clip instead of a designed preview. When word checking is enabled, a designed preview that fails the check
 must be replaced before its voice is used.
 
 **Generate previews** creates the references so you can listen before generating passages.

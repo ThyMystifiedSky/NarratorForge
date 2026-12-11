@@ -55,6 +55,9 @@ def synthesize(params: dict, context: Context) -> dict:
     os.makedirs(os.path.dirname(record), exist_ok=True)
     with open(record, "w", encoding="utf-8") as said:
         said.write(said_text)
+    if params.get("prompt_text"):
+        with open(record + ".reference", "w", encoding="utf-8") as reference:
+            reference.write(params["prompt_text"])
     with wave.open(params["output_path"], "wb") as out:
         out.setnchannels(1)
         out.setsampwidth(2)

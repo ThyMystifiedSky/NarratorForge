@@ -44,6 +44,12 @@ pub struct SampleRow {
     pub split: String,
 }
 
+pub struct CharacterReference {
+    pub name: String,
+    pub delivery: &'static str,
+    pub sample: Uuid,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SampleFilter {
@@ -168,6 +174,27 @@ impl Db {
 
     /// Stores a dataset with all its samples, or nothing.
     pub async fn insert_dataset(&self, dataset: &Dataset, samples: &[SampleRow]) -> Result<()> {
+        self.store_dataset(dataset, samples, None).await
+    }
+
+    /// Stores the isolated clips and adds them to the cast in the same transaction.
+    pub async fn insert_character_reference_dataset(
+        &self,
+        dataset: &Dataset,
+        samples: &[SampleRow],
+        series: Uuid,
+        speakers: &[CharacterReference],
+    ) -> Result<()> {
+        self.store_dataset(dataset, samples, Some((series, speakers)))
+            .await
+    }
+
+    async fn store_dataset(
+        &self,
+        dataset: &Dataset,
+        samples: &[SampleRow],
+        cast: Option<(Uuid, &[CharacterReference])>,
+    ) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
             "INSERT INTO datasets (id, name, narrator, text_source, options, sources, created_at) \
@@ -207,8 +234,57 @@ impl Db {
             .execute(&mut *tx)
             .await?;
         }
+        if let Some((series, speakers)) = cast {
+            for CharacterReference {
+                name,
+                delivery,
+                sample,
+            } in speakers
+            {
+                sqlx::query(
+                    "INSERT INTO characters (id, series_id, name, aliases, created_at, reference_sample_id)
+                     VALUES (?, ?, ?, '[]', ?, ?) ON CONFLICT (series_id, name COLLATE NOCASE) DO UPDATE SET
+                     reference_sample_id = COALESCE(characters.reference_sample_id, excluded.reference_sample_id)",
+                )
+                .bind(Uuid::now_v7().to_string())
+                .bind(series.to_string())
+                .bind(name)
+                .bind(dataset.created_at)
+                .bind(sample.to_string())
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(
+                    "INSERT INTO character_reference_variants (character_id, delivery, sample_id) \
+                     SELECT id, ?, ? FROM characters WHERE series_id = ? AND name = ? COLLATE NOCASE \
+                     AND reference_sample_id <> ? ON CONFLICT (character_id, delivery) DO NOTHING",
+                )
+                .bind(delivery)
+                .bind(sample.to_string())
+                .bind(series.to_string())
+                .bind(name)
+                .bind(sample.to_string())
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
         tx.commit().await?;
         Ok(())
+    }
+
+    pub async fn reference_anchors(
+        &self,
+        dataset: Uuid,
+        recording: Uuid,
+    ) -> Result<Vec<SampleRow>> {
+        let rows = sqlx::query(
+            "SELECT * FROM samples WHERE dataset_id = ? AND recording_id = ? AND confidence >= 0.92
+             AND (included = 1 OR rejection IN ('quoted_training', 'too_short')) ORDER BY position",
+        )
+        .bind(dataset.to_string())
+        .bind(recording.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(sample).collect()
     }
 
     pub async fn datasets(&self) -> Result<Vec<Dataset>> {

@@ -115,7 +115,7 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
     queryFn: () => api.characters(book?.series_id ?? ""),
     enabled: Boolean(book?.series_id),
   });
-  const voiced = (cast.data ?? []).filter((c) => c.voice_description);
+  const voiced = (cast.data ?? []).filter((c) => c.voice_description || c.reference_sample_id || Object.keys(c.reference_variants ?? {}).length > 0);
   const included = (chapters.data ?? []).filter((c) => !skipped.includes(c.position));
   const available = (providers.data ?? []).filter((p) => p.available);
   const voices = (training.data?.runs ?? []).filter((r) => r.checkpoints.some((c) => c.step > 0));
@@ -304,7 +304,7 @@ export function NewProduction({ onCreated }: { onCreated: (id: string) => void }
         </label>
       ) : (
         <p className="text-xs text-muted-foreground">
-          For character voices, analyze this book and describe voices on the{" "}
+          For character voices, analyze this book and set a voice description or recorded reference on the{" "}
           <Link to="/characters" className="underline">Characters</Link> page.
         </p>
       )}

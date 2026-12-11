@@ -19,7 +19,7 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
 pub use characters::{Character, QuoteCounts, QuoteRow, Series};
-pub use datasets::{Dataset, SampleFilter, SampleRow};
+pub use datasets::{CharacterReference, Dataset, SampleFilter, SampleRow};
 pub use generations::{Generation, GenerationStats};
 pub use jobs::{JobTransition, NewJob, TransitionData};
 pub use library::{

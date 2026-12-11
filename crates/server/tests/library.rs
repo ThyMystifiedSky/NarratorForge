@@ -945,6 +945,7 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
     let samples = reply["samples"].as_array().unwrap();
     let included: Vec<&Value> = samples.iter().filter(|s| s["included"] == true).collect();
     assert!(included.len() >= 3, "{reply}");
+    recorded_character_voice(&server, &book, included[0]).await;
     for audio_only in [false, true] {
         let mut input =
             json!({"book_id":book,"reference_sample_id":included[0]["id"],"consent":true});
@@ -1244,6 +1245,305 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
         (&heard["text_source"], &heard["narrator"]),
         (&json!("transcript"), &json!("A. Reader"))
     );
+    server.app.shutdown().await;
+}
+
+async fn recorded_character_voice(server: &Server, source_book: &Value, sample: &Value) {
+    let series = server.app.create_series("Crossing series").await.unwrap();
+    let source = source_book.as_str().unwrap().parse().unwrap();
+    let character = server.app.add_character(series.id, "Mara").await.unwrap();
+    let reference = format!("/api/characters/{}/reference", character.id);
+    let choose = |consent| Some(json!({ "sample_id": sample["id"], "consent": consent }));
+    assert_eq!(
+        call(server, "PUT", &reference, choose(true)).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    server
+        .app
+        .set_book_series(source, Some(series.id), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        call(server, "PUT", &reference, choose(false)).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let (status, assigned) = call(server, "PUT", &reference, choose(true)).await;
+    assert_eq!(status, StatusCode::OK, "{assigned}");
+    assert_eq!(assigned["reference_sample_id"], sample["id"]);
+
+    let text = server.dir.path().join("media/arrival.txt");
+    std::fs::write(
+        &text,
+        "The ferry slowed as it approached the landing.\n\n“There is a light across the bay,” said Mara.",
+    ).unwrap();
+    let imported = import(server, json!({ "kind": "book", "path": text })).await;
+    let target = &imported["result"]["book_id"];
+    server
+        .app
+        .set_book_series(
+            target.as_str().unwrap().parse().unwrap(),
+            Some(series.id),
+            None,
+        )
+        .await
+        .unwrap();
+    let (status, made) = call(
+        server,
+        "POST",
+        "/api/productions",
+        Some(json!({ "book_id": target, "character_voices": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let cast = &made["settings"]["cast"][0];
+    assert_eq!(cast["name"], "Mara");
+    assert_eq!(cast["reference"]["transcript"], sample["text"]);
+    assert!(Path::new(cast["reference"]["path"].as_str().unwrap()).is_file());
+    let base = format!("/api/productions/{}", made["id"].as_str().unwrap());
+    let (_, summary) = call(server, "GET", &base, None).await;
+    assert!(
+        summary["voices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["recorded"] == true && v["ready"] == true)
+    );
+    let (status, original) = call(
+        server,
+        "POST",
+        "/api/productions",
+        Some(json!({"book_id": target})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let original_url = format!("/api/productions/{}", original["id"].as_str().unwrap());
+    finish(
+        server,
+        call(server, "POST", &format!("{original_url}/render"), None).await,
+    )
+    .await;
+    let (status, revised) = call(
+        server,
+        "POST",
+        &format!("{original_url}/cast-revision"),
+        Some(json!({"book_id": target, "title": "Arrival with a cast"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{revised}");
+    assert_eq!(revised["settings"]["revision_of"], original["id"]);
+    assert_eq!(revised["title"], "Arrival with a cast");
+    let revised_url = format!("/api/productions/{}", revised["id"].as_str().unwrap());
+    let (_, revised_summary) = call(server, "GET", &revised_url, None).await;
+    let revised_counts = &revised_summary["counts"];
+    assert!(revised_counts["pending"].as_i64().unwrap() > 0);
+    assert!(
+        revised_counts["total"].as_i64().unwrap() > revised_counts["pending"].as_i64().unwrap()
+    );
+    assert!(revised_summary["render_job"].is_null());
+    let (_, original_summary) = call(server, "GET", &original_url, None).await;
+    assert_eq!(original_summary["counts"]["pending"], 0);
+    assert_eq!(
+        call(server, "POST", &format!("{base}/voices/0/redo"), None)
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let (status, cleared) = call(server, "DELETE", &reference, None).await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert!(cleared["reference_sample_id"].is_null());
+    finish(
+        server,
+        call(server, "POST", &format!("{base}/render"), None).await,
+    )
+    .await;
+    let (_, output) = call(server, "GET", &format!("{base}/segments"), None).await;
+    assert!(
+        output["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["speaker"] == "Mara" && row["status"] == "passed")
+    );
+}
+
+#[tokio::test]
+async fn recorded_cast_selects_a_reference_for_each_passage() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    let server = server().await;
+    let series = server.app.create_series("The crossing").await.unwrap();
+    let plain = "The quiet ferry crosses the wide river every day.";
+    let question = "How will we reach the other side before night?";
+    let source_text = format!("“{plain}” said Mara.\n\n“{question}” asked Mara.");
+    let target_text = "“Can we take the bridge today?” asked Mara.\n\n\
+                       “I can see it now,” said Mara.\n\n\
+                       “Run before the tide comes in!” shouted Mara.";
+    let mut books = Vec::new();
+    for (file, content) in [
+        ("source.txt", source_text.as_str()),
+        ("next.txt", target_text),
+    ] {
+        let path = server.dir.path().join("media").join(file);
+        std::fs::write(&path, content).unwrap();
+        let job = import(&server, json!({"kind": "book", "path": path})).await;
+        let id: uuid::Uuid = job["result"]["book_id"].as_str().unwrap().parse().unwrap();
+        server
+            .app
+            .set_book_series(id, Some(series.id), None)
+            .await
+            .unwrap();
+        books.push(id);
+    }
+    let path = server.dir.path().join("media/source.wav");
+    tone(&ffmpeg, &path, 20, 350);
+    let job = import(&server, json!({"kind": "audio", "path": path})).await;
+    let recording: uuid::Uuid = job["result"]["recording_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        call(
+            &server,
+            "PUT",
+            &format!("/api/library/recordings/{recording}/book"),
+            Some(json!({"book_id": books[0]}))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let words: Vec<_> = source_text
+        .split_whitespace()
+        .enumerate()
+        .map(|(index, text)| {
+            let start = 0.35 + index as f64 * 0.58;
+            json!({"text":text, "start_secs":start, "end_secs":start + 0.4, "confidence":1.0})
+        })
+        .collect();
+    server
+        .app
+        .db
+        .save_transcript(recording, 0, &json!(words).to_string(), TINY_ASR.revision)
+        .await
+        .unwrap();
+    let dataset = uuid::Uuid::now_v7();
+    server
+        .app
+        .db
+        .insert_dataset(
+            &nf_database::Dataset {
+                id: dataset,
+                name: "Recorded dialogue".into(),
+                narrator: None,
+                text_source: "ebook".into(),
+                options: json!({}),
+                sources: json!([{"recording_id": recording, "book_id": books[0]}]),
+                created_at: nf_core::now_ms(),
+                exported_at: None,
+                samples: 1,
+                included: 1,
+                included_secs: 17.0,
+                validation_secs: 0.0,
+            },
+            &[nf_database::SampleRow {
+                id: uuid::Uuid::now_v7(),
+                dataset_id: dataset,
+                position: 0,
+                recording_id: recording,
+                section: 0,
+                chapter: 0,
+                file_position: 0,
+                start_secs: 0.0,
+                end_secs: 17.0,
+                text: source_text.clone(),
+                heard: source_text,
+                corrected: None,
+                differences: json!([]),
+                confidence: 1.0,
+                rejection: None,
+                included: true,
+                split: "train".into(),
+            }],
+        )
+        .await
+        .unwrap();
+
+    let search = format!("/api/series/{}/character-references", series.id);
+    let request = json!({"book_id":books[1],"dataset_ids":[dataset],"consent":true});
+    let (status, found) = call(&server, "POST", &search, Some(request.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found["added"], json!(["Mara"]));
+    assert_eq!(found["references_added"], 2);
+    let (status, repeated) = call(&server, "POST", &search, Some(request)).await;
+    assert_eq!(status, StatusCode::OK, "{repeated}");
+    assert_eq!(repeated["references_added"], 0);
+    let cast = server.app.db.characters(series.id).await.unwrap();
+    let mara = &cast[0];
+    assert_eq!(mara.reference_variants.len(), 1);
+    assert!(mara.reference_variants.contains_key("question"));
+
+    let (status, made) = call(
+        &server,
+        "POST",
+        "/api/productions",
+        Some(json!({"book_id":books[1],"character_voices":true,"verify":false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let cast = &made["settings"]["cast"][0];
+    assert_eq!(cast["reference_sample_id"], json!(mara.reference_sample_id));
+    assert_eq!(cast["reference"]["transcript"], format!("“{plain}”"));
+    assert_eq!(
+        cast["reference_variants"]["question"]["transcript"],
+        format!("“{question}”")
+    );
+    let production: uuid::Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    let api = format!("/api/productions/{production}");
+    // A prepared production keeps its selected clips even if the cast is edited later.
+    let (status, cleared) = call(
+        &server,
+        "DELETE",
+        &format!("/api/characters/{}/reference", mara.id),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cleared["reference_variants"], json!({}));
+    assert!(cleared["reference_sample_id"].is_null());
+    finish(
+        &server,
+        call(&server, "POST", &format!("{api}/render"), None).await,
+    )
+    .await;
+    let (_, rows) = call(&server, "GET", &format!("{api}/segments"), None).await;
+    let mut spoken = 0;
+    for passage in rows["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["speaker"] == "Mara")
+    {
+        let expected = if passage["text"].as_str().unwrap().contains('?') {
+            question
+        } else {
+            plain
+        };
+        let audio = passage["audio"].as_str().unwrap();
+        let reference = server
+            .app
+            .config
+            .data_dir
+            .join("productions")
+            .join(production.to_string())
+            .join(".fake-said")
+            .join(format!("{audio}.said.reference"));
+        assert_eq!(
+            std::fs::read_to_string(reference).unwrap(),
+            format!("“{expected}”")
+        );
+        spoken += 1;
+    }
+    assert_eq!(spoken, 3);
     server.app.shutdown().await;
 }
 

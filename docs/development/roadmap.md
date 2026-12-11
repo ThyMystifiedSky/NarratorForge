@@ -182,7 +182,9 @@ passages. That panel favoured it with a home advantage.
       listed for respelling; nothing suggests a respelling)
 - [x] Narrator profiles with recorded consent (notes, consent history, linked recordings,
       datasets, voices and productions; training refused without consent)
-- [ ] Character reference recordings and dialogue samples from the audiobooks
+- [ ] Character reference recordings and dialogue samples from the audiobooks (Partial:
+      the cast can use reviewed clips and search earlier books for matching named quotes;
+      automatic coverage of untagged exchanges remains open)
 - [ ] Accent, pacing and speaking-style profiles
 - [ ] Acoustic embeddings, prosody analysis, voice clustering
 - [ ] Compare reference, embedding, shared-adapter and per-character LoRA approaches

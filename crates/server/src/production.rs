@@ -1,10 +1,12 @@
 //! Turning a book into audio: passages generated one at a time with the same word check as
 //! single clips, then joined into chapters and exported.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use nf_audio::{AudioError, BookTags, ChapterAudio, Ffmpeg, Passage};
+use nf_characters::Delivery;
 use nf_core::narration::{NameList, Pronunciation, proper_names, speakable};
 use nf_core::speech::{ReferenceAudio, SynthesisRequest, Voice};
 use nf_core::verify::{Verification, VerificationStatus, compare};
@@ -37,6 +39,10 @@ pub const FORMATS: [&str; 3] = ["m4b", "mp3", "flac"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProductionSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision_of: Option<Uuid>,
     pub provider: String,
     pub model_revision: String,
     pub voice: Option<Voice>,
@@ -67,9 +73,30 @@ pub struct ProductionSettings {
 pub struct CastVoice {
     pub name: String,
     pub description: String,
+    #[serde(default)]
+    pub reference_sample_id: Option<Uuid>,
+    #[serde(default)]
+    pub reference: Option<ReferenceAudio>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reference_variants: BTreeMap<Delivery, ReferenceAudio>,
     /// Raised each time another draw of this voice is asked for.
     #[serde(default)]
     pub take: u32,
+}
+
+impl CastVoice {
+    fn reference_for(&self, text: &str) -> Option<&ReferenceAudio> {
+        let default = self.reference.as_ref()?;
+        let delivery = Delivery::of(text);
+        if default
+            .transcript
+            .as_deref()
+            .is_some_and(|s| Delivery::of(s) == delivery)
+        {
+            return Some(default);
+        }
+        Some(self.reference_variants.get(&delivery).unwrap_or(default))
+    }
 }
 
 /// A voice the model makes up once, then imitates.
@@ -85,6 +112,9 @@ pub struct Designed<'a> {
 impl Designed<'_> {
     /// Where its reference clip is kept, beside the passages.
     pub fn clip(&self, folder: &Path) -> PathBuf {
+        if let Some(reference) = &self.voice.reference {
+            return reference.path.clone();
+        }
         if self.voice.take == 0
             && let Ok(index) = self.key.parse::<usize>()
         {
@@ -238,6 +268,9 @@ impl ProductionRender {
                 continue;
             }
             let name = &designed.voice.name;
+            if designed.voice.reference.is_some() {
+                return Err(fail(format!("the saved recording for {name} is missing")));
+            }
             context
                 .progress(0.0, &format!("designing the voice of {name}"))
                 .await;
@@ -371,14 +404,23 @@ impl ProductionRender {
             .designed_voices()
             .into_iter()
             .find(|d| d.speaker == segment.speaker.as_deref());
+        let recorded_character = designed
+            .as_ref()
+            .is_some_and(|designed| designed.voice.reference.is_some());
         let (description, reference) = match (designed, &segment.speaker) {
             (Some(designed), _) => {
-                // The clip is the model's own speech, so nobody's consent is involved.
-                let reference = ReferenceAudio {
-                    path: designed.clip(folder),
-                    transcript: Some(VOICE_SAMPLE.into()),
-                    consent_confirmed: true,
-                };
+                let reference = designed
+                    .voice
+                    .reference_for(&segment.text)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        // The model's own preview, with its fixed spoken text.
+                        ReferenceAudio {
+                            path: designed.clip(folder),
+                            transcript: Some(VOICE_SAMPLE.into()),
+                            consent_confirmed: true,
+                        }
+                    });
                 (None, Some(reference))
             }
             (None, Some(speaker)) => return Err(fail(format!("{speaker} has no voice"))),
@@ -398,7 +440,11 @@ impl ProductionRender {
             text,
             voice_description: description,
             reference,
-            voice: settings.voice.clone(),
+            voice: if recorded_character {
+                None
+            } else {
+                settings.voice.clone()
+            },
             cfg_value,
             inference_timesteps: settings.inference_timesteps,
             seed,

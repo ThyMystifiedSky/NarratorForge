@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Pause, Play, RotateCcw, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import { NewProduction } from "@/components/production/new-production";
 import { Button } from "@/components/ui/button";
@@ -159,18 +159,17 @@ function VoicePreviews({
           </Button>
         )}
       </div>
-      {voices.some((voice) => voice.ready) && (
-        <p className="text-xs text-muted-foreground">{summary.voice_preview_text}</p>
-      )}
       <ul className="max-h-80 divide-y divide-border overflow-y-auto">
         {voices.map((voice) => (
           <li key={voice.key} className="space-y-2 py-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p>{voice.name}</p>
-                {voice.description && <p className="text-xs text-muted-foreground">{voice.description}</p>}
+                {voice.recorded
+                  ? <p className="text-xs text-muted-foreground">Recorded reference</p>
+                  : voice.description && <p className="text-xs text-muted-foreground">{voice.description}</p>}
               </div>
-              <Button
+              {!voice.recorded && <Button
                 size="sm"
                 variant="outline"
                 disabled={disabled || (!voice.ready && !summary.render_job?.error)}
@@ -182,8 +181,9 @@ function VoicePreviews({
                 }}
               >
                 <RotateCcw /> Try another
-              </Button>
+              </Button>}
             </div>
+            {voice.ready && <p className="text-xs text-muted-foreground">{voice.transcript ?? summary.voice_preview_text}</p>}
             {voice.ready && (
               // eslint-disable-next-line jsx-a11y/media-has-caption -- the preview text is shown above
               <audio
@@ -202,7 +202,37 @@ function VoicePreviews({
   );
 }
 
-function Detail({ summary }: { summary: ProductionSummary }) {
+function CastRevision({ summary, onCreated }: { summary: ProductionSummary; onCreated: (id: string) => void }) {
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [bookId, setBookId] = useState(summary.production.settings.book_id ?? "");
+  const books = useQuery({ queryKey: ["library", "books"], queryFn: api.books, enabled: open && !summary.production.settings.book_id });
+  const revise = useMutation({
+    mutationFn: () => api.reviseProductionCast(summary.production.id, bookId),
+    onSuccess: (production) => {
+      onCreated(production.id);
+      void client.invalidateQueries({ queryKey: ["productions"] });
+    },
+  });
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer">Prepare a cast revision</summary>
+      <p className="my-2 text-xs text-muted-foreground">Make a separate draft with the current cast and reuse matching narration.</p>
+      {!summary.production.settings.book_id && (
+        <Select aria-label="Original ebook" value={bookId} onChange={(event) => setBookId(event.target.value)}>
+          <option value="">Choose the ebook used in this audiobook</option>
+          {books.data?.map((book) => <option key={book.id} value={book.id}>{book.title}</option>)}
+        </Select>
+      )}
+      <Button className="my-2" variant="outline" size="sm" disabled={!bookId || revise.isPending} onClick={() => revise.mutate()}>
+        {revise.isPending ? "Preparing…" : "Create draft"}
+      </Button>
+      <ErrorNote error={books.error ?? revise.error} />
+    </details>
+  );
+}
+
+function Detail({ summary, onCreated }: { summary: ProductionSummary; onCreated: (id: string) => void }) {
   const client = useQueryClient();
   const { production, counts, render_job: render, export_job: exporting, files } = summary;
   const refresh = () => {
@@ -325,6 +355,7 @@ function Detail({ summary }: { summary: ProductionSummary }) {
           {active(exporting?.status) && <span className="text-xs text-muted-foreground">{exporting?.message}</span>}
         </div>
         {exporting?.error && <p className="break-words text-xs text-danger">{exporting.error}</p>}
+        {unfinished === 0 && !rendering && !active(exporting?.status) && <CastRevision summary={summary} onCreated={onCreated} />}
         {files.length > 0 && (
           <ul className="max-h-40 space-y-1 overflow-y-auto">
             {files.map((file) => (
@@ -352,7 +383,9 @@ function Detail({ summary }: { summary: ProductionSummary }) {
 
 export default function ProductionPage() {
   const productions = useQuery({ queryKey: ["productions"], queryFn: api.productions });
-  const [selected, setSelected] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const selected = params.get("production");
+  const setSelected = (id: string) => setParams({ production: id });
   const list = productions.data ?? [];
   const current = list.find((p) => p.production.id === selected) ?? list[0];
 
@@ -387,7 +420,7 @@ export default function ProductionPage() {
           </Card>
         </div>
         <div className="min-w-0 xl:col-span-3">
-          {current && <Detail key={current.production.id} summary={current} />}
+          {current && <Detail key={current.production.id} summary={current} onCreated={setSelected} />}
         </div>
       </div>
     </>
