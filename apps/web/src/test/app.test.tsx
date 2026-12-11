@@ -315,7 +315,7 @@ describe("datasets", () => {
       return undefined;
     });
     const { container } = renderAt("/datasets");
-    expect(await screen.findByText("text and audio differ")).toBeTruthy();
+    expect(await screen.findByText("low text match")).toBeTruthy();
     expect(screen.getByText(/book “old”, heard “ancient”/)).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox", { name: "Include" }));
     await waitFor(() => {

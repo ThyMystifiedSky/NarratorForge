@@ -8,17 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
 import { Badge, Card, Empty, ErrorNote, Loading, PageHeader } from "@/components/ui/layout";
 import { api, type Dataset, type Sample, type SampleFilter, type TextSource } from "@/lib/api";
-import { formatDuration, formatTime } from "@/lib/utils";
+import { formatDuration, formatTime, sampleRejectionLabel } from "@/lib/utils";
 
 const PAGE = 50;
-
-const rejectionLabels: Record<string, string> = {
-  low_confidence: "text and audio differ",
-  uncertain_boundary: "no clean place to cut",
-  too_short: "too short",
-  too_long: "too long",
-  quoted_training: "quoted text held back from training",
-};
 
 function NewDataset() {
   const client = useQueryClient();
@@ -143,9 +135,7 @@ function SampleRow({ sample, source, dataset }: { sample: Sample; source: TextSo
         </span>
         {sample.split === "validation" && <Badge tone="primary">validation</Badge>}
         {sample.rejection && <Badge tone="warning">{
-          source === "transcript" && sample.rejection === "low_confidence"
-            ? "a word is uncertain"
-            : (rejectionLabels[sample.rejection] ?? sample.rejection)
+          sampleRejectionLabel(sample.rejection, source)
         }</Badge>}
         {sample.corrected !== null && <Badge>corrected</Badge>}
       </div>

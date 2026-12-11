@@ -127,6 +127,8 @@ describe("alignment editor", () => {
     // The cut sits two seconds into the padded audio.
     expect(fake.regions.addRegion).toHaveBeenCalledWith(expect.objectContaining({ start: 2, end: 5 }));
     expect(screen.getByText("The dragon slept.", { selector: "dd" })).toBeTruthy();
+    expect(screen.getByText("the dragon slept.", { selector: "dd" })).toBeTruthy();
+    expect(screen.queryByText("before the dragon slept", { selector: "dd" })).toBeNull();
     const result = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
     expect(result.violations.map((v) => v.id)).toEqual([]);
   });

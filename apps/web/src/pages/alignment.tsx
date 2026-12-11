@@ -8,9 +8,9 @@ import RegionsPlugin, { type Region } from "wavesurfer.js/dist/plugins/regions.j
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import { Badge, Card, Empty, ErrorNote, Loading, PageHeader } from "@/components/ui/layout";
-import { api, type AlignedWord, type Alignment, type Sample, type SampleFilter } from "@/lib/api";
+import { api, type AlignedWord, type Alignment, type Sample, type SampleFilter, type TextSource } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
-import { cn } from "@/lib/utils";
+import { cn, sampleRejectionLabel } from "@/lib/utils";
 
 /** Seconds of recording shown either side of a cut. */
 const PAD = 2;
@@ -42,7 +42,66 @@ export function snapToWords(words: AlignedWord[], start: number, end: number): [
   return [Math.max(0, first.start_secs - SNAP_MARGIN), last.end_secs + SNAP_MARGIN];
 }
 
-function Editor({ alignment, onSaved }: { alignment: Alignment; onSaved: () => void }) {
+function CharacterReference({ sampleId, disabled }: { sampleId: string; disabled: boolean }) {
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [seriesId, setSeriesId] = useState("");
+  const [characterId, setCharacterId] = useState("");
+  const [consent, setConsent] = useState(false);
+  const series = useQuery({ queryKey: ["series"], queryFn: api.series, enabled: open });
+  const cast = useQuery({
+    queryKey: ["characters", seriesId],
+    queryFn: () => api.characters(seriesId),
+    enabled: open && !!seriesId,
+  });
+  const assign = useMutation({
+    mutationFn: () => api.setCharacterReference(characterId, sampleId, consent),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["characters", seriesId] }),
+  });
+
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-sm">Use as a character voice reference</summary>
+      <div className="mt-2 grid gap-2 text-sm">
+        <p className="text-xs text-muted-foreground">Review the clip and its text before saving. Choose a clip containing only the character’s speech.</p>
+        <div className="flex flex-wrap gap-2">
+          <Select aria-label="Reference series" value={seriesId} onChange={(event) => {
+            setSeriesId(event.target.value);
+            setCharacterId("");
+            setConsent(false);
+            assign.reset();
+          }}>
+            <option value="">Choose this recording’s series</option>
+            {series.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </Select>
+          <Select aria-label="Reference character" value={characterId} disabled={!seriesId} onChange={(event) => {
+            setCharacterId(event.target.value);
+            setConsent(false);
+            assign.reset();
+          }}>
+            <option value="">Choose a character</option>
+            {cast.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </Select>
+        </div>
+        <label className="flex items-start gap-2">
+          <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+          I have the rights and the narrator’s consent to use this performance as a reference.
+        </label>
+        <div>
+          <Button size="sm" variant="outline" disabled={disabled || !characterId || !consent || assign.isPending}
+            onClick={() => assign.mutate()}>
+            Save character reference
+          </Button>
+        </div>
+        {disabled && <p className="text-xs text-muted-foreground">Save your cut and text edits first.</p>}
+        {assign.isSuccess && <p role="status" className="text-xs text-success">Reference saved for {assign.data.name}.</p>}
+        <ErrorNote error={series.error ?? cast.error ?? assign.error} />
+      </div>
+    </details>
+  );
+}
+
+function Editor({ alignment, source, onSaved }: { alignment: Alignment; source: TextSource; onSaved: () => void }) {
   const { sample, window_start: offset, words } = alignment;
   const container = useRef<HTMLDivElement>(null);
   const wave = useRef<WaveSurfer | null>(null);
@@ -57,6 +116,10 @@ function Editor({ alignment, onSaved }: { alignment: Alignment; onSaved: () => v
     onSuccess: onSaved,
   });
   const moved = Math.abs(cut[0] - sample.start_secs) > 0.0005 || Math.abs(cut[1] - sample.end_secs) > 0.0005;
+  const cutTranscript = words
+    .filter((word) => word.start_secs >= cut[0] - 0.01 && word.end_secs <= cut[1] + 0.01)
+    .map((word) => word.text.trim())
+    .join(" ");
 
   // Times in the waveform count from the start of the padded audio.
   const place = (start: number, end: number) => {
@@ -164,10 +227,10 @@ function Editor({ alignment, onSaved }: { alignment: Alignment; onSaved: () => v
         <span>· chapter {sample.chapter + 1}</span>
         <span>· {sample.split === "validation" ? "validation" : "training"}</span>
         <Badge tone={sample.confidence >= 0.92 ? "success" : sample.confidence >= 0.8 ? "warning" : "danger"}>
-          confidence {sample.confidence.toFixed(2)}
+          {Math.round(sample.confidence * 100)}% {source === "ebook" ? "text match" : "transcript certainty"}
         </Badge>
         <Badge tone={sample.included ? "success" : "neutral"}>{sample.included ? "included" : "excluded"}</Badge>
-        {sample.rejection && <span className="text-warning">{sample.rejection}</span>}
+        {sample.rejection && <span className="text-warning">{sampleRejectionLabel(sample.rejection, source)}</span>}
       </div>
 
       <div>
@@ -243,12 +306,12 @@ function Editor({ alignment, onSaved }: { alignment: Alignment; onSaved: () => v
           <dd>{sample.text}</dd>
         </div>
         <div>
-          <dt className="text-xs font-medium text-muted-foreground">Heard in the cut</dt>
-          <dd className="text-muted-foreground">{sample.heard || "—"}</dd>
+          <dt className="text-xs font-medium text-muted-foreground">Transcript inside the clip</dt>
+          <dd className="text-muted-foreground">{cutTranscript || "—"}</dd>
         </div>
         {sample.differences.length > 0 && (
           <div>
-            <dt className="text-xs font-medium text-muted-foreground">Differences</dt>
+            <dt className="text-xs font-medium text-muted-foreground">Differences recorded during alignment</dt>
             <dd className="text-xs">
               {sample.differences.map((d, i) => (
                 <span key={i} className="mr-2">
@@ -277,6 +340,7 @@ function Editor({ alignment, onSaved }: { alignment: Alignment; onSaved: () => v
           Save text
         </Button>
       </form>
+      <CharacterReference sampleId={sample.id} disabled={moved || corrected !== (sample.corrected ?? "")} />
       <ErrorNote error={save.error} />
       <p className="border-t border-border pt-3 text-xs text-muted-foreground">
         Drag the shaded cut or its edges. Keys: <kbd>Space</kbd> play cut · <kbd>C</kbd> with context ·{" "}
@@ -365,7 +429,7 @@ export default function AlignmentPage() {
     <>
       <PageHeader
         title="Alignment editor"
-        description="Check where each training sample was cut from its recording, and move the cut when a word was clipped or another crept in."
+        description="Review audio clips for training. Excluded clips are held out of the training export. Play with context to check a clip’s edges."
         actions={
           list.length > 0 && (
             <Select
@@ -473,6 +537,7 @@ export default function AlignmentPage() {
               <Editor
                 key={`${alignment.data.sample.id}-${alignment.data.sample.start_secs}-${alignment.data.sample.end_secs}`}
                 alignment={alignment.data}
+                  source={dataset.text_source}
                 onSaved={refresh}
               />
             )}
