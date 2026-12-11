@@ -19,7 +19,8 @@ Unraid that can use your gaming PC's GPU.
 - **Train a voice** with [VoxCPM2](https://github.com/OpenBMB/VoxCPM) LoRA fine-tuning.
   Compare checkpoints in level-matched blind listening tests and save a narrator voice for a series.
 - **Produce an audiobook** with a trained, designed, or consented reference voice. Reuse a cast
-  across a series, give characters their own voices, and pause a long render between passages.
+  across a series, design character voices or condition them on consented clips from previous
+  books, and pause a long render between passages. Training learns one narrator voice per dataset.
 - **Review the audio** with optional Whisper large-v3 word checks and automatic retakes.
   Listen to flagged passages, keep or redo individual takes, and save respellings for later
   books in the series.
