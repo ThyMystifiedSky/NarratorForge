@@ -183,7 +183,16 @@ pub fn tool_report() -> Vec<ToolInfo> {
         .map(|&(name, flag)| {
             let path = which::which(name).ok();
             let version = path.as_ref().and_then(|path| {
-                let output = Command::new(path).arg(flag).output().ok()?;
+                let mut command = Command::new(path);
+                command.arg(flag);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    command.creation_flags(CREATE_NO_WINDOW);
+                }
+                let output = command.output().ok()?;
                 output
                     .status
                     .success()

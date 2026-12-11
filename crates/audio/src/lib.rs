@@ -183,7 +183,10 @@ impl Ffmpeg {
         source: &Path,
         cancel: &CancellationToken,
     ) -> Result<(Vec<u8>, Vec<u8>), AudioError> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        let mut child = command
             .args(arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
