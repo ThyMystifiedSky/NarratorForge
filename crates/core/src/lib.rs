@@ -4,7 +4,7 @@ pub mod config;
 pub mod events;
 pub mod job;
 pub mod narration;
-mod numbers;
+pub mod numbers;
 pub mod speech;
 pub mod training;
 pub mod verify;

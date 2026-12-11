@@ -2,6 +2,8 @@
 //! Both sides of a comparison go through this, so a word wrongly read as a number still
 //! matches itself.
 
+use std::ops::Range;
+
 const UNITS: [&str; 20] = [
     "zero",
     "one",
@@ -179,9 +181,18 @@ pub(crate) fn join_digit_groups(text: &str) -> String {
 
 /// Replaces each run of number words in lower-case words with one token of digits.
 pub(crate) fn as_digits(words: Vec<String>) -> Vec<String> {
+    number_token_spans(&words)
+        .into_iter()
+        .map(|(word, _)| word)
+        .collect()
+}
+
+/// Normalizes whole numbers, retaining the source token range for each result.
+pub fn number_token_spans(words: &[String]) -> Vec<(String, Range<usize>)> {
     let mut out = Vec::with_capacity(words.len());
     let mut at = 0;
     while at < words.len() {
+        let start = at;
         let word = words[at].as_str();
         let followed_by_large = words
             .get(at + 1)
@@ -198,7 +209,7 @@ pub(crate) fn as_digits(words: Vec<String>) -> Vec<String> {
                     false,
                 ),
                 Err(_) => {
-                    out.push(words[at].clone());
+                    out.push((words[at].clone(), start..start + 1));
                     at += 1;
                     continue;
                 }
@@ -221,7 +232,7 @@ pub(crate) fn as_digits(words: Vec<String>) -> Vec<String> {
                 ordinal,
             )
         } else {
-            out.push(words[at].clone());
+            out.push((words[at].clone(), start..start + 1));
             at += 1;
             continue;
         };
@@ -242,7 +253,7 @@ pub(crate) fn as_digits(words: Vec<String>) -> Vec<String> {
             ordinal = ends;
             at = next + 1;
         }
-        out.push(number.written(ordinal));
+        out.push((number.written(ordinal), start..at));
     }
     out
 }

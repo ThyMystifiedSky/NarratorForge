@@ -168,7 +168,11 @@ fn drop_tags(text: &str) -> String {
 
 /// The text a voice should be given for `text`.
 pub fn speakable(text: &str, pronunciations: &[Pronunciation]) -> String {
-    let text = drop_tags(&respell(text, pronunciations));
+    let text = match stat_label(text) {
+        Some((label, expanded)) => text.replacen(label, expanded, 1),
+        None => text.to_string(),
+    };
+    let text = drop_tags(&respell(&text, pronunciations));
     let mut out = String::with_capacity(text.len());
     let mut word = String::new();
     let flush = |word: &mut String, out: &mut String| {
@@ -210,6 +214,32 @@ pub fn speakable(text: &str, pronunciations: &[Pronunciation]) -> String {
     }
     flush(&mut word, &mut out);
     tidy_spaces(&out)
+}
+
+/// An abbreviated stat label before a numeric value. Ordinary uses of these words
+/// elsewhere in prose are left alone.
+pub fn stat_label(text: &str) -> Option<(&str, &'static str)> {
+    let (label, value) = text.trim_start().split_once(':')?;
+    if !value
+        .trim_start()
+        .trim_start_matches(['+', '-'])
+        .starts_with(|c: char| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let label = label.trim_end();
+    let expanded = match label.to_ascii_lowercase().as_str() {
+        "vit" | "vitality" => "Vitality",
+        "end" | "endurance" => "Endurance",
+        "str" | "strength" => "Strength",
+        "agi" | "agility" => "Agility",
+        "lvl" | "level" => "Level",
+        "health" => "Health",
+        "mana" => "Mana",
+        "stamina" => "Stamina",
+        _ => return None,
+    };
+    Some((label, expanded))
 }
 
 /// One space between words and none before closing punctuation.

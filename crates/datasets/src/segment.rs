@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use nf_core::verify::token_spans;
+use nf_core::{narration::stat_label, numbers::number_token_spans, verify::token_spans};
 use serde::{Deserialize, Serialize};
 
 use crate::echo::merge_echoes;
@@ -133,32 +133,37 @@ fn edge_tokens(
     outwards: impl Iterator<Item = usize>,
     anchor: usize,
     tokens: &[String],
-    owner: &[usize],
+    owner: &[Range<usize>],
     spoken: &[SpokenWord],
 ) -> usize {
     let mut best: Option<(f64, usize)> = None;
     let mut taken: Vec<usize> = Vec::new();
-    let mut nearer = owner[anchor];
+    let mut nearer = &owner[anchor];
     let mut outwards = outwards.peekable();
     let mut words = 0;
     while let Some(index) = outwards.next() {
-        let word = owner[index];
+        let word = &owner[index];
         if word != nearer {
-            let (a, b) = (&spoken[word.min(nearer)], &spoken[word.max(nearer)]);
+            let (left, right) = if word.start < nearer.start {
+                (word, nearer)
+            } else {
+                (nearer, word)
+            };
+            let (a, b) = (&spoken[left.end - 1], &spoken[right.start]);
             if a.file != b.file
                 || a.chapter != b.chapter
                 || b.start_secs - a.end_secs > EDGE_GAP_SECS
             {
                 break;
             }
-        } else if word == owner[anchor] {
+        } else if word == &owner[anchor] {
             // Part of the matched word itself.
             break;
         }
         nearer = word;
         taken.push(index);
         // Only stop between spoken words.
-        if outwards.peek().is_some_and(|&next| owner[next] == word) {
+        if outwards.peek().is_some_and(|&next| &owner[next] == word) {
             continue;
         }
         words += 1;
@@ -182,26 +187,60 @@ fn match_sentences(
     sections: &[String],
     spoken: &[SpokenWord],
 ) -> Vec<(SentenceMatch, Range<usize>)> {
-    // One spoken word can hold several tokens ("twenty-one"); all share its times.
+    // A number can span several words. Keep both ends so the audio covers the whole number.
     let mut spoken_tokens = Vec::new();
     let mut owner = Vec::new();
-    for (index, word) in spoken.iter().enumerate() {
-        for (token, _) in token_spans(&word.text) {
-            spoken_tokens.push(token);
-            owner.push(index);
+    let mut offset = 0;
+    for group in spoken.chunk_by(|a, b| {
+        a.file == b.file
+            && a.chapter == b.chapter
+            && b.start_secs - a.end_secs <= EDGE_GAP_SECS
+            && !a
+                .text
+                .trim_end()
+                .trim_end_matches(['"', '”', '’', ')', ']'])
+                .ends_with(['.', '!', '?', '…', ',', ';', ':'])
+    }) {
+        let mut raw = Vec::new();
+        let mut word_indices = Vec::new();
+        for (index, word) in (offset..).zip(group) {
+            for (token, _) in token_spans(&word.text) {
+                raw.push(token);
+                word_indices.push(index);
+            }
         }
+        for (token, span) in number_token_spans(&raw) {
+            spoken_tokens.push(token);
+            owner.push(word_indices[span.start]..word_indices[span.end - 1] + 1);
+        }
+        offset += group.len();
     }
     let mut book = Vec::new();
     let mut ranges = Vec::new();
     for (section, text) in (0_u32..).zip(sections) {
         for sentence in sentences(text) {
             let first = book.len();
-            for (token, span) in token_spans(&text[sentence.span.clone()]) {
-                book.push(Token {
-                    text: token,
-                    section,
-                    span: sentence.span.start + span.start..sentence.span.start + span.end,
-                });
+            let written = &text[sentence.span.clone()];
+            let mut tokens = token_spans(written);
+            if let Some((_, expanded)) = stat_label(written)
+                && let Some((label, _)) = tokens.first_mut()
+            {
+                *label = expanded.to_ascii_lowercase();
+            }
+            for group in tokens.chunk_by(|a, b| {
+                written[a.1.end..b.1.start]
+                    .chars()
+                    .all(|c| c.is_whitespace() || c == '-')
+            }) {
+                let raw: Vec<_> = group.iter().map(|(token, _)| token.clone()).collect();
+                for (token, span) in number_token_spans(&raw) {
+                    book.push(Token {
+                        text: token,
+                        section,
+                        span: sentence.span.start + group[span.start].1.start
+                            ..sentence.span.start + group[span.end - 1].1.end,
+                    });
+                }
             }
             if book.len() > first {
                 ranges.push((section, sentence.span, first..book.len()));
@@ -212,14 +251,13 @@ fn match_sentences(
     let matches = align(&words, &spoken_tokens);
 
     let join = |range: Range<usize>| {
-        let mut previous = None;
+        let mut previous_end = 0;
         let mut out = Vec::new();
         for token in range {
-            let word = owner[token];
-            if previous != Some(word) {
-                out.push(spoken[word].text.trim());
-                previous = Some(word);
-            }
+            let words = &owner[token];
+            let start = words.start.max(previous_end);
+            out.extend(spoken[start..words.end].iter().map(|word| word.text.trim()));
+            previous_end = words.end;
         }
         out.join(" ")
     };
@@ -309,16 +347,22 @@ fn match_sentences(
             for &(b, s) in hits.iter().chain(std::iter::once(&end)) {
                 let written_from = previous.0.wrapping_add(1);
                 let heard_from = previous.1.wrapping_add(1);
-                let squash = |words: &mut dyn Iterator<Item = &str>| words.collect::<String>();
+                let written = &book[written_from..b];
+                let heard = &spoken_tokens[heard_from..s];
                 let same_letters = b > written_from
                     && s > heard_from
-                    && squash(&mut book[written_from..b].iter().map(|t| t.text.as_str()))
-                        == squash(&mut spoken_tokens[heard_from..s].iter().map(String::as_str));
+                    && written
+                        .iter()
+                        .map(|t| t.text.as_str())
+                        .chain(heard.iter().map(String::as_str))
+                        .all(|word| !word.bytes().any(|c| c.is_ascii_digit()))
+                    && written.iter().map(|t| t.text.as_str()).collect::<String>()
+                        == heard.concat();
                 if same_letters {
                     regrouped_written += b - written_from;
                     regrouped_heard += s - heard_from;
                 } else if b > written_from || s > heard_from {
-                    let written = book[written_from..b]
+                    let written = written
                         .iter()
                         .map(|t| &sections[t.section as usize][t.span.clone()])
                         .collect::<Vec<_>>()
@@ -336,7 +380,7 @@ fn match_sentences(
             let confidence =
                 (hits.len() + regrouped_written) as f64 / tokens.len().max(heard_as_written) as f64;
 
-            let words = owner[heard_range.start]..owner[heard_range.end - 1] + 1;
+            let words = owner[heard_range.start].start..owner[heard_range.end - 1].end;
             let start_word = &spoken[words.start];
             let end_word = &spoken[words.end - 1];
             // A sentence split across files or audio chapters cannot be one clip.
@@ -609,6 +653,50 @@ mod tests {
             sentences[0].confidence
         );
         assert!(samples[0].rejection.is_none());
+    }
+
+    #[test]
+    fn number_spellings_match_and_keep_the_complete_audio() {
+        let book = sections(&["Chapter Two\n\nVitality: 47. Agility: 6."]);
+        let spoken = narration("Chapter 2. | Vitality forty seven. Agility five.");
+        let (sentences, samples) = segment(&book, &spoken, SegmentOptions::default());
+        assert_eq!(sentences[0].heard, "Chapter 2.");
+        assert_eq!(sentences[0].time.unwrap().3, spoken[1].end_secs);
+        assert!(sentences[0].differences.is_empty());
+        assert_eq!(samples[0].rejection, None);
+        assert_eq!(samples[0].text, "Chapter Two Vitality: 47.");
+        assert_eq!(sentences[1].heard, "Vitality forty seven.");
+        assert_eq!(sentences[1].time.unwrap().3, spoken[4].end_secs);
+        assert!(sentences[1].differences.is_empty());
+        assert_eq!(sentences[2].differences[0].written, "6");
+    }
+
+    #[test]
+    fn number_matching_keeps_adjacent_stat_values_separate() {
+        let book = sections(&["The gauges showed twenty, one, and three."]);
+        let spoken = narration("The gauges showed 20, 1, and 3.");
+        let (sentences, _) = segment(&book, &spoken, SegmentOptions::default());
+        assert!(sentences[0].differences.is_empty());
+
+        let spoken = narration("The gauges showed twelve, and three.");
+        let book = sections(&["The gauges showed 1, 2, and 3."]);
+        let (sentences, _) = segment(&book, &spoken, SegmentOptions::default());
+        assert!(!sentences[0].differences.is_empty());
+    }
+
+    #[test]
+    fn stat_labels_match_their_spoken_names_without_hiding_a_wrong_value() {
+        let book = sections(&["Vit: 6\n\nEnd: 5\n\nStr: 3\n\nAgi: 8"]);
+        let spoken = narration("Vitality, six. Endurance, five. Strength, three. Agility, nine.");
+        let (sentences, samples) = segment(&book, &spoken, SegmentOptions::default());
+        assert!(
+            sentences[..3]
+                .iter()
+                .all(|line| line.differences.is_empty())
+        );
+        assert_eq!(samples[0].text, "Vit: 6 End: 5 Str: 3");
+        assert_eq!(samples[0].rejection, None);
+        assert_eq!(sentences[3].differences[0].written, "8");
     }
 
     // As seen on a real narration: the recognizer misspells an invented name that starts or

@@ -141,6 +141,7 @@ fn join_split_words(words: Vec<String>, other: &[String]) -> Vec<String> {
 
 /// Word-level edit alignment, counted by kind.
 pub fn compare(expected: &str, heard: &str) -> Comparison {
+    let stat_readout = crate::narration::stat_label(expected).is_some();
     let expected = tokens(expected);
     let mut heard = join_split_words(tokens(heard), &expected);
     let expected = join_split_words(expected, &heard);
@@ -172,8 +173,15 @@ pub fn compare(expected: &str, heard: &str) -> Comparison {
     }
     let (_, substituted, added, missing) = previous[heard.len()];
 
+    let is_number = |word: &&String| word.as_bytes().first().is_some_and(u8::is_ascii_digit);
+    let stat_values_match = !stat_readout
+        || expected
+            .iter()
+            .filter(is_number)
+            .eq(heard.iter().filter(is_number));
     let allowed_errors = 2.max(expected.len() * 15 / 100);
-    let passed = !expected.is_empty()
+    let passed = stat_values_match
+        && !expected.is_empty()
         && added < 2
         && missing < 2
         && substituted + added + missing <= allowed_errors;
@@ -398,6 +406,13 @@ mod tests {
             compare("a half and a quarter", "a half and a quarter").errors(),
             0
         );
+    }
+
+    #[test]
+    fn stat_readouts_reject_incorrect_values() {
+        assert!(compare("Agility: 8", "Agility, eight.").passed);
+        assert!(!compare("Agility: 8", "Agility, nine.").passed);
+        assert!(!compare("Health: 47/42", "Health forty-two out of forty-seven.").passed);
     }
 
     #[test]
