@@ -87,7 +87,10 @@ export function Marked({ parts }: { parts: ReviewPart[] }) {
 }
 
 function Summary({ id, review, refresh }: { id: string; review: Review; refresh: () => void }) {
-  const fix = useMutation({ mutationFn: () => api.fixFlagged(id), onSettled: refresh });
+  const [includeOlder, setIncludeOlder] = useState(false);
+  const extra = review.outdated_readings;
+  const includeOutdated = includeOlder && extra > 0;
+  const fix = useMutation({ mutationFn: () => api.fixFlagged(id, includeOutdated), onSettled: refresh });
   const pause = useMutation({ mutationFn: () => api.pauseProduction(id), onSettled: refresh });
   const resume = useMutation({ mutationFn: () => api.renderProduction(id), onSettled: refresh });
   const { counts, render_job: render, export_job: exporting } = review;
@@ -112,7 +115,7 @@ function Summary({ id, review, refresh }: { id: string; review: Review; refresh:
         ) : (
           <Button
             size="sm"
-            disabled={counts.needs_review === 0 || fix.isPending}
+            disabled={(!counts.needs_review && !includeOutdated) || fix.isPending}
             title="Listens to every flagged passage again knowing the book's names, then tries up to five new takes of the rest. The audiobook is exported again afterwards."
             onClick={() => fix.mutate()}
           >
@@ -130,6 +133,17 @@ function Summary({ id, review, refresh }: { id: string; review: Review; refresh:
           {counts.pending > 0 && <Badge tone="primary">{counts.pending} being generated</Badge>}
           {counts.failed > 0 && <Badge tone="danger">{counts.failed} failed</Badge>}
         </p>
+        {!working && !paused && extra > 0 && (
+          <label className="flex items-start gap-2 text-xs">
+            <input type="checkbox" checked={includeOlder} disabled={fix.isPending}
+              onChange={(event) => setIncludeOlder(event.target.checked)} />
+            <span>
+              Also regenerate {extra} previously passed {extra === 1 ? "passage" : "passages"}.
+              These transcripts fail current checks for short lines, stats, levels, links or sound effects.
+              Passages you kept or edited are excluded from this group.
+            </span>
+          </label>
+        )}
         {working && (
           <p className="text-xs text-muted-foreground">
             {fixing ? "Fixing flagged passages" : "Generating"} · {render?.message ?? render?.status}
@@ -587,7 +601,7 @@ export default function QualityPage() {
       {id && review.data && (
         <div className="grid gap-4 xl:grid-cols-5">
           <div className={cn("min-w-0 space-y-4 xl:col-span-3")}>
-            <Summary id={id} review={review.data} refresh={refresh} />
+            <Summary key={id} id={id} review={review.data} refresh={refresh} />
             <Queue key={id} review={review.data} />
           </div>
           <div className="min-w-0 xl:col-span-2">

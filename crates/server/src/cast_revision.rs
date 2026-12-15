@@ -3,7 +3,11 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
-use nf_core::{JobKind, narration::stat_label, verify::token_spans};
+use nf_core::{
+    JobKind,
+    narration::{link_only, stat_label},
+    verify::token_spans,
+};
 use nf_database::{Production, Segment};
 use uuid::Uuid;
 
@@ -42,7 +46,11 @@ impl App {
             ));
         }
         let segments = self.db.segments(source, None, 0, u32::MAX).await?;
-        if segments.is_empty() || segments.iter().any(|s| s.audio.is_none()) {
+        if segments.is_empty()
+            || segments
+                .iter()
+                .any(|s| s.audio.is_none() && !link_only(&s.text))
+        {
             return Err(invalid(
                 "finish generating the original audiobook before revising it",
             ));
@@ -140,7 +148,10 @@ impl CastRevision {
                 segment.text.clone_from(&original.text);
                 segment.original_text.clone_from(&original.original_text);
             }
-            if stat_label(&segment.text).is_some() {
+            if stat_label(&segment.text).is_some()
+                || nf_core::narration::contains_link(&segment.text)
+                || crate::review::outdated_reading(original, &self.settings.pronunciations)
+            {
                 continue;
             }
             let Some(file) = original.audio.as_deref() else {

@@ -436,6 +436,7 @@ export interface BookName {
 export interface Review {
   counts: ProductionSummary["counts"] & { passed: number; not_checked: number };
   flagged: FlaggedSegment[];
+  outdated_readings: number;
   kept: number;
   settled_by_names: number;
   edited: number;
@@ -785,7 +786,8 @@ export const api = {
   segmentAudioUrl: (segment: Pick<Segment, "production_id" | "id" | "takes_asked">) =>
     `/api/productions/${segment.production_id}/segments/${segment.id}/audio?take=${segment.takes_asked}`,
   review: (id: string) => request<Review>(`/productions/${id}/review`),
-  fixFlagged: (id: string) => post<Job>(`/productions/${id}/fix`),
+  fixFlagged: (id: string, includeOutdated: boolean) =>
+    post<Job>(`/productions/${id}/fix${includeOutdated ? "?include_outdated=true" : ""}`),
   keepSegment: (production: string, segment: string) =>
     post<Segment>(`/productions/${production}/segments/${segment}/keep`),
   setPronunciations: (id: string, pronunciations: Pronunciation[]) =>

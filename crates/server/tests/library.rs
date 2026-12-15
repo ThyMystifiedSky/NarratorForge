@@ -2034,6 +2034,80 @@ fn passage<'a>(all: &'a [Value], words: &str) -> &'a Value {
 }
 
 #[tokio::test]
+async fn automatic_fix_can_include_old_readings_without_replacing_good_audio() {
+    let Some(_) = ffmpeg() else { return };
+    let server = server().await;
+    let path = server.dir.path().join("media/rates.txt");
+    std::fs::write(
+        &path,
+        "Chapter One\n\nPath 0/???\n\n(https://discord.gg/example)\n\nThe tide turned.",
+    )
+    .unwrap();
+    let book =
+        import(&server, json!({"kind":"book","path":path})).await["result"]["book_id"].clone();
+    let (_, production) = call(
+        &server,
+        "POST",
+        "/api/productions",
+        Some(json!({"book_id":book, "automatic":true})),
+    )
+    .await;
+    let id = production["id"].as_str().unwrap();
+    let base = format!("/api/productions/{id}");
+    let export = production["export_job"].as_str().unwrap();
+    assert_eq!(
+        wait_for(&server, export, &["succeeded", "failed"]).await["status"],
+        "succeeded"
+    );
+    let db = &server.app.db;
+    let mut old = db
+        .segments(id.parse().unwrap(), None, 0, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|s| s.text.contains("0/???"))
+        .unwrap();
+    // Simulate a clip accepted when the question marks were silent.
+    db.redo_segment(old.id, None).await.unwrap();
+    old.takes_asked += 1;
+    old.heard = Some("Path zero".into());
+    old.status = "passed".into();
+    assert!(db.finish_segment(&old).await.unwrap());
+    let (_, review) = call(&server, "GET", &format!("{base}/review"), None).await;
+    assert_eq!(review["outdated_readings"], 1);
+    let (status, _) = call(&server, "POST", &format!("{base}/fix"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, job) = call(
+        &server,
+        "POST",
+        &format!("{base}/fix?include_outdated=true"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let done = wait_for(
+        &server,
+        job["id"].as_str().unwrap(),
+        &["succeeded", "failed"],
+    )
+    .await;
+    assert_eq!(done["status"], "succeeded", "{done}");
+    let (_, review) = call(&server, "GET", &format!("{base}/review"), None).await;
+    assert_eq!(review["outdated_readings"], 0);
+    let all = passages(&server, &base).await;
+    assert_eq!(passage(&all, "discord.gg")["status"], "not_checked");
+    assert!(passage(&all, "discord.gg")["audio"].is_null());
+    assert_eq!(passage(&all, "0/???")["takes_asked"], 2);
+    assert_eq!(passage(&all, "tide turned")["takes_asked"], 0);
+    let again = review["export_job"]["id"].as_str().unwrap();
+    assert_ne!(again, export);
+    assert_eq!(
+        wait_for(&server, again, &["succeeded", "failed"]).await["status"],
+        "succeeded"
+    );
+}
+
+#[tokio::test]
 async fn flagged_passages_are_settled_with_little_listening_and_the_book_is_exported_again() {
     let Some(_) = ffmpeg() else { return };
     let server = server().await;

@@ -45,7 +45,7 @@ fn gain(samples: &[f64]) -> f64 {
     (10_f64.powf(TARGET_RMS_DB / 20.0) / rms).min(PEAK_LIMIT / peak)
 }
 
-/// Count quiet edge frames at the playback gain. Never remove any source audio.
+/// Count quiet edge frames at the playback gain.
 fn quiet_edge<'a>(frames: impl Iterator<Item = &'a [f64]>, gain: f64) -> usize {
     // -60 dBFS RMS is 40 dB below our target speech level.
     let max_energy = 1e-6 / (gain * gain);
@@ -105,6 +105,15 @@ pub fn join(passages: &[Passage], target: &Path) -> Result<f64, AudioError> {
         let pause = (passage.pause_secs.max(0.0) * f64::from(rate)).round() as usize;
         let frame = (rate as usize / 100).max(1);
         let leading = quiet_edge(samples.chunks(frame), factor);
+        // A generated clip can end in several seconds of near silence. Shorten
+        // only that trailing run in the export, never a pause inside a line.
+        let trailing = quiet_edge(samples.rchunks(frame), factor);
+        let trim = if trailing > 2 * rate as usize && trailing < samples.len() {
+            trailing.saturating_sub(pause.max(rate as usize))
+        } else {
+            0
+        };
+        let samples = &samples[..samples.len() - trim];
         let padding = remaining_pause.saturating_sub(leading);
         let full = f64::from(0x7f_ffff);
         for sample in std::iter::repeat_n(0.0, padding).chain(samples.iter().map(|s| s * factor)) {
@@ -112,8 +121,7 @@ pub fn join(passages: &[Passage], target: &Path) -> Result<f64, AudioError> {
                 .write_sample((sample.clamp(-1.0, 1.0) * full).round() as i32)
                 .map_err(|e| broken(target, e))?;
         }
-        let trailing = quiet_edge(samples.rchunks(frame), factor);
-        remaining_pause = pause.saturating_sub(trailing);
+        remaining_pause = pause.saturating_sub(trailing - trim);
         written += (samples.len() + padding) as u64;
     }
     let (mut writer, rate) = writer.ok_or_else(|| broken(target, "nothing to join"))?;
@@ -346,6 +354,44 @@ mod tests {
         assert!((rms(first) / rms(second) - 1.0).abs() < 0.05);
         assert!(rms(&samples[48_000..72_000]) < 1e-9, "the pause is silent");
         assert!(join(&[], &out).is_err());
+    }
+
+    #[test]
+    fn only_excessive_trailing_silence_is_shortened_in_the_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.wav");
+        let mut source = hound::WavWriter::create(
+            &path,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 1000,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for (value, n) in [(0.1_f32, 100), (0.0, 2200), (0.1, 100), (0.00001, 4200)] {
+            for _ in 0..n {
+                source.write_sample(value).unwrap();
+            }
+        }
+        source.finalize().unwrap();
+        for (pause_secs, expected) in [(0.7, 3.4), (1.5, 3.9)] {
+            let target = dir.path().join("chapter.wav");
+            assert_eq!(
+                join(
+                    &[Passage {
+                        path: path.clone(),
+                        pause_secs
+                    }],
+                    &target
+                )
+                .unwrap(),
+                expected
+            );
+            assert!(read(&target).unwrap().1[2350] > 0.05);
+        }
+        assert_eq!(read(&path).unwrap().1.len(), 6600);
     }
 
     #[test]

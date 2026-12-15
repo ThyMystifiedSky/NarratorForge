@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use nf_audio::{AudioError, BookTags, ChapterAudio, Ffmpeg, Passage};
 use nf_characters::Delivery;
-use nf_core::narration::{NameList, Pronunciation, proper_names, speakable};
+use nf_core::narration::{NameList, Pronunciation, link_only, proper_names, speakable};
 use nf_core::speech::{ReferenceAudio, SynthesisRequest, Voice};
 use nf_core::verify::{Verification, VerificationStatus, compare};
 use nf_core::{Job, JobKind, ResourceRequirements};
@@ -344,7 +344,14 @@ impl ProductionRender {
                 continue;
             };
             // Already redone by this fix, settled, or changed by someone since.
-            if segment.status != "needs_review" || segment.takes_asked != *takes {
+            if segment.production_id != production || segment.takes_asked != *takes {
+                continue;
+            }
+            if crate::review::outdated_reading(&segment, &settings.pronunciations) {
+                redo.push(*id);
+                continue;
+            }
+            if segment.status != "needs_review" {
                 continue;
             }
             context
@@ -358,6 +365,10 @@ impl ProductionRender {
                 )
                 .await;
             let spoken = speakable(&segment.text, &settings.pronunciations);
+            if spoken.is_empty() && link_only(&segment.text) {
+                redo.push(*id);
+                continue;
+            }
             let heard = match &segment.audio {
                 Some(audio) => {
                     self.speech
@@ -396,6 +407,11 @@ impl ProductionRender {
         folder: &Path,
         mut segment: Segment,
     ) -> Result<Segment, JobError> {
+        // Keep the source position stable, but never synthesize an empty prompt.
+        if link_only(&segment.text) {
+            segment.status = "not_checked".into();
+            return Ok(segment);
+        }
         // A new take was asked for by raising the count, which moves the seed.
         let seed = settings
             .seed
@@ -647,11 +663,15 @@ impl ProductionExport {
         staging: &Path,
     ) -> Result<Vec<String>, JobError> {
         let tools = Ffmpeg::locate().map_err(audio_error)?;
-        let segments = self
+        let mut segments = self
             .db
             .segments(production.id, None, 0, u32::MAX)
             .await
             .map_err(fail)?;
+        segments.retain(|s| !link_only(&s.text));
+        if segments.is_empty() {
+            return Err(fail("the book has no passages to narrate"));
+        }
         let folder = production_dir(&self.productions_dir, production.id).join("segments");
         let work = staging.join("work");
         tokio::fs::create_dir_all(&work).await.map_err(fail)?;

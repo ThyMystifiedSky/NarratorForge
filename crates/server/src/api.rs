@@ -947,11 +947,21 @@ async fn production_review(
     Ok(Json(app.review(id).await?))
 }
 
+#[derive(Deserialize)]
+struct FixOptions {
+    #[serde(default)]
+    include_outdated: bool,
+}
+
 async fn fix_flagged(
     State(app): Shared,
     Path(id): Path<Uuid>,
+    Query(options): Query<FixOptions>,
 ) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
-    Ok((StatusCode::ACCEPTED, Json(app.fix_flagged(id).await?)))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(app.fix_flagged(id, options.include_outdated).await?),
+    ))
 }
 
 #[derive(Deserialize)]

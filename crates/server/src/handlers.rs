@@ -295,9 +295,14 @@ impl SpeechSynthesis {
                 Err(_) => break,
             };
             let comparison = compare(&params.request.text, &heard);
-            let closer = takes
-                .get(kept)
-                .is_none_or(|current| comparison.errors() < current.comparison.errors());
+            let closer = takes.get(kept).is_none_or(|current| {
+                // A silent transcript can tie a recognizable but imperfect word.
+                (comparison.errors(), comparison.heard_words == 0)
+                    < (
+                        current.comparison.errors(),
+                        current.comparison.heard_words == 0,
+                    )
+            });
             takes.push(Take {
                 seed: candidate.seed,
                 heard,

@@ -2752,6 +2752,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "directories",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

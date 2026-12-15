@@ -56,6 +56,7 @@ function review(overrides: Partial<Review> = {}): Review {
       flagged({ id: "seg-2", position: 7, text: "Rumble!", spoken: "Rumble!", parts: [{ text: "Rumble!", mark: "missing" }] }),
     ],
     kept: 0,
+    outdated_readings: 0,
     settled_by_names: 3,
     edited: 0,
     names: [
@@ -149,6 +150,17 @@ describe("quality review", () => {
       const redo = calls.find((c) => c.url === `/api/productions/${PRODUCTION}/segments/seg-2`);
       expect(redo?.init?.method).toBe("PATCH");
     });
+  });
+
+  it("only includes older passes when selected, even with no flags left", async () => {
+    const calls: Call[] = [];
+    serve(review({ counts: { ...counts, needs_review: 0 }, flagged: [], outdated_readings: 3 }), calls);
+    show();
+    const button = await screen.findByRole("button", { name: /fix automatically/i });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /also regenerate 3/i }));
+    fireEvent.click(button);
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/fix?include_outdated=true"))).toBe(true));
   });
 
   it("starts the automatic fix from one button", async () => {

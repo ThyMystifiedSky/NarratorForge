@@ -44,7 +44,8 @@ See [training: limits](../architecture/training.md#limits). Two 1,000-step exper
 
 ## Speech
 - **Both engines sometimes repeat or invent words.** The word check catches phrases that were
-  added or lost, but not a single wrong word, mispronunciation, tone or noise. Clips made with
+  added or lost, but can miss a wrong word in a longer passage, mispronunciation, tone
+  or noise. Clips made with
   `--no-verify`, or without the transcription model, are not checked.
 - **Quality review relies on the same recognizer.** Settling a flag by names means Whisper,
   told the names, heard the right words; it does not prove the name sounds right, so the

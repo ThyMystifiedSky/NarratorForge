@@ -79,6 +79,7 @@ fn examples(names: &[(String, usize)], segments: &[Segment]) -> HashMap<String, 
 pub struct Review {
     pub counts: SegmentCounts,
     pub flagged: Vec<Flagged>,
+    pub outdated_readings: usize,
     /// Passages settled by a person, by a check that knew the names, or edited.
     pub kept: usize,
     pub settled_by_names: usize,
@@ -87,6 +88,43 @@ pub struct Review {
     pub pronunciations: Vec<Pronunciation>,
     pub render_job: Option<Job>,
     pub export_job: Option<Job>,
+}
+
+/// Older productions can contain audio generated before the current reading rules.
+/// Only suggest replacing a passed take when the saved transcript provides evidence.
+pub(crate) fn outdated_reading(segment: &Segment, pronunciations: &[Pronunciation]) -> bool {
+    if segment.status != "passed"
+        || segment.review_note.as_deref() == Some("kept")
+        || segment.original_text.is_some()
+        || segment.audio.is_none()
+    {
+        return false;
+    }
+    let Some(heard) = segment.heard.as_deref() else {
+        return false;
+    };
+    let text = &segment.text;
+    let level = text
+        .as_bytes()
+        .windows(3)
+        .any(|w| w.eq_ignore_ascii_case(b"lvl"));
+    let stretched = text
+        .as_bytes()
+        .windows(3)
+        .any(|w| w[0].is_ascii_alphabetic() && w[0] == w[1] && w[1] == w[2]);
+    let single = text.split_whitespace().count() == 1;
+    if !single
+        && !level
+        && !stretched
+        && !text.contains('/')
+        && !nf_core::narration::contains_link(text)
+    {
+        return false;
+    }
+    let spoken = speakable(text, pronunciations);
+    (single || spoken != *text)
+        && (!compare(&spoken, heard).passed
+            || (level && mentions(&spoken, "level") && mentions(heard, "lvl")))
 }
 
 /// One entry per written form, ignoring case, with the last one given winning.
@@ -203,6 +241,10 @@ impl App {
         };
         Ok(Review {
             counts: self.db.segment_counts(id).await?,
+            outdated_readings: all
+                .iter()
+                .filter(|s| outdated_reading(s, &settings.pronunciations))
+                .count(),
             kept: count("kept"),
             settled_by_names: count("names"),
             edited: all.iter().filter(|s| s.original_text.is_some()).count(),
@@ -240,7 +282,7 @@ impl App {
     /// Settles what it can of the flagged passages without a person: each is heard again
     /// with the book's names in mind, and the rest get new takes. The book is exported
     /// again afterwards.
-    pub async fn fix_flagged(&self, id: Uuid) -> Result<Job, AppError> {
+    pub async fn fix_flagged(&self, id: Uuid, include_outdated: bool) -> Result<Job, AppError> {
         let job = {
             let _queueing = self.queueing.lock().await;
             let production = self.require_production(id).await?;
@@ -254,11 +296,21 @@ impl App {
                 ));
             }
             self.speech_provider(production.settings["provider"].as_str())?;
+            let settings = production_settings(&production)?;
             let flagged: Vec<(Uuid, i64)> = self
                 .db
-                .segments(id, Some("needs_review"), 0, u32::MAX)
+                .segments(
+                    id,
+                    (!include_outdated).then_some("needs_review"),
+                    0,
+                    u32::MAX,
+                )
                 .await?
                 .into_iter()
+                .filter(|s| {
+                    s.status == "needs_review"
+                        || (include_outdated && outdated_reading(s, &settings.pronunciations))
+                })
                 .map(|s| (s.id, s.takes_asked))
                 .collect();
             if flagged.is_empty() {

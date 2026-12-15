@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::numbers::{as_digits, join_digit_groups};
+use crate::numbers::{grouping_comma, number_token_spans};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -77,10 +77,17 @@ fn is_unspaced(c: char) -> bool {
 
 /// Lower-case words with the byte range each came from, ignoring punctuation.
 pub fn token_spans(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
+    tokenize(text, false)
+}
+
+fn tokenize(text: &str, group_digits: bool) -> Vec<(String, std::ops::Range<usize>)> {
     let mut tokens = Vec::new();
     let mut word = String::new();
     let (mut start, mut end) = (0, 0);
     for (at, original) in text.char_indices() {
+        if group_digits && original == ',' && grouping_comma(text, at) {
+            continue;
+        }
         let after = at + original.len_utf8();
         for c in original.to_lowercase() {
             let apostrophe = matches!(c, '\'' | '\u{2019}');
@@ -108,13 +115,20 @@ pub fn token_spans(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
     tokens
 }
 
-/// The words of a text as they are compared: numbers count the same however they are written.
+/// Keep the original byte ranges so the review highlights the same numbers the check scores.
+fn comparison_spans(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
+    let (words, spans): (Vec<_>, Vec<_>) = tokenize(text, true).into_iter().unzip();
+    number_token_spans(&words)
+        .into_iter()
+        .map(|(word, range)| (word, spans[range.start].start..spans[range.end - 1].end))
+        .collect()
+}
+
 fn tokens(text: &str) -> Vec<String> {
-    let words = token_spans(&join_digit_groups(text))
+    comparison_spans(text)
         .into_iter()
         .map(|(word, _)| word)
-        .collect();
-    as_digits(words)
+        .collect()
 }
 
 /// Joins two neighbouring words when together they are one word of the other text, since
@@ -173,15 +187,20 @@ pub fn compare(expected: &str, heard: &str) -> Comparison {
     }
     let (_, substituted, added, missing) = previous[heard.len()];
 
-    let is_number = |word: &&String| word.as_bytes().first().is_some_and(u8::is_ascii_digit);
-    let stat_values_match = !stat_readout
-        || expected
-            .iter()
-            .filter(is_number)
-            .eq(heard.iter().filter(is_number));
+    // A missing "unknown" or a changed maximum can otherwise fit within the
+    // error allowance of a long list of counters.
+    let number = |word: &str| word.as_bytes().first().is_some_and(u8::is_ascii_digit);
+    let progress = expected.windows(4).any(|w| {
+        number(&w[0]) && w[1] == "out" && w[2] == "of" && (number(&w[3]) || w[3] == "unknown")
+    });
+    let value = |word: &&String| number(word) || (progress && *word == "unknown");
+    let stat_values_match =
+        !(stat_readout || progress) || expected.iter().filter(value).eq(heard.iter().filter(value));
     let allowed_errors = 2.max(expected.len() * 15 / 100);
     let passed = stat_values_match
         && !expected.is_empty()
+        // With one word, even a single substitution loses the entire passage.
+        && (expected.len() != 1 || expected == heard)
         && added < 2
         && missing < 2
         && substituted + added + missing <= allowed_errors;
@@ -222,9 +241,9 @@ const MAX_DIFF_CELLS: usize = 1_000_000;
 /// The text cut into pieces marked by how they compare with `heard`, for showing a person
 /// where speech went wrong. Punctuation and spaces are kept as unmarked pieces.
 pub fn diff(expected: &str, heard: &str) -> Vec<Part> {
-    let spans = token_spans(expected);
+    let spans = comparison_spans(expected);
     let words: Vec<String> = spans.iter().map(|(w, _)| w.clone()).collect();
-    let heard_words: Vec<String> = token_spans(heard).into_iter().map(|(w, _)| w).collect();
+    let heard_words = tokens(heard);
     let heard_words = join_split_words(heard_words, &words);
     let (n, m) = (words.len(), heard_words.len());
     let whole = || {
@@ -319,6 +338,34 @@ mod tests {
     use super::*;
 
     const LINE: &str = "The lamp in the window had been dark for three nights.";
+
+    #[test]
+    fn a_sound_effect_cannot_pass_as_silence_or_different_words() {
+        assert!(compare("Whoosh!", "whoosh").passed);
+        for heard in ["", "her", "whoosh her", "they will be able to kill her"] {
+            assert!(!compare("Whoosh!", heard).passed);
+        }
+    }
+
+    #[test]
+    fn progress_totals_must_survive_transcription() {
+        let text = crate::narration::speakable("Path 0/??? | Skill 0/500", &[]);
+        assert!(
+            compare(
+                &text,
+                "Path zero out of unknown, skill zero out of five hundred"
+            )
+            .passed
+        );
+        assert!(!compare(&text, "Path zero out of, skill zero out of five hundred").passed);
+        assert!(
+            !compare(
+                &text,
+                "Path zero out of unknown, skill zero out of six hundred"
+            )
+            .passed
+        );
+    }
 
     #[test]
     fn exact_speech_passes_regardless_of_punctuation_and_case() {
@@ -433,6 +480,21 @@ mod tests {
         assert_eq!(
             compare("every one of them, everyone", "every one of them everyone").errors(),
             0
+        );
+    }
+
+    #[test]
+    fn review_preserves_grouped_numbers_and_marks_only_wrong_totals() {
+        let text = "Path: 0 out of 1,000, next 0 out of 2,500.";
+        let parts = diff(text, "Path zero out of one thousand next zero out of 2501");
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0].mark, Mark::Same);
+        assert_eq!(parts[1].text, "2,500");
+        assert_eq!(parts[1].mark, Mark::Changed);
+        assert_eq!(parts[1].heard.as_deref(), Some("2501"));
+        assert_eq!(
+            parts.iter().map(|p| p.text.as_str()).collect::<String>(),
+            text
         );
     }
 

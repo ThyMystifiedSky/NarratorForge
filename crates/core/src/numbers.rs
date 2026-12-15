@@ -158,33 +158,10 @@ impl Number {
     }
 }
 
-/// Removes the commas that group digits, which would otherwise split a number into words.
-pub(crate) fn join_digit_groups(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let digit = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
-    chars
-        .iter()
-        .enumerate()
-        .filter(|&(i, &c)| {
-            let grouping = c == ','
-                && i > 0
-                && digit(i - 1)
-                && digit(i + 1)
-                && digit(i + 2)
-                && digit(i + 3)
-                && !digit(i + 4);
-            !grouping
-        })
-        .map(|(_, &c)| c)
-        .collect()
-}
-
-/// Replaces each run of number words in lower-case words with one token of digits.
-pub(crate) fn as_digits(words: Vec<String>) -> Vec<String> {
-    number_token_spans(&words)
-        .into_iter()
-        .map(|(word, _)| word)
-        .collect()
+/// Ignore a grouping comma without removing bytes from the original passage.
+pub(crate) fn grouping_comma(text: &str, at: usize) -> bool {
+    let digit = |i: usize| text.as_bytes().get(i).is_some_and(u8::is_ascii_digit);
+    at > 0 && digit(at - 1) && digit(at + 1) && digit(at + 2) && digit(at + 3) && !digit(at + 4)
 }
 
 /// Normalizes whole numbers, retaining the source token range for each result.

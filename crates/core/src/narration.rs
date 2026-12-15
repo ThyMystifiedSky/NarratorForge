@@ -5,7 +5,9 @@
 //! however the model guesses. The passage text stays as the book has it; what is sent to the
 //! model is [`speakable`].
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -94,6 +96,10 @@ pub fn mentions(text: &str, written: &str) -> bool {
 
 /// Shortens letters held for effect: "WHOOOOOSH" becomes "Whoosh", "Ruuuummmble" "Rumble".
 fn unstretch_word(word: &str) -> String {
+    // Repeated I's are significant in ranks such as III and VIII.
+    if word.ends_with("III") && word.chars().all(|c| "IVXLCDM".contains(c)) {
+        return word.to_owned();
+    }
     let chars: Vec<char> = word.chars().collect();
     let mut out = String::with_capacity(word.len());
     let mut stretched = false;
@@ -118,6 +124,33 @@ fn unstretch_word(word: &str) -> String {
             out.extend(&chars[at..at + run]);
         }
         at += run;
+    }
+    // A stretched effect can also have doubled consonants ("RUMMBLLLEEEE").
+    // Match only known sounds so real doubles in ordinary words survive.
+    if stretched {
+        let mut shape: Vec<_> = out.chars().map(fold).collect();
+        shape.dedup();
+        let sound = match shape.iter().collect::<String>().as_str() {
+            "rumble" => Some("rumble"),
+            "whosh" => Some("whoosh"),
+            "howl" => Some("howl"),
+            "bom" => Some("boom"),
+            "buz" => Some("buzz"),
+            "clang" => Some("clang"),
+            "ting" => Some("ting"),
+            "hum" => Some("hum"),
+            "hm" => Some("hmm"),
+            "skre" => Some("skree"),
+            "sh" => Some("shh"),
+            _ => None,
+        };
+        if let Some(sound) = sound {
+            let mut spoken = sound.to_owned();
+            if word.starts_with(char::is_uppercase) {
+                spoken[..1].make_ascii_uppercase();
+            }
+            return spoken;
+        }
     }
     // A shouted sound effect would otherwise be spelled out letter by letter.
     if stretched
@@ -166,13 +199,129 @@ fn drop_tags(text: &str) -> String {
     out
 }
 
+fn rate_readout(text: &str) -> Option<String> {
+    // The rate belongs to the parenthesized value, not the maximum.
+    for (header, stat, unit) in [
+        ("Health(/R per hour):", "Health", "hour"),
+        ("Mana(/R per hour):", "Mana", "hour"),
+        ("Stam(/R per min):", "Stamina", "minute"),
+    ] {
+        if let Some(values) = text.trim().strip_prefix(header)
+            && let Some((count, rate)) = values.strip_suffix(')')?.split_once('(')
+            && count.contains('/')
+            && rate.chars().any(|c| c.is_ascii_digit())
+        {
+            return Some(format!(
+                "{stat}: {}. {stat} rate per {unit}: {}",
+                count.trim(),
+                rate.trim()
+            ));
+        }
+    }
+    None
+}
+
+/// Read progress counters without turning prose fractions, dates or URLs into stats.
+fn progress_counts(text: &str) -> String {
+    let readout = rate_readout(text);
+    let text = readout.as_deref().unwrap_or(text);
+    let list = text.contains('|');
+    let mut out = String::with_capacity(text.len());
+    let mut start = 0;
+    for (slash, _) in text.match_indices('/') {
+        let left = text[..slash].trim_end();
+        let right = text[slash + 1..].trim_start();
+        let numeric = |c: char| c.is_ascii_digit() || matches!(c, ',' | '.');
+        let prefix = left.trim_end_matches(numeric);
+        let current = &left[prefix.len()..];
+        if !current.ends_with(|c: char| c.is_ascii_digit())
+            || prefix.ends_with(|c: char| c.is_alphanumeric() || c == '/')
+        {
+            continue;
+        }
+        let unknown = right.starts_with("??");
+        let rest = if unknown {
+            right.trim_start_matches('?')
+        } else {
+            // A named readout, a list, or an isolated count. Leave "70/30 split" alone.
+            let suffix = right.trim_start_matches(numeric);
+            if !right.starts_with(|c: char| c.is_ascii_digit())
+                || suffix.starts_with(['/', '%'])
+                || suffix.starts_with(char::is_alphanumeric)
+                || !(current == "0"
+                    || prefix.trim_end().ends_with(':')
+                    || list
+                    || (prefix.is_empty() && suffix.trim().is_empty()))
+            {
+                continue;
+            }
+            right
+        };
+        out.push_str(&text[start..left.len()]);
+        out.push_str(if unknown {
+            " out of unknown"
+        } else {
+            " out of "
+        });
+        start = text.len() - rest.len();
+    }
+    out.push_str(&text[start..]);
+    out
+}
+
+/// Match explicit URLs and common bare domains without treating dotted numbers,
+/// initials or ordinary sentence endings as links.
+static WEB_LINK: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r#"(?i)\b(?:(?:https?|ftp)://|www\.|(?:[a-z0-9-]+\.)+"#,
+        r#"(?:com|org|net|edu|gov|gg|io|co|uk|me|ly|to|app|dev|info|xyz|ai|tv)\b)"#,
+        r#"(?:[^\s<>()\[\]{}"“”‘’]|\([^()\s]*\))*"#,
+    ))
+    .expect("valid web link pattern")
+});
+
+pub fn contains_link(text: &str) -> bool {
+    (text.contains('.') || text.contains("://")) && WEB_LINK.is_match(text)
+}
+
+fn without_links(text: &str) -> Cow<'_, str> {
+    if !contains_link(text) {
+        return Cow::Borrowed(text);
+    }
+    let stripped = WEB_LINK.replace_all(text, |m: &regex::Captures<'_>| {
+        let url = &m[0];
+        url[url.trim_end_matches(['.', ',', '!', '?', ';', ':']).len()..].to_owned()
+    });
+    let clean = stripped
+        .replace("()", "")
+        .replace("[]", "")
+        .replace("<>", "")
+        .replace("“”", "")
+        .replace("\"\"", "");
+    if clean.chars().any(char::is_alphanumeric) {
+        Cow::Owned(clean)
+    } else {
+        Cow::Borrowed("")
+    }
+}
+
+pub fn link_only(text: &str) -> bool {
+    !text.is_empty() && without_links(text).is_empty()
+}
+
 /// The text a voice should be given for `text`.
 pub fn speakable(text: &str, pronunciations: &[Pronunciation]) -> String {
-    let text = match stat_label(text) {
+    let text = without_links(text);
+    let text = match stat_label(&text) {
         Some((label, expanded)) => text.replacen(label, expanded, 1),
         None => text.to_string(),
     };
     let text = drop_tags(&respell(&text, pronunciations));
+    let text = if text.contains('/') {
+        progress_counts(&text)
+    } else {
+        text
+    };
     let mut out = String::with_capacity(text.len());
     let mut word = String::new();
     let flush = |word: &mut String, out: &mut String| {
@@ -180,8 +329,8 @@ pub fn speakable(text: &str, pronunciations: &[Pronunciation]) -> String {
             return;
         }
         let spoken = match word.as_str() {
-            "Lvl" | "lvl" | "LVL" => "Level".to_string(),
-            "Lvls" | "lvls" => "Levels".to_string(),
+            w if w.eq_ignore_ascii_case("lvl") => "Level".to_string(),
+            w if w.eq_ignore_ascii_case("lvls") => "Levels".to_string(),
             _ => unstretch_word(word),
         };
         out.push_str(&spoken);
@@ -236,7 +385,7 @@ pub fn stat_label(text: &str) -> Option<(&str, &'static str)> {
         "lvl" | "level" => "Level",
         "health" => "Health",
         "mana" => "Mana",
-        "stamina" => "Stamina",
+        "stam" | "stamina" => "Stamina",
         _ => return None,
     };
     Some((label, expanded))
@@ -450,6 +599,17 @@ mod tests {
     #[test]
     fn stretched_sound_effects_become_words() {
         assert_eq!(speakable("WHOOOOOOSH!", &[]), "Whoosh!");
+        assert_eq!(speakable("WHOOOOOOOSSSSSHHHHH!", &[]), "Whoosh!");
+        assert_eq!(speakable("Whoooooooossh!", &[]), "Whoosh!");
+        assert_eq!(speakable("RUMMBLLLEEEEEEE!", &[]), "Rumble!");
+        assert_eq!(speakable("RUMMMMMMMMBBLLLLLLLEEEEEEEE!", &[]), "Rumble!");
+        assert_eq!(speakable("HOOOOOOOWWWWWLLLLLLLLLLL!", &[]), "Howl!");
+        assert_eq!(speakable("Buzzzzz! BOOOOM!", &[]), "Buzz! Boom!");
+        assert_eq!(
+            speakable("Hmmm. SHHHHH! Skreeeee!", &[]),
+            "Hmm. Shh! Skree!"
+        );
+        assert_eq!(speakable("Tier III and VIII", &[]), "Tier III and VIII");
         assert_eq!(speakable("Ruuuuuummmmmbbbbllllleeeee.", &[]), "Rumble.");
         assert_eq!(speakable("Nooooo, she said.", &[]), "No, she said.");
         assert_eq!(speakable("BOOM-BOOM.", &[]), "BOOM-BOOM.");
@@ -458,6 +618,69 @@ mod tests {
             speakable("The cook took a book.", &[]),
             "The cook took a book."
         );
+    }
+
+    #[test]
+    fn links_are_silent_but_surrounding_words_survive() {
+        for text in [
+            "(https://discord.gg/example)",
+            "DISCORD.GG/example!",
+            "www.example.org",
+            "<https://example.test/path?q=1#here>",
+            "https://example.org/a_(b)",
+        ] {
+            assert!(link_only(text));
+            assert_eq!(speakable(text, &[]), "");
+        }
+        assert_eq!(
+            speakable("Join us (https://discord.gg/test) today.", &[]),
+            "Join us today."
+        );
+        assert_eq!(
+            speakable("See [the map](https://example.org). Next.", &[]),
+            "See the map. Next."
+        );
+        assert_eq!(
+            speakable("A.B. scored 3.5. Good.", &[]),
+            "A.B. scored 3.5. Good."
+        );
+    }
+
+    #[test]
+    fn progress_and_rates_are_read_in_order() {
+        assert_eq!(
+            speakable(
+                "Path I 0/??? | Path III 0/500 | Path IV 25/10,000 | Path V 0/?????",
+                &[]
+            ),
+            "Path I 0 out of unknown, Path III 0 out of 500, Path IV 25 out of 10,000, Path V 0 out of unknown"
+        );
+        assert_eq!(
+            speakable("Influence: 1,113,002 / ????", &[]),
+            "Influence: 1,113,002 out of unknown"
+        );
+        assert_eq!(
+            speakable("Mana(/R per hour): 12,586.5/12,586.5 (3,065.75)", &[]),
+            "Mana: 12,586.5 out of 12,586.5. Mana rate per hour: 3,065.75"
+        );
+        assert_eq!(
+            speakable("Stam(/R per min): 3,990/3,999 (391)", &[]),
+            "Stamina: 3,990 out of 3,999. Stamina rate per minute: 391"
+        );
+        assert_eq!(speakable("Stam: 42", &[]), "Stamina: 42");
+        assert_eq!(
+            speakable("Stam(/R per min): 10,145/10,145 (4,098.5)", &[]),
+            "Stamina: 10,145 out of 10,145. Stamina rate per minute: 4,098.5"
+        );
+        for prose in [
+            "A 70/30 split.",
+            "Take 1/2 a cup.",
+            "12/13/2026",
+            "What???",
+            "Y/N",
+        ] {
+            assert_eq!(speakable(prose, &[]), prose);
+        }
     }
 
     #[test]
