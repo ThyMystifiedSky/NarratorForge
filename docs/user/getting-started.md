@@ -71,15 +71,43 @@ Each audiobook shows what it needs next.
    **Prepare only** if you want to preview voices before you render. A whole book can take
    many hours of GPU time. **Pause** finishes the current passage before freeing the GPU,
    and **Resume** picks up from there.
-5. Open **Quality review** and select the production. **Fix automatically** uses the GPU to
-   recheck flagged passages and generate new takes where needed. Listen to the remaining
-   passages and choose **Keep**, **Redo** or **Edit text**. Audition recurring names before
-   saving respellings, which regenerate every affected passage.
-6. Wait for **Job queue** to show the export has succeeded after your last changes.
+5. Open **Quality review** and select the production. On **Flagged passages**, **Fix
+   automatically** uses the GPU to recheck flagged passages and generate new takes where
+   needed. Listen to the remaining passages and choose **Keep**, **Redo** or **Edit text**.
+6. Fix names the voice says wrong; see [Fixing a mispronounced name](#fixing-a-mispronounced-name).
+7. Wait for **Job queue** to show the export has succeeded after your last changes.
    Download the latest M4B from the production, or choose MP3 or FLAC for separate chapter
    files. Listen to a few chapter transitions and pronunciation fixes in the exported file.
 
 Try a single short section before committing to a whole book.
+
+## Fixing a mispronounced name
+
+The word check confirms that the voice said the passage's words. It cannot hear whether a name
+sounds right, so names need your ears. Under **Quality review**:
+
+1. **Names and pronunciation** lists the book's names, most frequent first. Press the
+   speaker to hear one in a passage.
+2. If the voice says one wrong, type how it should sound and **Save respellings**. Spell
+   it the way an English reader would say it: *Ez-meera* for "ez-MEER-uh", *Tar-vell* for
+   "tar-VELL". Every passage with the name is generated again.
+   When it is done, press the ear beside the name.
+3. **Check a word** listens to every passage that says the name. The recognizer is not told
+   the name, so a reading that sounds wrong is usually spelled differently. Readings are
+   grouped, such as "Esmira" (93) and "Ezmyra" (12). Press **Hear 5** on each group. Tick
+   the groups that sound right. The book's spelling and the respelling start ticked.
+4. Press **Play all in a row** to hear just the name, with a moment either side, in every
+   passage. Press **W** when one sounds wrong and **G** when it sounds good. Your mark
+   overrides the group.
+5. Press **New takes** and choose the number of rounds. Each round regenerates every passage
+   that still sounds wrong, then checks them again. From the second round, a passage
+   that starts with the name begins with a short pause, because voices often clip the first
+   sound. The audiobook is exported again afterwards.
+6. Listen to the new takes the same way. A new take clears your earlier mark, so its
+   reading counts again. Repeat until nothing sounds wrong.
+
+If most passages still sound wrong after a respelling, try another respelling before asking
+for more rounds. Changing the spelling usually helps more than repeated takes.
 
 ## Cloning a voice from a clip (command line)
 

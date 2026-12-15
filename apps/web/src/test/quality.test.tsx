@@ -4,7 +4,7 @@ import axe from "axe-core";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { FlaggedSegment, ProductionSummary, Review } from "@/lib/api";
+import type { FlaggedSegment, ProductionSummary, Review, WordCheck } from "@/lib/api";
 import QualityPage, { Marked } from "@/pages/quality";
 
 const PRODUCTION = "prod-1";
@@ -83,11 +83,58 @@ const summary = {
 
 type Call = { url: string; init?: RequestInit };
 
-function serve(data: Review, calls: Call[]) {
+const wordCheck: WordCheck = {
+  word: "Esmira",
+  spoken: null,
+  accepted: ["esmira"],
+  readings: [
+    { key: "esmira", heard: "Esmira", count: 1, accepted: true },
+    { key: "hismira", heard: "his Mira", count: 1, accepted: false },
+  ],
+  passages: [
+    {
+      segment_id: "seg-1",
+      production_id: PRODUCTION,
+      position: 4,
+      chapter_title: "Chapter One",
+      text: "He looked at Esmira, then left.",
+      original_text: null,
+      status: "passed",
+      takes_asked: 0,
+      occurrences: [{ heard: "his Mira", start_secs: 0.9, end_secs: 1.4 }],
+      verdict: null,
+      right: false,
+    },
+    {
+      segment_id: "seg-9",
+      production_id: PRODUCTION,
+      position: 9,
+      chapter_title: "Chapter One",
+      text: "Esmira smiled.",
+      original_text: null,
+      status: "passed",
+      takes_asked: 1,
+      occurrences: [{ heard: "Esmira", start_secs: 0, end_secs: 0.5 }],
+      verdict: null,
+      right: true,
+    },
+  ],
+  unheard: 0,
+  wrong: 1,
+  job: null,
+};
+
+function serve(data: Review, calls: Call[], checks: WordCheck[] = []) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, init });
+      if (url.endsWith("/word-checks") && !init?.method)
+        return new Response(
+          JSON.stringify(checks.map((c) => ({ word: c.word, spoken: c.spoken, passages: c.passages.length, unheard: c.unheard, wrong: c.wrong }))),
+        );
+      const one = checks.find((c) => url.endsWith(`/word-checks/${c.word}`));
+      if (one && (!init?.method || init.method === "PUT")) return new Response(JSON.stringify(one));
       if (url === "/api/productions") return new Response(JSON.stringify({ productions: [summary] }));
       if (url.endsWith("/review")) return new Response(JSON.stringify(data));
       if (url.includes("/segments?")) return new Response(JSON.stringify({ segments: [] }));
@@ -175,6 +222,7 @@ describe("quality review", () => {
     const calls: Call[] = [];
     serve(review(), calls);
     show();
+    fireEvent.click(await screen.findByRole("tab", { name: /names and pronunciation/i }));
     fireEvent.change(await screen.findByLabelText("Say Esmira as"), { target: { value: "Ez-meera" } });
     fireEvent.click(screen.getByRole("button", { name: /save respellings/i }));
     await waitFor(() => {
@@ -187,6 +235,53 @@ describe("quality review", () => {
       });
     });
     expect(await screen.findByText(/12 passages are being generated again/)).toBeTruthy();
+  });
+
+  it("starts listening for a name from the names list", async () => {
+    const calls: Call[] = [];
+    serve(review(), calls);
+    show();
+    fireEvent.click(await screen.findByRole("tab", { name: /names and pronunciation/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Check how Esmira sounds everywhere" }));
+    await waitFor(() => {
+      const started = calls.find((c) => c.url.endsWith("/word-checks") && c.init?.method === "POST");
+      expect(JSON.parse(String(started?.init?.body))).toEqual({ word: "Esmira", retake_rounds: 0 });
+    });
+  });
+
+  it("lets a person mark a take and retake what sounds wrong", async () => {
+    const calls: Call[] = [];
+    serve(review(), calls, [wordCheck]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/quality?tab=words&word=Esmira"]}>
+          <QualityPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("1 sound wrong")).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "his Mira" })).toHaveProperty("checked", false);
+    expect(screen.getByRole("button", { name: /play all 2 in a row/i })).toBeTruthy();
+    const [, secondWrong] = screen.getAllByTitle("Sounds wrong");
+    if (!secondWrong) throw new Error("no second passage");
+    fireEvent.click(secondWrong);
+    await waitFor(() => {
+      const marked = calls.find((c) => c.url.endsWith("/word-checks/Esmira/passages/seg-9"));
+      expect(JSON.parse(String(marked?.init?.body))).toEqual({ takes_asked: 1, verdict: "wrong" });
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "his Mira" }));
+    await waitFor(() => {
+      const accepted = calls.find((c) => c.url.endsWith("/word-checks/Esmira") && c.init?.method === "PUT");
+      expect(JSON.parse(String(accepted?.init?.body))).toEqual({ accepted: ["esmira", "hismira"] });
+    });
+    fireEvent.click(screen.getByRole("button", { name: /new takes for 1 passage/i }));
+    await waitFor(() => {
+      const started = calls.find((c) => c.url.endsWith("/word-checks") && c.init?.method === "POST");
+      expect(JSON.parse(String(started?.init?.body))).toEqual({ word: "Esmira", retake_rounds: 5 });
+    });
+    const result = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(result.violations.map((v) => v.id)).toEqual([]);
   });
 
   it("says when nothing is left and passes automated accessibility checks", async () => {

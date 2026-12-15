@@ -98,6 +98,17 @@ The **Quality review** page works through the passages the word check flagged, w
    passage to hear each in. Typing how a name should sound and saving regenerates every
    passage that uses it, then exports again. A new production in the same series starts with
    the latest respellings of that series.
+4. **Check a word** judges one name by ear across the whole book (`word_checks`,
+   `word_hearings`). A render job with `word_check: {word, rounds}` transcribes every
+   passage that says the word without hint words. It finds where the voice's form of the
+   word sits in the timed transcript (`nf_core::hearing::locate`), then stores each
+   occurrence's heard spelling and times for that take. Readings are grouped by a key in
+   lower case without punctuation or a possessive ending. A take counts as right when a
+   person marked it right, or when nobody marked it and every reading is in the accepted
+   list. The book's spelling and the respelling start accepted. Each of up to `rounds`
+   rounds regenerates the passages that count as wrong and hears them again. From the
+   second round, a passage that opens with the word gets "…" before its spoken text. The
+   book's text is unchanged. A new take discards the person's mark on the old one.
 
 Anything that changes audio queues generation and then an export in the format last
 exported, unless generation is paused; a pause is never resumed behind the person's back.

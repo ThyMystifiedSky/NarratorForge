@@ -2293,3 +2293,175 @@ async fn flagged_passages_are_settled_with_little_listening_and_the_book_is_expo
     wait_for(&server, &render, &["succeeded", "failed"]).await;
     server.app.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_name_said_wrong_is_found_by_ear_and_retaken_until_it_sounds_right() {
+    let Some(_) = ffmpeg() else { return };
+    let server = server().await;
+    let path = server.dir.path().join("media/tarvel.txt");
+    let text = "Chapter One\n\nLater that night Tarvel walked to the river.\n\n\
+                Tarvel waited by the door.\n\n\
+                Nobody else came.";
+    std::fs::write(&path, text).unwrap();
+    let book =
+        import(&server, json!({"kind": "book", "path": path})).await["result"]["book_id"].clone();
+    let (_, production) = call(
+        &server,
+        "POST",
+        "/api/productions",
+        Some(json!({"book_id": book, "automatic": true})),
+    )
+    .await;
+    let id = production["id"].as_str().unwrap();
+    let base = format!("/api/productions/{id}");
+    let export = production["export_job"].as_str().unwrap().to_string();
+    assert_eq!(
+        wait_for(&server, &export, &["succeeded", "failed"]).await["status"],
+        "succeeded"
+    );
+    let checks = format!("{base}/word-checks");
+    let (status, _) = call(&server, "POST", &checks, Some(json!({"word": "Esmira"}))).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "no passage says it"
+    );
+
+    // Listening only: every passage with the name is heard, and nothing is generated.
+    let (status, job) = call(&server, "POST", &checks, Some(json!({"word": "tarvel"}))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let done = wait_for(
+        &server,
+        job["id"].as_str().unwrap(),
+        &["succeeded", "failed"],
+    )
+    .await;
+    assert_eq!(done["status"], "succeeded", "{done}");
+    let (_, listed) = call(&server, "GET", &checks, None).await;
+    assert_eq!(listed[0]["word"], "tarvel");
+    assert_eq!(
+        (listed[0]["passages"].as_u64(), listed[0]["wrong"].as_u64()),
+        (Some(2), Some(2)),
+        "{listed}"
+    );
+    let one = format!("{checks}/Tarvel");
+    let (status, check) = call(&server, "GET", &one, None).await;
+    assert_eq!(status, StatusCode::OK, "{check}");
+    let readings: Vec<(&str, u64, bool)> = check["readings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["key"].as_str().unwrap(),
+                r["count"].as_u64().unwrap(),
+                r["accepted"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(readings, [("arvel", 1, false), ("tarville", 1, false)]);
+    let later = check["passages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["text"].as_str().unwrap().starts_with("Later"))
+        .unwrap()
+        .clone();
+    let occurrence = &later["occurrences"][0];
+    assert_eq!(occurrence["heard"], "Tarville");
+    assert!(occurrence["end_secs"].as_f64() > occurrence["start_secs"].as_f64());
+    assert_eq!(later["takes_asked"], 0);
+
+    // A person's verdict on a take overrides its reading, until it is cleared.
+    let verdict = format!("{one}/passages/{}", later["segment_id"].as_str().unwrap());
+    let (status, _) = call(
+        &server,
+        "PUT",
+        &verdict,
+        Some(json!({"takes_asked": 0, "verdict": "right"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(call(&server, "GET", &one, None).await.1["wrong"], 1);
+    let (status, _) = call(
+        &server,
+        "PUT",
+        &verdict,
+        Some(json!({"takes_asked": 5, "verdict": "wrong"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "only the take that was heard"
+    );
+    call(
+        &server,
+        "PUT",
+        &verdict,
+        Some(json!({"takes_asked": 0, "verdict": null})),
+    )
+    .await;
+    // Counting a reading as right settles every passage heard that way.
+    let (_, check) = call(
+        &server,
+        "PUT",
+        &one,
+        Some(json!({"accepted": ["Tarvel", "Tarville"]})),
+    )
+    .await;
+    assert_eq!(check["wrong"], 1, "{check}");
+    let (_, check) = call(&server, "PUT", &one, Some(json!({"accepted": ["tarvel"]}))).await;
+    assert_eq!(check["wrong"], 2);
+
+    // New takes, round after round, until every passage sounds right. The passage that
+    // opens with the name is led in with a pause after a plain new take failed.
+    let (status, job) = call(
+        &server,
+        "POST",
+        &checks,
+        Some(json!({"word": "Tarvel", "retake_rounds": 4})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let done = wait_for(
+        &server,
+        job["id"].as_str().unwrap(),
+        &["succeeded", "failed"],
+    )
+    .await;
+    assert_eq!(done["status"], "succeeded", "{done}");
+    let (_, check) = call(&server, "GET", &one, None).await;
+    assert_eq!(
+        (check["wrong"].as_u64(), check["unheard"].as_u64()),
+        (Some(0), Some(0)),
+        "{check}"
+    );
+    let takes: Vec<(bool, u64)> = check["passages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["text"].as_str().unwrap().starts_with("Tarvel"),
+                p["takes_asked"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(takes, [(false, 1), (true, 2)]);
+    let all = passages(&server, &base).await;
+    assert_eq!(passage(&all, "Nobody else")["takes_asked"], 0);
+    // The book's wording is untouched and the book is exported again.
+    assert_eq!(passage(&all, "waited by")["original_text"], Value::Null);
+    let (_, review) = call(&server, "GET", &format!("{base}/review"), None).await;
+    let again = review["export_job"]["id"].as_str().unwrap();
+    assert_ne!(again, export);
+    assert_eq!(
+        wait_for(&server, again, &["succeeded", "failed"]).await["status"],
+        "succeeded"
+    );
+    let (status, _) = call(&server, "DELETE", &one, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(call(&server, "GET", &checks, None).await.1, json!([]));
+    server.app.shutdown().await;
+}

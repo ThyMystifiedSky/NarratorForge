@@ -49,6 +49,14 @@ def synthesize(params: dict, context: Context) -> dict:
         "stutter once" in text and params["seed"] == 100
     )
     said_text = f"{text} {text}" if stutter else text
+    # The invented name "Tarvel" comes out as "Tarville" until a person asks for a new take
+    # of the passage, except that a passage opening with it loses its first sound unless
+    # something comes before it.
+    asked = re.search(r"-(\d+)\.take\d+\.wav\.partial$", params["output_path"])
+    if said_text.startswith("Tarvel"):
+        said_text = "Arvel" + said_text[len("Tarvel") :]
+    elif asked is None or asked.group(1) == "0":
+        said_text = said_text.replace("Tarvel", "Tarville")
     with open(params["output_path"] + ".said", "w", encoding="utf-8") as said:
         said.write(said_text)
     record = kept_record(params["output_path"])
@@ -146,7 +154,11 @@ def transcribe(params: dict, _context: Context) -> dict:
     # The invented name is heard as ordinary words unless the recognizer was told it.
     if "Esmira" not in (params.get("hotwords") or "").split():
         text = text.replace("Esmira", "his Mira")
-    return {"text": text, "language": "en", "duration_secs": 0.1, "words": [], "transcribe_seconds": 0.0}
+    words = [
+        {"text": w, "start_secs": i * 0.3, "end_secs": i * 0.3 + 0.25, "confidence": 0.9}
+        for i, w in enumerate(text.split())
+    ]
+    return {"text": text, "language": "en", "duration_secs": 0.1, "words": words, "transcribe_seconds": 0.0}
 
 
 Worker(

@@ -179,7 +179,8 @@ passages. That panel favoured it with a home advantage.
 - [ ] Titles and relationships
 - [ ] Emotion, scene, narrator or inner-monologue and performance analysis
 - [ ] Pronunciation suggestions and dictionary (Partial: the book's names are found and
-      listed for respelling; nothing suggests a respelling)
+      listed for respelling, and a word can be checked by ear in every passage and retaken
+      until it sounds right; nothing suggests a respelling)
 - [x] Narrator profiles with recorded consent (notes, consent history, linked recordings,
       datasets, voices and productions; training refused without consent)
 - [ ] Character reference recordings and dialogue samples from the audiobooks (Partial:
@@ -237,6 +238,9 @@ passages. That panel favoured it with a home advantage.
       used on a real book)
 - [ ] Production studio ebook import (Partial: import is on the library page)
 - [x] Pronunciation corrections (per book, inherited within a series)
+- [x] Check a word by ear: every passage that says it heard without hints, readings grouped,
+      clips of just the word played in a row, marks, and rounds of new takes (tested with
+      the test workers; the grouping replayed on saved Book 15 transcripts)
 - [ ] Audio comparison in the training studio
 - [ ] Keyboard navigation and contrast review (Partial: automated axe checks only)
 

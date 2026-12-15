@@ -339,6 +339,16 @@ impl SpeechSynthesis {
         audio: &Path,
         names: &[String],
     ) -> Result<Option<String>, JobError> {
+        Ok(self.hear(context, audio, names).await?.map(|t| t.text))
+    }
+
+    /// The full transcription of existing audio, words timed. `None` when nothing can hear it.
+    pub(crate) async fn hear(
+        &self,
+        context: &JobContext,
+        audio: &Path,
+        names: &[String],
+    ) -> Result<Option<Transcription>, JobError> {
         let checker = match self
             .models
             .worker_dir(self.transcription_model, &context.cancel, |_, _| {})
@@ -349,7 +359,7 @@ impl SpeechSynthesis {
             Err(_) => return Ok(None),
         };
         match self.transcribe(context, &checker, audio, names).await {
-            Ok(transcription) => Ok(Some(transcription.text)),
+            Ok(transcription) => Ok(Some(transcription)),
             Err(error) if error.is_cancelled() => Err(JobError::Cancelled),
             Err(_) => Ok(None),
         }

@@ -397,7 +397,7 @@ impl App {
 
     /// Queues an export to follow `render`, if the book was exported before and no export
     /// is waiting already.
-    async fn export_after(&self, id: Uuid, render: Uuid) -> Result<(), AppError> {
+    pub(crate) async fn export_after(&self, id: Uuid, render: Uuid) -> Result<(), AppError> {
         let _queueing = self.queueing.lock().await;
         let production = self.require_production(id).await?;
         let Some(previous) = production.export_job else {

@@ -446,6 +446,53 @@ export interface Review {
   export_job: Job | null;
 }
 
+/** Where a checked word is said in a passage, and what a recognizer not told the name heard. */
+export interface WordOccurrence {
+  heard: string;
+  start_secs: number;
+  end_secs: number;
+}
+
+export interface WordCheckSummary {
+  word: string;
+  spoken: string | null;
+  passages: number;
+  unheard: number;
+  wrong: number;
+}
+
+export interface WordReading {
+  key: string;
+  heard: string;
+  count: number;
+  accepted: boolean;
+}
+
+export interface CheckedPassage {
+  segment_id: string;
+  production_id: string;
+  position: number;
+  chapter_title: string;
+  text: string;
+  original_text: string | null;
+  status: string;
+  takes_asked: number;
+  occurrences: WordOccurrence[];
+  verdict: "right" | "wrong" | null;
+  right: boolean | null;
+}
+
+export interface WordCheck {
+  word: string;
+  spoken: string | null;
+  accepted: string[];
+  readings: WordReading[];
+  passages: CheckedPassage[];
+  unheard: number;
+  wrong: number;
+  job: Job | null;
+}
+
 export interface Production {
   id: string;
   title: string;
@@ -792,6 +839,20 @@ export const api = {
     post<Segment>(`/productions/${production}/segments/${segment}/keep`),
   setPronunciations: (id: string, pronunciations: Pronunciation[]) =>
     send<{ redone: number }>("PUT", `/productions/${id}/pronunciations`, { pronunciations }),
+  wordChecks: (id: string) => request<WordCheckSummary[]>(`/productions/${id}/word-checks`),
+  wordCheck: (id: string, word: string) =>
+    request<WordCheck>(`/productions/${id}/word-checks/${encodeURIComponent(word)}`),
+  startWordCheck: (id: string, word: string, retakeRounds = 0) =>
+    post<Job>(`/productions/${id}/word-checks`, { word, retake_rounds: retakeRounds }),
+  setWordAccepted: (id: string, word: string, accepted: string[]) =>
+    send<WordCheck>("PUT", `/productions/${id}/word-checks/${encodeURIComponent(word)}`, { accepted }),
+  setWordVerdict: (id: string, word: string, segment: string, takesAsked: number, verdict: "right" | "wrong" | null) =>
+    send<null>("PUT", `/productions/${id}/word-checks/${encodeURIComponent(word)}/passages/${segment}`, {
+      takes_asked: takesAsked,
+      verdict,
+    }),
+  deleteWordCheck: (id: string, word: string) =>
+    send<null>("DELETE", `/productions/${id}/word-checks/${encodeURIComponent(word)}`),
   productionFileUrl: (id: string, format: string, name: string) =>
     `/api/productions/${id}/files/${format}/${encodeURIComponent(name)}`,
   training: () => request<TrainingListing>("/training"),

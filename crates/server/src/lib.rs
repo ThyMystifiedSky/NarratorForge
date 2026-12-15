@@ -18,6 +18,7 @@ mod reference_search;
 pub mod review;
 mod security;
 mod training;
+pub mod word_check;
 
 use std::sync::Arc;
 

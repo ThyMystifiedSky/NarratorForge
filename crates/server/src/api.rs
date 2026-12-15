@@ -121,6 +121,20 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/productions/{id}/fix", post(fix_flagged))
         .route("/productions/{id}/pronunciations", put(set_pronunciations))
         .route(
+            "/productions/{id}/word-checks",
+            get(list_word_checks).post(start_word_check),
+        )
+        .route(
+            "/productions/{id}/word-checks/{word}",
+            get(get_word_check)
+                .put(set_word_accepted)
+                .delete(delete_word_check),
+        )
+        .route(
+            "/productions/{id}/word-checks/{word}/passages/{segment}",
+            put(set_word_verdict),
+        )
+        .route(
             "/productions/{id}/segments/{segment}/audio",
             get(segment_audio),
         )
@@ -945,6 +959,87 @@ async fn production_review(
     Path(id): Path<Uuid>,
 ) -> ApiResult<crate::review::Review> {
     Ok(Json(app.review(id).await?))
+}
+
+async fn list_word_checks(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Vec<crate::word_check::WordCheckSummary>> {
+    Ok(Json(app.word_checks(id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WordCheckStart {
+    word: String,
+    #[serde(default)]
+    retake_rounds: u32,
+}
+
+async fn start_word_check(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(start): Body<WordCheckStart>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    let job = app
+        .start_word_check(id, &start.word, start.retake_rounds)
+        .await?;
+    Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+async fn get_word_check(
+    State(app): Shared,
+    Path((id, word)): Path<(Uuid, String)>,
+) -> ApiResult<crate::word_check::WordCheckDetail> {
+    Ok(Json(app.word_check(id, &word).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AcceptedReadings {
+    accepted: Vec<String>,
+}
+
+async fn set_word_accepted(
+    State(app): Shared,
+    Path((id, word)): Path<(Uuid, String)>,
+    Body(body): Body<AcceptedReadings>,
+) -> ApiResult<crate::word_check::WordCheckDetail> {
+    Ok(Json(app.set_word_accepted(id, &word, body.accepted).await?))
+}
+
+async fn delete_word_check(
+    State(app): Shared,
+    Path((id, word)): Path<(Uuid, String)>,
+) -> Result<StatusCode, ApiError> {
+    if app.delete_word_check(id, &word).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WordVerdict {
+    takes_asked: i64,
+    verdict: Option<String>,
+}
+
+async fn set_word_verdict(
+    State(app): Shared,
+    Path((id, word, segment)): Path<(Uuid, String, Uuid)>,
+    Body(body): Body<WordVerdict>,
+) -> Result<StatusCode, ApiError> {
+    app.set_word_verdict(
+        id,
+        &word,
+        segment,
+        body.takes_asked,
+        body.verdict.as_deref(),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

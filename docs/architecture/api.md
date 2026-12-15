@@ -56,6 +56,9 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `GET /productions/{id}/review` | Flagged passages worst first, spoken text marked against what was heard (`parts`), the number of older passes eligible for regeneration (`outdated_readings`), the book's names with an example passage, and the respellings |
 | `POST /productions/{id}/fix` | Recheck flagged passages with the book's names, retry failures, then export again (202). Optional `?include_outdated=true` also regenerates older passes whose transcripts conflict with the current reading rules. |
 | `PUT /productions/{id}/pronunciations` `{pronunciations: [{written, spoken}]}` | Replace the book's respellings and regenerate every passage whose wording they change; returns `{redone}` |
+| `GET /productions/{id}/word-checks`, `POST` `{word, retake_rounds?}` | Words being checked by ear, with passages, unheard and wrong counts; start listening for a word in every passage that says it, with `retake_rounds` (0-30) of new takes for those that sound wrong (202, a render job; exported again afterwards when rounds > 0) |
+| `GET /productions/{id}/word-checks/{word}`, `PUT` `{accepted}`, `DELETE` | One word: readings grouped with counts, each passage with its occurrences (heard spelling, `start_secs`, `end_secs`), `verdict` and `right`; replace the accepted readings; stop checking it |
+| `PUT /productions/{id}/word-checks/{word}/passages/{segment}` `{takes_asked, verdict}` | Mark the heard take `right` or `wrong`, or `null` to go by its reading (204) |
 | `GET /productions/{id}/files/{format}/{name}` | Download an exported file |
 | `GET /training`, `POST /training` `{dataset_id, name, config?}` | Runs, availability and default settings; start a run (202). Needs the narrator's recorded consent |
 | `GET /training/{id}`, `DELETE /training/{id}` | Run, job, checkpoints and loss curves; delete with its files |

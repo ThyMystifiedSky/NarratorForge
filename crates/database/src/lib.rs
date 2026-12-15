@@ -11,6 +11,7 @@ mod nodes;
 mod productions;
 mod settings;
 mod training;
+mod word_checks;
 
 use std::path::Path;
 use std::time::Duration;
@@ -29,6 +30,7 @@ pub use narrators::{Consent, Narrator, NewConsent};
 pub use nodes::GpuNode;
 pub use productions::{Production, Segment, SegmentCounts};
 pub use training::{TrainingMetric, TrainingRun};
+pub use word_checks::{WordCheck, WordHearing};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {

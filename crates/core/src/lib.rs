@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod events;
+pub mod hearing;
 pub mod job;
 pub mod narration;
 pub mod numbers;

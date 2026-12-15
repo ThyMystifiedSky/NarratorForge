@@ -3,6 +3,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Ear,
   Pause,
   Pencil,
   Play,
@@ -14,6 +15,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
+import { WordChecks } from "@/components/production/word-check";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/field";
 import { Badge, Card, Empty, ErrorNote, Loading, PageHeader } from "@/components/ui/layout";
@@ -399,11 +401,13 @@ function NameRow({
   value,
   production,
   onChange,
+  onCheck,
 }: {
   name: BookName;
   value: string;
   production: string;
   onChange: (value: string) => void;
+  onCheck: () => void;
 }) {
   const player = useRef<HTMLAudioElement>(null);
   return (
@@ -435,11 +439,24 @@ function NameRow({
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
+      <Button size="icon" variant="ghost" aria-label={`Check how ${name.name} sounds everywhere`} title="Hear this name in every passage" onClick={onCheck}>
+        <Ear />
+      </Button>
     </li>
   );
 }
 
-function Names({ id, review, refresh }: { id: string; review: Review; refresh: () => void }) {
+function Names({
+  id,
+  review,
+  refresh,
+  onCheck,
+}: {
+  id: string;
+  review: Review;
+  refresh: () => void;
+  onCheck: (word: string) => void;
+}) {
   const saved = useMemo(() => {
     const map: Record<string, string> = {};
     for (const entry of review.pronunciations) map[entry.written.toLowerCase()] = entry.spoken;
@@ -483,9 +500,10 @@ function Names({ id, review, refresh }: { id: string; review: Review; refresh: (
     <Card title="Names and pronunciation">
       <div className="space-y-3 text-sm">
         <p className="text-xs text-muted-foreground">
-          Names this book uses, most frequent first. Press the speaker to hear one in a passage. If the voice says it
-          wrong, type how it should sound (for example <em>Kay-vesh</em>) and save: every passage with it is generated
-          again and the audiobook is exported again. Later books in the same series start with these respellings.
+          Names this book uses, most frequent first. Press the speaker to hear one in a passage, or the ear to hear it in
+          every passage. If the voice says it wrong, type how it should sound (for example <em>Kay-vesh</em>) and save:
+          every passage with it is generated again and the audiobook is exported again. Later books in the same series
+          start with these respellings.
         </p>
         <Input aria-label="Find a name" placeholder="Find a name" value={filter} onChange={(e) => setFilter(e.target.value)} />
         {review.names.length === 0 && <Empty>No invented names were found.</Empty>}
@@ -497,6 +515,7 @@ function Names({ id, review, refresh }: { id: string; review: Review; refresh: (
               production={id}
               value={value(name.name)}
               onChange={(spoken) => setDraft({ ...draft, [name.name.toLowerCase()]: spoken })}
+              onCheck={() => onCheck(name.name)}
             />
           ))}
         </ul>
@@ -544,12 +563,43 @@ function Names({ id, review, refresh }: { id: string; review: Review; refresh: (
   );
 }
 
+type Tab = "flagged" | "names" | "words";
+
+const TABS: { id: Tab; label: string; hint: string }[] = [
+  {
+    id: "flagged",
+    label: "Flagged passages",
+    hint: "Passages where the words heard did not match the text. Fix automatically first, then listen to what is left.",
+  },
+  {
+    id: "names",
+    label: "Names and pronunciation",
+    hint: "Tell the voice how to say a name by typing a respelling. Every passage with it is generated again.",
+  },
+  {
+    id: "words",
+    label: "Check a word",
+    hint: "Hear one name in every passage that says it, mark the ones that sound wrong, and retake them until they sound right.",
+  },
+];
+
 export default function QualityPage() {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
   const productions = useQuery({ queryKey: ["productions"], queryFn: api.productions });
   const list = productions.data ?? [];
   const wanted = params.get("production");
+  const tab = (params.get("tab") ?? "flagged") as Tab;
+  const word = params.get("word");
+  const go = (next: { tab?: Tab; word?: string | null; production?: string }) => {
+    const values: Record<string, string> = {};
+    const production = next.production ?? id;
+    if (production) values.production = production;
+    values.tab = next.tab ?? tab;
+    const w = next.word === undefined ? word : next.word;
+    if (w && values.tab === "words" && !next.production) values.word = w;
+    setParams(values);
+  };
   const chosen =
     list.find((p) => p.production.id === wanted) ?? list.find((p) => p.counts.needs_review > 0) ?? list[0];
   const id = chosen?.production.id;
@@ -578,7 +628,7 @@ export default function QualityPage() {
               className="w-72"
               aria-label="Audiobook"
               value={id ?? ""}
-              onChange={(e) => setParams({ production: e.target.value })}
+              onChange={(e) => go({ production: e.target.value })}
             >
               {list.map(({ production, counts }) => (
                 <option key={production.id} value={production.id}>
@@ -599,14 +649,44 @@ export default function QualityPage() {
         </Card>
       )}
       {id && review.data && (
-        <div className="grid gap-4 xl:grid-cols-5">
-          <div className={cn("min-w-0 space-y-4 xl:col-span-3")}>
-            <Summary key={id} id={id} review={review.data} refresh={refresh} />
-            <Queue key={id} review={review.data} />
+        <div className="space-y-4">
+          <div role="tablist" aria-label="What to review" className="flex flex-wrap gap-1 border-b border-border">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                className={cn(
+                  "-mb-px border-b-2 px-3 py-2 text-sm",
+                  tab === t.id ? "border-primary font-medium text-primary" : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+                onClick={() => go({ tab: t.id })}
+              >
+                {t.label}
+                {t.id === "flagged" && review.data.counts.needs_review > 0 && (
+                  <span className="ml-2 rounded bg-warning/15 px-1.5 text-xs text-warning">{review.data.counts.needs_review}</span>
+                )}
+              </button>
+            ))}
           </div>
-          <div className="min-w-0 xl:col-span-2">
-            <Names key={id} id={id} review={review.data} refresh={refresh} />
-          </div>
+          <p className="text-xs text-muted-foreground">{TABS.find((t) => t.id === tab)?.hint}</p>
+          {tab === "flagged" && (
+            <div className="max-w-4xl space-y-4">
+              <Summary key={id} id={id} review={review.data} refresh={refresh} />
+              <Queue key={id} review={review.data} />
+            </div>
+          )}
+          {tab === "names" && (
+            <div className="max-w-3xl">
+              <Names key={id} id={id} review={review.data} refresh={refresh} onCheck={(w) => go({ tab: "words", word: w })} />
+            </div>
+          )}
+          {tab === "words" && (
+            <div className="max-w-4xl">
+              <WordChecks key={id} production={id} word={word} onWord={(w) => go({ tab: "words", word: w })} />
+            </div>
+          )}
         </div>
       )}
       {id && !review.data && !review.error && <Loading />}

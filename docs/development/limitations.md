@@ -52,6 +52,14 @@ See [training: limits](../architecture/training.md#limits). Two 1,000-step exper
   names list lets you hear each one. Respellings are a guess at how the voice will read them;
   listen after saving. The speakable-text rules were written for one LitRPG series (stat
   lists, stretched sound effects) and checked on its flagged passages only.
+- **Checking a word by ear groups by spelling, not by sound.** A recognizer that is not told
+  the name usually spells a bad reading differently. It can still write a wrong vowel
+  with the right spelling, or a clipped but acceptable reading as a shorter word. The
+  groups make listening faster, but a person still decides. On one real book the groups
+  matched a phoneme-based judgement closely; nothing measures pronunciation automatically.
+  The occurrence times come from the recognizer's word timings and can be off by a fraction
+  of a second; clips are padded by 0.3 s. A paused or resumed run counts its rounds from the
+  start again.
 - **Pacing is not checked.** One passage showed internal pauses of up to 1.8 s (median of the
   checked clips 0.5 s).
 - Whole English numbers match however they are written. Years read in two halves, decimals,

@@ -16,6 +16,7 @@ milliseconds, identifiers UUIDv7 text.
 | `datasets`, `samples` | Dataset snapshots with sources, settings, samples and review |
 | `training_runs`, `training_metrics` | LoRA runs and their measurements |
 | `productions`, `segments` | Audiobooks being made, passage by passage |
+| `word_checks`, `word_hearings` | Words checked by ear, the readings accepted, and what was heard where each take says the word |
 | `series`, `characters` | Books grouped, and the cast they share |
 | `quotes`, `analyzed_chapters` | Who speaks each quote, and what has been read |
 | `narrators`, `narrator_consents` | Narrator profiles, matched to other tables by name, and their consent history |
