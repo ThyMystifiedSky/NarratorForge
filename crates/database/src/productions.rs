@@ -329,7 +329,9 @@ impl Db {
     /// Marks several segments of one production to be generated again with their text
     /// unchanged. Returns the audio files that no longer belong to a passage.
     pub async fn redo_segments(&self, production_id: Uuid, ids: &[Uuid]) -> Result<Vec<String>> {
-        let mut tx = self.pool.begin().await?;
+        // Reads before it writes: a deferred transaction would fail with SQLITE_BUSY_SNAPSHOT
+        // if another connection wrote in between.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let mut discarded = Vec::new();
         for id in ids {
             let audio: Option<Option<String>> =
