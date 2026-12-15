@@ -621,7 +621,7 @@ export default function QualityPage() {
     <>
       <PageHeader
         title="Quality review"
-        description="Settle the passages the word check flagged. The app fixes what it can; you listen to the rest."
+        description="Find and fix what sounds wrong: passages the word check flagged, names, and single words heard across the book."
         actions={
           list.length > 1 && (
             <Select

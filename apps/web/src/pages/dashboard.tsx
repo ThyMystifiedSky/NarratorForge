@@ -3,6 +3,7 @@ import { Link } from "react-router";
 
 import { GpuCard } from "@/components/gpu-card";
 import { JobList } from "@/components/job-list";
+import { NextSteps } from "@/components/next-steps";
 import { Card, ErrorNote, Loading, PageHeader, Stat } from "@/components/ui/layout";
 import { api } from "@/lib/api";
 import { formatDuration, formatMib } from "@/lib/utils";
@@ -18,11 +19,12 @@ export default function DashboardPage() {
 
   return (
     <>
-      <PageHeader title="Dashboard" description="What NarratorForge is doing on this machine." />
+      <PageHeader title="Dashboard" description="What to do next, and what NarratorForge is doing on this machine." />
       <ErrorNote error={dashboard.error} />
       {!data && !dashboard.error && <Loading />}
       {data && (
         <div className="space-y-4">
+          <NextSteps dashboard={data} />
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <Stat
               label="Audiobooks"

@@ -17,6 +17,10 @@ training dataset, train a voice on it, and turn an ebook into a chaptered audiob
    fast and uses more VRAM.
 4. **Job queue**: watch, cancel or retry work.
 
+The **Dashboard** lists the steps from a fresh install to a finished audiobook and ticks off
+the ones done. Once you have audiobooks, it shows what each one needs next, with a link.
+The menu groups pages by task: books, making an audiobook, training a voice, and tools.
+
 ## What the labels on a clip mean
 
 - **words checked**: a transcription matched the text. "After 1 retake" means an earlier
@@ -92,7 +96,9 @@ sounds right, so names need your ears. Under **Quality review**:
    it the way an English reader would say it: *Ez-meera* for "ez-MEER-uh", *Tar-vell* for
    "tar-VELL". Every passage with the name is generated again.
    When it is done, press the ear beside the name.
-3. **Check a word** listens to every passage that says the name. The recognizer is not told
+3. **Check a word** first plays the narrator saying the name, when a dataset built from
+   their audiobooks contains it. Use that to judge the takes and to choose a respelling.
+   It then listens to every passage that says the name. The recognizer is not told
    the name, so a reading that sounds wrong is usually spelled differently. Readings are
    grouped, such as "Esmira" (93) and "Ezmyra" (12). Press **Hear 5** on each group. Tick
    the groups that sound right. The book's spelling and the respelling start ticked.

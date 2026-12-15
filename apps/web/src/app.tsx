@@ -49,8 +49,11 @@ function Sidebar({ onNavigate }: { onNavigate: () => void }) {
   return (
     <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 pb-4">
       <ul className="space-y-0.5">
-        {navigation.map((item) => (
+        {navigation.map((item, index) => (
           <li key={item.path}>
+            {item.section && item.section !== navigation[index - 1]?.section && (
+              <p className="px-3 pt-4 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{item.section}</p>
+            )}
             <NavLink
               to={item.path}
               end={item.path === "/"}

@@ -129,6 +129,27 @@ describe("application", () => {
     expect(await violations(container)).toEqual([]);
   });
 
+  it("says what to do next and where each audiobook stands", async () => {
+    const production = {
+      production: { id: "p-1", title: "The Long Road", narrator: "N", settings: { provider: "x", voice: null }, created_at: 0 },
+      voices: [],
+      voice_preview_text: "",
+      counts: { total: 10, pending: 0, needs_review: 3, failed: 0, duration_secs: 60, pending_chars: 0 },
+      render_job: null,
+      export_job: null,
+      files: [],
+      folder: "",
+    };
+    mockApi((url) => (url === "/api/productions" ? Response.json({ productions: [production] }) : undefined));
+    const { container } = renderAt("/");
+    expect(await screen.findByText("Getting started")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Download the speech model" }).getAttribute("href")).toBe("/models");
+    const open = await screen.findByRole("link", { name: "Open The Long Road: 3 passages to review" });
+    expect(open.getAttribute("href")).toBe("/quality?production=p-1");
+    expect(screen.getByText("Make an audiobook", { selector: "p" })).toBeTruthy();
+    expect(await violations(container)).toEqual([]);
+  });
+
   it("has a page for every navigation entry", async () => {
     mockApi();
     renderAt("/narrators");
