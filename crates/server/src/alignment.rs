@@ -62,7 +62,10 @@ impl App {
     }
 
     /// The words of the transcript chapter a sample was cut from.
-    async fn sample_words(&self, sample: &SampleRow) -> Result<Vec<TimedWord>, AppError> {
+    pub(crate) async fn sample_words(
+        &self,
+        sample: &SampleRow,
+    ) -> Result<Vec<TimedWord>, AppError> {
         let transcript = self
             .db
             .transcripts(sample.recording_id, self.transcription_model.revision)

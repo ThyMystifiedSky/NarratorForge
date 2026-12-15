@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Ear, ListMusic, Pause, Play, RotateCcw, Square, Trash2, X } from "lucide-react";
+import { Check, Ear, ListMusic, Pause, Play, RotateCcw, Square, Trash2, Volume2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import { Badge, Card, Empty, ErrorNote } from "@/components/ui/layout";
-import { api, type CheckedPassage, type WordCheck, type WordOccurrence } from "@/lib/api";
+import { api, type CheckedPassage, type NarratorReading, type WordCheck, type WordOccurrence } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 /** Played either side of the word, so its first and last sounds are not cut off. */
@@ -16,14 +16,30 @@ const running = (check: WordCheck | undefined) => check?.job?.status === "queued
 
 interface Clip {
   key: string;
-  passage: CheckedPassage;
+  url: string;
   occurrence: WordOccurrence;
+  /** The generated passage it comes from; absent for the narrator's own recordings. */
+  passage?: CheckedPassage;
 }
 
 function clipsOf(passages: CheckedPassage[]): Clip[] {
   return passages.flatMap((passage) =>
-    passage.occurrences.map((occurrence, index) => ({ key: `${passage.segment_id}-${passage.takes_asked}-${index}`, passage, occurrence })),
+    passage.occurrences.map((occurrence, index) => ({
+      key: `${passage.segment_id}-${passage.takes_asked}-${index}`,
+      url: api.segmentAudioUrl({ production_id: passage.production_id, id: passage.segment_id, takes_asked: passage.takes_asked }),
+      passage,
+      occurrence,
+    })),
   );
+}
+
+/** The word where it was found in the narrator's sample, otherwise the whole sample. */
+function narratorClip(reading: NarratorReading): Clip {
+  return {
+    key: reading.sample_id,
+    url: api.sampleAudioUrl(reading.sample_id),
+    occurrence: reading.occurrence ?? { heard: "", start_secs: 0, end_secs: Number.MAX_SAFE_INTEGER },
+  };
 }
 
 /** One audio element that plays short stretches of passages, one after another. */
@@ -45,7 +61,7 @@ function useClipPlayer() {
       return;
     }
     setCurrent(clip);
-    const url = api.segmentAudioUrl({ production_id: clip.passage.production_id, id: clip.passage.segment_id, takes_asked: clip.passage.takes_asked });
+    const url = clip.url;
     const begin = Math.max(0, clip.occurrence.start_secs - PADDING_SECS);
     const seekAndPlay = () => {
       player.currentTime = begin;
@@ -192,6 +208,11 @@ function Detail({ production, word, onRemoved }: { production: string; word: str
   const pause = useMutation({ mutationFn: () => api.pauseProduction(production), onSettled: refresh });
   const remove = useMutation({ mutationFn: () => api.deleteWordCheck(production, word), onSuccess: () => { refresh(); onRemoved(); } });
 
+  const narrator = useQuery({
+    queryKey: ["productions", production, "narrator-says", word],
+    queryFn: () => api.narratorSays(production, word),
+    staleTime: Infinity,
+  });
   const data = check.data;
   const passages = useMemo(
     () => (data?.passages ?? []).filter((p) => show === "all" || (show === "wrong" ? p.right === false : p.right === true)),
@@ -203,11 +224,12 @@ function Detail({ production, word, onRemoved }: { production: string; word: str
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (!player.current || target?.tagName === "INPUT" || target?.tagName === "SELECT" || event.ctrlKey || event.metaKey || event.altKey) return;
+      const passage = player.current?.passage;
+      if (!passage || target?.tagName === "INPUT" || target?.tagName === "SELECT" || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key !== "w" && key !== "g") return;
       event.preventDefault();
-      verdict.mutate({ passage: player.current.passage, verdict: key === "w" ? "wrong" : "right" });
+      verdict.mutate({ passage, verdict: key === "w" ? "wrong" : "right" });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -241,6 +263,40 @@ function Detail({ production, word, onRemoved }: { production: string; word: str
           )}
         </div>
       )}
+
+      <section className="space-y-2">
+        <h3 className="text-sm font-semibold">How the narrator says it</h3>
+        {narrator.data && narrator.data.length > 0 ? (
+          <>
+            <p className="text-xs text-muted-foreground">
+              From the narrator’s own audiobooks in your datasets. Use it to judge the takes below, and to choose a
+              respelling.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => player.play(narrator.data.map(narratorClip))}>
+                <Play /> Hear the narrator say it {narrator.data.length === 1 ? "" : `${narrator.data.length} times`}
+              </Button>
+              {narrator.data.map((reading, index) => (
+                <Button
+                  key={reading.sample_id}
+                  size="sm"
+                  variant="ghost"
+                  title={`${reading.dataset}: “${reading.text}”`}
+                  onClick={() => player.play([{ ...narratorClip(reading), occurrence: { heard: "", start_secs: 0, end_secs: Number.MAX_SAFE_INTEGER } }])}
+                >
+                  <Volume2 /> Sentence {index + 1}
+                </Button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            {narrator.isLoading
+              ? "Looking for it in the narrator’s recordings…"
+              : "Not found in the narrator’s recordings. Datasets built from their earlier books let you hear how they say a name."}
+          </p>
+        )}
+      </section>
 
       <section className="space-y-2">
         <h3 className="text-sm font-semibold">1. What the recognizer heard</h3>
@@ -293,7 +349,7 @@ function Detail({ production, word, onRemoved }: { production: string; word: str
           Each clip is the word with a moment either side. While they play in a row, press <kbd>W</kbd> when one sounds wrong
           or <kbd>G</kbd> when it sounds good; your mark beats what was heard. A new take clears the mark.
         </p>
-        {player.current && (
+        {player.current?.passage && (
           <p className="rounded-lg bg-muted p-2 text-sm" role="status">
             Playing {player.current.passage.chapter_title} · passage {player.current.passage.position + 1}: “{player.current.passage.text}”
           </p>
@@ -306,10 +362,10 @@ function Detail({ production, word, onRemoved }: { production: string; word: str
               <PassageRow
                 key={`${passage.segment_id}-${passage.takes_asked}`}
                 passage={passage}
-                playing={player.current?.passage.segment_id === passage.segment_id}
+                playing={player.current?.passage?.segment_id === passage.segment_id}
                 busy={verdict.isPending}
                 onPlay={() =>
-                  player.current?.passage.segment_id === passage.segment_id ? player.stop() : player.play(clipsOf([passage]))
+                  player.current?.passage?.segment_id === passage.segment_id ? player.stop() : player.play(clipsOf([passage]))
                 }
                 onVerdict={(v) => verdict.mutate({ passage, verdict: v })}
               />

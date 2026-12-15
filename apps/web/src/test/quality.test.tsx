@@ -133,6 +133,12 @@ function serve(data: Review, calls: Call[], checks: WordCheck[] = []) {
         return new Response(
           JSON.stringify(checks.map((c) => ({ word: c.word, spoken: c.spoken, passages: c.passages.length, unheard: c.unheard, wrong: c.wrong }))),
         );
+      if (url.includes("/narrator-says?word="))
+        return new Response(
+          JSON.stringify([
+            { sample_id: "s-1", dataset: "Book One", text: "Esmira laughed.", occurrence: { heard: "Esmira", start_secs: 0.1, end_secs: 0.6 } },
+          ]),
+        );
       const one = checks.find((c) => url.endsWith(`/word-checks/${c.word}`));
       if (one && (!init?.method || init.method === "PUT")) return new Response(JSON.stringify(one));
       if (url === "/api/productions") return new Response(JSON.stringify({ productions: [summary] }));
@@ -261,6 +267,9 @@ describe("quality review", () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByText("1 sound wrong")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /hear the narrator say it/i }));
+    await waitFor(() => expect(container.querySelector("audio")?.getAttribute("src")).toBe("/api/samples/s-1/audio"));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(screen.getByRole("checkbox", { name: "his Mira" })).toHaveProperty("checked", false);
     expect(screen.getByRole("button", { name: /play all 2 in a row/i })).toBeTruthy();
     const [, secondWrong] = screen.getAllByTitle("Sounds wrong");

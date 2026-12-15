@@ -109,6 +109,8 @@ The **Quality review** page works through the passages the word check flagged, w
    rounds regenerates the passages that count as wrong and hears them again. From the
    second round, a passage that opens with the word gets "…" before its spoken text. The
    book's text is unchanged. A new take discards the person's mark on the old one.
+   The page also plays the narrator saying the word, taken from dataset samples whose text
+   contains it. The word is located in the chapter transcript's timed words.
 
 Anything that changes audio queues generation and then an export in the format last
 exported, unless generation is paused; a pause is never resumed behind the person's back.

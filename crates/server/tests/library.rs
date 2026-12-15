@@ -962,6 +962,28 @@ async fn a_recording_and_its_book_become_a_reviewed_training_dataset() {
             &included[0]["text"]
         };
         assert_eq!(&reference["transcript"], expected);
+        if !audio_only {
+            // How the narrator said a word in their own recordings, to guide a respelling.
+            let says = format!(
+                "/api/productions/{}/narrator-says?word=Ferry",
+                made["id"].as_str().unwrap()
+            );
+            let (status, readings) = call(&server, "GET", &says, None).await;
+            assert_eq!(status, StatusCode::OK, "{readings}");
+            let first = &readings[0];
+            assert!(
+                first["text"].as_str().unwrap().contains("ferry"),
+                "{readings}"
+            );
+            assert_eq!(first["occurrence"]["heard"], "ferry", "{readings}");
+            let (start, end) = (
+                first["occurrence"]["start_secs"].as_f64().unwrap(),
+                first["occurrence"]["end_secs"].as_f64().unwrap(),
+            );
+            assert!(0.0 <= start && start < end, "{readings}");
+            let none = says.replace("Ferry", "Quayside");
+            assert_eq!(call(&server, "GET", &none, None).await.1, json!([]));
+        }
     }
     assert!(
         samples

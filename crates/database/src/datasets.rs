@@ -342,6 +342,30 @@ impl Db {
         rows.iter().map(sample).collect()
     }
 
+    /// Samples whose text or correction contains `word`, ignoring case, most confidently
+    /// aligned first; only from datasets of `narrator` when given. The match is loose: check
+    /// for the whole word afterwards.
+    pub async fn samples_mentioning(
+        &self,
+        word: &str,
+        narrator: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<SampleRow>> {
+        let rows = sqlx::query(
+            "SELECT s.* FROM samples s JOIN datasets d ON d.id = s.dataset_id \
+             WHERE (?1 IS NULL OR d.narrator = ?1 COLLATE NOCASE) \
+             AND (instr(lower(s.text), lower(?2)) > 0 \
+                  OR instr(lower(COALESCE(s.corrected, '')), lower(?2)) > 0) \
+             ORDER BY s.confidence DESC LIMIT ?3",
+        )
+        .bind(narrator)
+        .bind(word)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(sample).collect()
+    }
+
     pub async fn sample(&self, id: Uuid) -> Result<Option<SampleRow>> {
         let row = sqlx::query("SELECT * FROM samples WHERE id = ?")
             .bind(id.to_string())

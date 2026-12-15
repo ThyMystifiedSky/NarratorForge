@@ -134,6 +134,7 @@ pub fn router(app: Arc<App>) -> Router {
             "/productions/{id}/word-checks/{word}/passages/{segment}",
             put(set_word_verdict),
         )
+        .route("/productions/{id}/narrator-says", get(narrator_says))
         .route(
             "/productions/{id}/segments/{segment}/audio",
             get(segment_audio),
@@ -959,6 +960,19 @@ async fn production_review(
     Path(id): Path<Uuid>,
 ) -> ApiResult<crate::review::Review> {
     Ok(Json(app.review(id).await?))
+}
+
+#[derive(Deserialize)]
+struct WordQuery {
+    word: String,
+}
+
+async fn narrator_says(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Query(query): Query<WordQuery>,
+) -> ApiResult<Vec<crate::narrator_says::NarratorReading>> {
+    Ok(Json(app.narrator_says(id, &query.word).await?))
 }
 
 async fn list_word_checks(

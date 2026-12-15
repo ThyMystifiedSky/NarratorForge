@@ -453,6 +453,14 @@ export interface WordOccurrence {
   end_secs: number;
 }
 
+/** A dataset sample in which the narrator says a word, and where in the sample. */
+export interface NarratorReading {
+  sample_id: string;
+  dataset: string;
+  text: string;
+  occurrence: WordOccurrence | null;
+}
+
 export interface WordCheckSummary {
   word: string;
   spoken: string | null;
@@ -851,6 +859,8 @@ export const api = {
       takes_asked: takesAsked,
       verdict,
     }),
+  narratorSays: (id: string, word: string) =>
+    request<NarratorReading[]>(`/productions/${id}/narrator-says?word=${encodeURIComponent(word)}`),
   deleteWordCheck: (id: string, word: string) =>
     send<null>("DELETE", `/productions/${id}/word-checks/${encodeURIComponent(word)}`),
   productionFileUrl: (id: string, format: string, name: string) =>
