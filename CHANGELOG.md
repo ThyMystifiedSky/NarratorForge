@@ -47,6 +47,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). No releases yet.
 - The project brief and a staged progress checklist in `docs/`.
 
 ### Fixed
+- Library page: a large library no longer hangs the browser. Each audiobook's ebook list is
+  built only while it is in use, and audiobooks and ebooks show 50 to a page, with a filter.
 - Word check: a name the recognizer splits in two ("storm warden") no longer counts as two
   errors.
 - Datasets: words Whisper reports twice are merged, and a pause swallowed by a sentence's first
