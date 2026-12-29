@@ -8,9 +8,7 @@ use async_trait::async_trait;
 use nf_audio::{AudioError, BookTags, ChapterAudio, Ffmpeg, Passage};
 use nf_characters::Delivery;
 use nf_core::hearing::{HeardWord, Occurrence, locate};
-use nf_core::narration::{
-    NameList, Pronunciation, link_only, mentions, proper_names, respell, speakable,
-};
+use nf_core::narration::{NameList, Pronunciation, link_only, mentions, proper_names, respell};
 use nf_core::speech::{ReferenceAudio, SynthesisRequest, Voice};
 use nf_core::verify::{Verification, VerificationStatus, compare};
 use nf_core::{Job, JobKind, ResourceRequirements};
@@ -22,6 +20,7 @@ use uuid::Uuid;
 
 use crate::datasets::folder_name;
 use crate::handlers::{SpeechSynthesis, SynthesisParams, VerificationPlan, model_error};
+use crate::quality::{BookChecks, ClipChecks, heading, prompt};
 use crate::word_check::{WordCheckParams, opens_passage, sounds_right};
 
 /// Passages stay well inside what has been tested with the model.
@@ -133,6 +132,28 @@ impl Designed<'_> {
 }
 
 impl ProductionSettings {
+    /// Resolve once per job, keeping shared rules out of saved book overrides.
+    pub(crate) async fn readings(&self, db: &Db) -> nf_database::Result<Vec<Pronunciation>> {
+        let series = match self.book_id {
+            Some(book) => db.book(book).await?.map_or(self.series_id, |b| b.series_id),
+            None => self.series_id,
+        };
+        let mut rules = self.pronunciations.clone();
+        if let Some(id) = series
+            && let Some(series) = db.series(id).await?
+        {
+            for entry in series.acronyms {
+                if !rules
+                    .iter()
+                    .any(|p| p.written.eq_ignore_ascii_case(&entry.written))
+                {
+                    rules.push(entry);
+                }
+            }
+        }
+        Ok(rules)
+    }
+
     pub fn designed_voices(&self) -> Vec<Designed<'_>> {
         let narrator = self.narrator_voice.iter().map(|voice| Designed {
             key: "narrator".into(),
@@ -215,14 +236,14 @@ impl ProductionRender {
         &self,
         context: &JobContext,
         settings: &ProductionSettings,
-        names: Vec<String>,
+        checks: ClipChecks,
         model_dir: &Path,
         request: SynthesisRequest,
         target: &Path,
-    ) -> Result<(f64, Verification), JobError> {
+    ) -> Result<(f64, Verification, Option<nf_core::verify::QualityIssue>), JobError> {
         let fixing = parse(&context.job).is_ok_and(|p| !p.fix.is_empty());
         let verification = settings.verification.clone().map(|mut plan| {
-            plan.names = names;
+            plan.names.clone_from(&checks.hints);
             if fixing {
                 plan.max_regenerations = plan.max_regenerations.max(FIX_RETAKES);
             }
@@ -241,12 +262,19 @@ impl ProductionRender {
         let outcome = async {
             let (best, verification) = self
                 .speech
-                .best_take(context, &params, model_dir, target, &mut partials)
+                .best_take(
+                    context,
+                    &params,
+                    model_dir,
+                    target,
+                    &mut partials,
+                    Some(&checks),
+                )
                 .await?;
             tokio::fs::rename(&best.partial, target)
                 .await
                 .map_err(|e| JobError::fatal(format!("could not store audio: {e}")))?;
-            Ok::<_, JobError>((best.duration, verification))
+            Ok::<_, JobError>((best.duration, verification, best.issue))
         }
         .await;
         for partial in &partials {
@@ -299,11 +327,11 @@ impl ProductionRender {
             // Every passage in this voice is conditioned on the clip and told it says the
             // sample, so one that failed the word check must not be used or found by a retry.
             let unchecked = target.with_extension("unchecked.wav");
-            let (_, verification) = self
+            let (_, verification, _) = self
                 .clip(
                     context,
                     settings,
-                    Vec::new(),
+                    ClipChecks::default(),
                     model_dir,
                     request,
                     &unchecked,
@@ -333,7 +361,7 @@ impl ProductionRender {
         &self,
         context: &JobContext,
         settings: &ProductionSettings,
-        names: &NameList,
+        names: &BookChecks,
         folder: &Path,
         production: Uuid,
         flagged: &[(Uuid, i64)],
@@ -372,22 +400,29 @@ impl ProductionRender {
                     ),
                 )
                 .await;
-            let spoken = speakable(&segment.text, &settings.pronunciations);
+            let spoken = prompt(&segment, &settings.pronunciations);
             if spoken.is_empty() && link_only(&segment.text) {
                 redo.push(*id);
                 continue;
             }
+            let checks = names.for_segment(&segment, &settings.pronunciations);
             let heard = match &segment.audio {
                 Some(audio) => {
                     self.speech
-                        .recheck(context, &folder.join(audio), &names.found_in(&spoken))
+                        .hear(context, &folder.join(audio), &checks.hints)
                         .await?
                 }
                 None => None,
             };
             match heard {
-                Some(heard) if compare(&spoken, &heard).passed => {
-                    db.settle_by_names(*id, &heard).await.map_err(fail)?;
+                Some(heard)
+                    if segment.audio.as_ref().is_some_and(|file| {
+                        checks
+                            .check_audio(&spoken, &heard, &folder.join(file))
+                            .is_none()
+                    }) && compare(&spoken, &heard.text).passed =>
+                {
+                    db.settle_by_names(*id, &heard.text).await.map_err(fail)?;
                 }
                 _ => redo.push(*id),
             }
@@ -404,7 +439,7 @@ impl ProductionRender {
         &self,
         context: &JobContext,
         settings: &ProductionSettings,
-        names: &NameList,
+        names: &BookChecks,
         model_dir: &Path,
         folder: &Path,
         id: Uuid,
@@ -414,6 +449,15 @@ impl ProductionRender {
         let db = &self.speech.db;
         let mut done = 0_u64;
         let mut failures_in_a_row = 0;
+        // An isolated heading gives a trained voice very little context. Use the
+        // same successful narrator clip for every heading, without continuing
+        // the words at the end of that clip.
+        let use_anchor = settings.voice.is_some()
+            && settings.reference.is_none()
+            && settings.voice_description.is_none()
+            && settings.verification.is_some();
+        let mut anchor = None;
+        let mut tried_prose = false;
         loop {
             if context.cancel.is_cancelled() {
                 return Err(JobError::Cancelled);
@@ -425,7 +469,7 @@ impl ProductionRender {
                 return Err(JobError::Paused);
             }
             let counts = db.segment_counts(id).await.map_err(fail)?;
-            let Some(next) = db
+            let Some(mut next) = db
                 .segments(id, Some("pending"), 0, 1)
                 .await
                 .map_err(fail)?
@@ -433,6 +477,26 @@ impl ProductionRender {
             else {
                 break;
             };
+            if use_anchor && heading(&next) && anchor.is_none() {
+                anchor = db
+                    .narrator_anchor(id, false)
+                    .await
+                    .map_err(fail)?
+                    .and_then(|s| s.audio)
+                    .filter(|file| {
+                        Path::new(file)
+                            .file_name()
+                            .is_some_and(|name| name == file.as_str())
+                    })
+                    .map(|file| folder.join(file))
+                    .filter(|path| path.is_file());
+                if anchor.is_none() && !tried_prose {
+                    tried_prose = true;
+                    if let Some(prose) = db.narrator_anchor(id, true).await.map_err(fail)? {
+                        next = prose;
+                    }
+                }
+            }
             let finished = counts.total - counts.pending;
             context
                 .progress(
@@ -442,7 +506,16 @@ impl ProductionRender {
                 .await;
             let lead = lead_in.contains(&next.id);
             let updated = self
-                .segment(context, settings, names, model_dir, folder, next, lead)
+                .segment(
+                    context,
+                    settings,
+                    names,
+                    model_dir,
+                    folder,
+                    next,
+                    lead,
+                    anchor.as_deref(),
+                )
                 .await?;
             // Edited or reset while generating: the result no longer matches, so it goes.
             if !db.finish_segment(&updated).await.map_err(fail)?
@@ -532,7 +605,7 @@ impl ProductionRender {
                     end_secs: w.end_secs,
                 })
                 .collect();
-            let text = speakable(&segment.text, &settings.pronunciations);
+            let text = prompt(segment, &settings.pronunciations);
             let mut found = locate(&text, &spoken, &words);
             if found.is_empty() {
                 found = locate(&segment.text, word, &words);
@@ -559,7 +632,7 @@ impl ProductionRender {
         &self,
         context: &JobContext,
         settings: &ProductionSettings,
-        names: &NameList,
+        names: &BookChecks,
         model_dir: &Path,
         folder: &Path,
         id: Uuid,
@@ -639,11 +712,12 @@ impl ProductionRender {
         &self,
         context: &JobContext,
         settings: &ProductionSettings,
-        names: &NameList,
+        names: &BookChecks,
         model_dir: &Path,
         folder: &Path,
         mut segment: Segment,
         lead_in: bool,
+        anchor: Option<&Path>,
     ) -> Result<Segment, JobError> {
         // Keep the source position stable, but never synthesize an empty prompt.
         if link_only(&segment.text) {
@@ -683,13 +757,23 @@ impl ProductionRender {
                 settings.reference.clone(),
             ),
         };
+        let reference = if heading(&segment) && reference.is_none() {
+            anchor.map(|path| ReferenceAudio {
+                // Generated by this production, using its already authorized voice.
+                path: path.to_owned(),
+                transcript: None,
+                consent_confirmed: true,
+            })
+        } else {
+            reference
+        };
         let cfg_value = if reference.is_none() && description.is_none() {
             settings.plain_guidance.unwrap_or(settings.cfg_value)
         } else {
             settings.cfg_value
         };
-        let mut text = speakable(&segment.text, &settings.pronunciations);
-        let hints = names.found_in(&text);
+        let mut text = prompt(&segment, &settings.pronunciations);
+        let checks = names.for_segment(&segment, &settings.pronunciations);
         if lead_in {
             // A short pause before a passage that opens with a hard name keeps its first sound.
             text = format!("\u{2026} {text}");
@@ -712,14 +796,15 @@ impl ProductionRender {
             .clip(
                 context,
                 settings,
-                hints,
+                checks,
                 model_dir,
                 request,
                 &folder.join(&name),
             )
             .await;
         match outcome {
-            Ok((duration, verification)) => {
+            Ok((duration, verification, issue)) => {
+                segment.quality_issue = issue;
                 segment.status = status_of(&verification).into();
                 segment.heard = verification
                     .takes
@@ -779,8 +864,9 @@ impl JobHandler for ProductionRender {
         let id = params.production_id;
         let db = &self.speech.db;
         let production = load(db, id).await?;
-        let settings: ProductionSettings =
+        let mut settings: ProductionSettings =
             serde_json::from_value(production.settings.clone()).map_err(fail)?;
+        settings.pronunciations = settings.readings(db).await.map_err(fail)?;
         if settings.model_revision != self.speech.model.revision {
             return Err(fail(
                 "this production was set up for a different model version",
@@ -810,6 +896,22 @@ impl JobHandler for ProductionRender {
                 .into_iter()
                 .map(|(name, _)| name),
         );
+        let prior = if let Some(book) = settings.book_id
+            && settings.verification.is_some()
+            && !names.is_empty()
+        {
+            context
+                .progress(0., "checking name readings in earlier recordings")
+                .await;
+            db.prior_readings(book, &production.narrator)
+                .await
+                .map_err(fail)?
+        } else {
+            Vec::new()
+        };
+        let names = tokio::task::spawn_blocking(move || BookChecks::new(names, prior))
+            .await
+            .map_err(fail)?;
         if !params.fix.is_empty() {
             self.recheck_flagged(&context, &settings, &names, &folder, id, &params.fix)
                 .await?;

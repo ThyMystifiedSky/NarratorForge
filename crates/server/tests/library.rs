@@ -2056,6 +2056,79 @@ fn passage<'a>(all: &'a [Value], words: &str) -> &'a Value {
 }
 
 #[tokio::test]
+async fn series_acronyms_apply_to_new_takes_and_existing_reviews() {
+    let Some(_) = ffmpeg() else { return };
+    let server = server().await;
+    let series = server.app.create_series("Paths").await.unwrap();
+    let uri = format!("/api/series/{}/acronyms", series.id);
+    let rule = json!({"written":"PP","spoken":"Path Points"});
+    let rules = json!({"acronyms":[rule]});
+    let (status, _) = call(
+        &server,
+        "PUT",
+        &uri,
+        Some(json!({"acronyms":[rule,{"written":"pp","spoken":"Other"}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, saved) = call(&server, "PUT", &uri, Some(rules.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved, rules);
+    let path = server.dir.path().join("media/acronyms.txt");
+    std::fs::write(&path, "Chapter One\n\nShe spent pp and saved PP.").unwrap();
+    let book =
+        import(&server, json!({"kind":"book","path":path})).await["result"]["book_id"].clone();
+    server
+        .app
+        .set_book_series(
+            book.as_str().unwrap().parse().unwrap(),
+            Some(series.id),
+            None,
+        )
+        .await
+        .unwrap();
+    let (_, production) = call(
+        &server,
+        "POST",
+        "/api/productions",
+        Some(json!({"book_id":book,"automatic":true})),
+    )
+    .await;
+    let base = format!("/api/productions/{}", production["id"].as_str().unwrap());
+    let done = wait_for(
+        &server,
+        production["export_job"].as_str().unwrap(),
+        &["succeeded", "failed"],
+    )
+    .await;
+    assert_eq!(done["status"], "succeeded", "{done}");
+    let all = passages(&server, &base).await;
+    assert_eq!(
+        passage(&all, "spent pp")["heard"],
+        "She spent Path Points and saved Path Points."
+    );
+    let (_, review) = call(&server, "GET", &format!("{base}/review"), None).await;
+    assert_eq!(review["pronunciations"], json!([]));
+    assert_eq!(review["outdated_readings"], 0);
+    let updated = json!({"acronyms":[{"written":"pp","spoken":"Power Points"}]});
+    call(&server, "PUT", &uri, Some(updated)).await;
+    let (_, review) = call(&server, "GET", &format!("{base}/review"), None).await;
+    assert_eq!(review["outdated_readings"], 1);
+    call(&server, "PUT", &uri, Some(json!({"acronyms":[]}))).await;
+    assert!(
+        server
+            .app
+            .db
+            .series(series.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .acronyms
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn automatic_fix_can_include_old_readings_without_replacing_good_audio() {
     let Some(_) = ffmpeg() else { return };
     let server = server().await;

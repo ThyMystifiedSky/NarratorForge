@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nf_core::narration::{NameList, Pronunciation, mentions, proper_names, speakable};
+use nf_core::narration::{NameList, Pronunciation, mentions, proper_names};
 use nf_core::verify::{Part, compare, diff};
 use nf_core::{Job, JobKind, JobStatus};
 use nf_database::{NewJob, Segment, SegmentCounts};
@@ -104,16 +104,19 @@ pub(crate) fn outdated_reading(segment: &Segment, pronunciations: &[Pronunciatio
         return false;
     };
     let text = &segment.text;
-    let level = text
-        .as_bytes()
-        .windows(3)
-        .any(|w| w.eq_ignore_ascii_case(b"lvl"));
+    let level = nf_core::narration::contains_level(text);
+    let expansions = crate::quality::expansions(text, pronunciations);
     let stretched = text
         .as_bytes()
         .windows(3)
         .any(|w| w[0].is_ascii_alphabetic() && w[0] == w[1] && w[1] == w[2]);
     let single = text.split_whitespace().count() == 1;
-    if !single
+    let heading = crate::quality::heading(segment);
+    let numeric = text.chars().any(|c| c.is_ascii_digit());
+    if !heading
+        && !numeric
+        && !single
+        && expansions.is_empty()
         && !level
         && !stretched
         && !text.contains('/')
@@ -121,10 +124,15 @@ pub(crate) fn outdated_reading(segment: &Segment, pronunciations: &[Pronunciatio
     {
         return false;
     }
-    let spoken = speakable(text, pronunciations);
-    (single || spoken != *text)
-        && (!compare(&spoken, heard).passed
-            || (level && mentions(&spoken, "level") && mentions(heard, "lvl")))
+    let spoken = crate::quality::prompt(segment, pronunciations);
+    if crate::quality::missing_expansion(&expansions, &spoken, heard)
+        || nf_core::verify::wrong_level(&spoken, heard)
+        || heading && compare(&spoken, heard).errors() > 0
+        || numeric && nf_core::verify::wrong_count(&spoken, heard)
+    {
+        return true;
+    }
+    (single || spoken != *text) && !compare(&spoken, heard).passed
 }
 
 /// One entry per written form, ignoring case, with the last one given winning.
@@ -171,6 +179,31 @@ fn changed_words(old: &[Pronunciation], new: &[Pronunciation]) -> Vec<String> {
 }
 
 impl App {
+    pub async fn set_series_acronyms(
+        &self,
+        id: Uuid,
+        entries: Vec<Pronunciation>,
+    ) -> Result<Option<Vec<Pronunciation>>, AppError> {
+        let count = entries.len();
+        let rules = unique(entries)?;
+        if rules.len() != count
+            || rules.len() > 100
+            || rules.iter().any(|p| {
+                !p.written.bytes().all(|b| b.is_ascii_alphanumeric())
+                    || !p.written.bytes().any(|b| b.is_ascii_alphabetic())
+                    || p.written.eq_ignore_ascii_case(&p.spoken)
+                    || !p.spoken.chars().any(char::is_alphabetic)
+            })
+        {
+            return Err(AppError::Invalid("Use up to 100 distinct acronyms with letters and optional digits, each with a different spoken form.".into()));
+        }
+        Ok(self
+            .db
+            .set_series_acronyms(id, &rules)
+            .await?
+            .then_some(rules))
+    }
+
     /// The respellings of the most recent production in a series.
     pub(crate) async fn series_pronunciations(
         &self,
@@ -190,12 +223,13 @@ impl App {
     pub async fn review(&self, id: Uuid) -> Result<Review, AppError> {
         let production = self.require_production(id).await?;
         let settings = production_settings(&production)?;
+        let readings = settings.readings(&self.db).await?;
         let all = self.db.segments(id, None, 0, u32::MAX).await?;
         let mut flagged: Vec<Flagged> = all
             .iter()
             .filter(|s| s.status == "needs_review")
             .map(|segment| {
-                let spoken = speakable(&segment.text, &settings.pronunciations);
+                let spoken = crate::quality::prompt(segment, &readings);
                 let heard = segment.heard.as_deref().unwrap_or_default();
                 Flagged {
                     parts: diff(&spoken, heard),
@@ -224,8 +258,7 @@ impl App {
             .into_iter()
             .map(|(name, count)| BookName {
                 example: heard_in.remove(&name),
-                spoken: settings
-                    .pronunciations
+                spoken: readings
                     .iter()
                     .find(|p| p.written.to_lowercase() == name.to_lowercase())
                     .map(|p| p.spoken.clone()),
@@ -243,7 +276,7 @@ impl App {
             counts: self.db.segment_counts(id).await?,
             outdated_readings: all
                 .iter()
-                .filter(|s| outdated_reading(s, &settings.pronunciations))
+                .filter(|s| outdated_reading(s, &readings))
                 .count(),
             kept: count("kept"),
             settled_by_names: count("names"),
@@ -297,6 +330,7 @@ impl App {
             }
             self.speech_provider(production.settings["provider"].as_str())?;
             let settings = production_settings(&production)?;
+            let readings = settings.readings(&self.db).await?;
             let flagged: Vec<(Uuid, i64)> = self
                 .db
                 .segments(
@@ -309,7 +343,7 @@ impl App {
                 .into_iter()
                 .filter(|s| {
                     s.status == "needs_review"
-                        || (include_outdated && outdated_reading(s, &settings.pronunciations))
+                        || (include_outdated && outdated_reading(s, &readings))
                 })
                 .map(|s| (s.id, s.takes_asked))
                 .collect();

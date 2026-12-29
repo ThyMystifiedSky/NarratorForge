@@ -56,7 +56,11 @@ See [training: limits](../architecture/training.md#limits). Two 1,000-step exper
   the name usually spells a bad reading differently. It can still write a wrong vowel
   with the right spelling, or a clipped but acceptable reading as a shorter word. The
   groups make listening faster, but a person still decides. On one real book the groups
-  matched a phoneme-based judgement closely; nothing measures pronunciation automatically.
+  matched a phoneme-based judgement closely; the automatic name check compares aligned transcripts. It can miss a
+  sound change that produces the same spelling or flag a recognition error. It skips
+  known studio export paths but cannot certify the origin of external imports. Use
+  human recordings for the linked reference library. Volume and confidence checks
+  can miss a clear-sounding misreading or flag an intentional whisper.
   The occurrence times come from the recognizer's word timings and can be off by a fraction
   of a second; clips are padded by 0.3 s. A paused or resumed run counts its rounds from the
   start again.

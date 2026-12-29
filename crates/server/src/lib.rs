@@ -15,6 +15,7 @@ mod narrator_says;
 pub mod narrators;
 pub mod nodes;
 mod production;
+mod quality;
 mod reference_search;
 pub mod review;
 mod security;

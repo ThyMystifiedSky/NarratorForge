@@ -179,6 +179,13 @@ describe("quality review", () => {
     expect(screen.getByTitle('Heard as "mira"')).toBeTruthy();
   });
 
+  it("plays the earlier narrator sample for an unfamiliar reading", async () => {
+    serve(review({ flagged: [flagged({ quality_issue: { message: "Check Tarvel.", sample_id: "source" } })] }), []);
+    show();
+    expect(await screen.findByText("Check Tarvel.")).toBeTruthy();
+    expect(screen.getByLabelText("Earlier narrator sample").getAttribute("src")).toContain("source");
+  });
+
   it("shows the worst passage first and keeps it with one key", async () => {
     const calls: Call[] = [];
     serve(review(), calls);

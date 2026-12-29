@@ -6,6 +6,12 @@
 
 use std::collections::HashSet;
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct QualityIssue {
+    pub message: String,
+    pub sample_id: Option<uuid::Uuid>,
+}
+
 use serde::{Deserialize, Serialize};
 
 use crate::numbers::{grouping_comma, number_token_spans};
@@ -117,7 +123,23 @@ fn tokenize(text: &str, group_digits: bool) -> Vec<(String, std::ops::Range<usiz
 
 /// Keep the original byte ranges so the review highlights the same numbers the check scores.
 fn comparison_spans(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
-    let (words, spans): (Vec<_>, Vec<_>) = tokenize(text, true).into_iter().unzip();
+    let mut expanded = Vec::new();
+    for (word, span) in tokenize(text, true) {
+        if word.bytes().all(|b| b.is_ascii_digit())
+            && text[..span.start]
+                .strip_suffix('.')
+                .is_some_and(|prefix| prefix.ends_with(|c: char| c.is_ascii_digit()))
+        {
+            expanded.push(("point".to_owned(), span.start - 1..span.start));
+            for (offset, digit) in word.char_indices() {
+                let start = span.start + offset;
+                expanded.push((digit.to_string(), start..start + 1));
+            }
+        } else {
+            expanded.push((word, span));
+        }
+    }
+    let (words, spans): (Vec<_>, Vec<_>) = expanded.into_iter().unzip();
     number_token_spans(&words)
         .into_iter()
         .map(|(word, range)| (word, spans[range.start].start..spans[range.end - 1].end))
@@ -129,6 +151,35 @@ fn tokens(text: &str) -> Vec<String> {
         .into_iter()
         .map(|(word, _)| word)
         .collect()
+}
+
+/// Even one missing level label in a long list can mean the voice spelled it out.
+pub fn wrong_level(expected: &str, heard: &str) -> bool {
+    let labels = |s: &str| {
+        tokenize(s, false)
+            .into_iter()
+            .filter_map(|(w, _)| match w.as_str() {
+                "level" => Some(false),
+                "levels" => Some(true),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let wanted = labels(expected);
+    !wanted.is_empty() && wanted != labels(heard)
+}
+
+/// A single substitution is enough to change a rank or a count. Compare the
+/// normalized values before split-word alignment can merge adjacent digits.
+pub fn wrong_count(expected: &str, heard: &str) -> bool {
+    let numbers = |s: &str| {
+        tokens(s)
+            .into_iter()
+            .filter(|w| w.starts_with(|c: char| c.is_ascii_digit()))
+            .collect::<Vec<_>>()
+    };
+    let values = numbers(expected);
+    !values.is_empty() && values != numbers(heard)
 }
 
 /// Joins two neighbouring words when together they are one word of the other text, since
@@ -438,8 +489,36 @@ mod tests {
     }
 
     #[test]
+    fn every_level_label_must_be_spoken() {
+        let line = "Dodge Level 50, Block Level 12, Taunt Level 7.";
+        assert!(!wrong_level(
+            line,
+            "Dodge level fifty, Block level twelve, Taunt level seven."
+        ));
+        for bad in ["L V L", "L.V.L.", "lvl", "el vee el", "", "levels"] {
+            assert!(wrong_level(
+                line,
+                &format!("Dodge Level 50, Block {bad} 12, Taunt Level 7.")
+            ));
+        }
+    }
+
+    #[test]
     fn different_numbers_still_differ() {
+        assert!(wrong_count(
+            "Level five hundred and thirty-five",
+            "level five three five"
+        ));
+        assert!(wrong_count(
+            "Level five hundred and thirty-five",
+            "level 545"
+        ));
+        assert!(!wrong_count(
+            "Level five hundred and thirty-five",
+            "level 535"
+        ));
         // Counting aloud is not a sum, and a wrong number is still wrong.
+        assert!(!wrong_count("five point zero five", "5.05"));
         assert_eq!(compare("one two three", "6").errors(), 3);
         assert!(compare("Take twenty and one more.", "Take twenty and one more.").passed);
         assert_eq!(compare("Level 246.", "Level 264.").errors(), 1);

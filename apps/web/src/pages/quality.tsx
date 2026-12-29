@@ -141,7 +141,7 @@ function Summary({ id, review, refresh }: { id: string; review: Review; refresh:
               onChange={(event) => setIncludeOlder(event.target.checked)} />
             <span>
               Also regenerate {extra} previously passed {extra === 1 ? "passage" : "passages"}.
-              These transcripts fail current checks for short lines, stats, levels, links or sound effects.
+              These transcripts fail current checks for acronyms, headings, numbers, short lines, links or sound effects.
               Passages you kept or edited are excluded from this group.
             </span>
           </label>
@@ -377,6 +377,19 @@ function Queue({ review }: { review: Review }) {
             <span>· passage {current.position + 1}</span>
             <span>· {current.errors} {current.errors === 1 ? "difference" : "differences"}</span>
           </p>
+          {current.quality_issue && (
+            <div className="space-y-2 rounded-md border border-warning/40 bg-warning/5 p-3 text-sm">
+              <p>{current.quality_issue.message}</p>
+              {current.quality_issue.sample_id && (
+                <div className="space-y-1">
+                  <p className="text-xs text-muted-foreground">Earlier recording by this narrator</p>
+                  {/* eslint-disable-next-line jsx-a11y/media-has-caption -- an audio-only pronunciation reference */}
+                  <audio controls preload="none" className="h-9 w-full" aria-label="Earlier narrator sample"
+                    src={api.sampleAudioUrl(current.quality_issue.sample_id)} />
+                </div>
+              )}
+            </div>
+          )}
           <Passage key={`${current.id}-${current.takes_asked}`} segment={current} autoplay={autoplay} onDone={() => setIndex(at)} />
           <p className="border-t border-border pt-3 text-xs text-muted-foreground">
             Keys: <kbd>Space</kbd> play or pause · <kbd>K</kbd> sounds fine · <kbd>R</kbd> new take · <kbd>E</kbd> edit ·{" "}

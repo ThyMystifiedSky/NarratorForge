@@ -189,6 +189,7 @@ export interface Series {
   name: string;
   books: number;
   characters: number;
+  acronyms?: Pronunciation[];
 }
 
 export interface Character {
@@ -415,6 +416,7 @@ export interface ReviewPart {
 }
 
 export interface FlaggedSegment extends Segment {
+  quality_issue?: { message: string; sample_id: string | null } | null;
   /** What the voice was given, when it differs from the text. */
   spoken: string | null;
   parts: ReviewPart[];
@@ -725,6 +727,8 @@ export const api = {
   withdrawConsent: (id: string) => post<{ withdrawn: number }>(`/narrators/${id}/consent/withdraw`, {}),
   series: () => request<{ series: Series[] }>("/series").then((r) => r.series),
   createSeries: (name: string) => post<Series>("/series", { name }),
+  setSeriesAcronyms: (id: string, acronyms: Pronunciation[]) =>
+    send<{ acronyms: Pronunciation[] }>("PUT", `/series/${id}/acronyms`, { acronyms }),
   deleteSeries: (id: string) => send<{ ok: boolean }>("DELETE", `/series/${id}`),
   setBookSeries: (book: string, series_id: string | null, number: number | null) =>
     send<{ ok: boolean }>("PUT", `/library/books/${book}/series`, { series_id, number }),
