@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>NarratorForge</Name>
+  <Repository>ghcr.io/thymystifiedsky/narratorforge:latest</Repository>
+  <Registry>https://github.com/ThyMystifiedSky/NarratorForge/pkgs/container/narratorforge</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/ThyMystifiedSky/NarratorForge/issues</Support>
+  <Project>https://github.com/ThyMystifiedSky/NarratorForge</Project>
+  <ReadMe>https://github.com/ThyMystifiedSky/NarratorForge/blob/main/docs/user/unraid.md</ReadMe>
+  <TemplateURL>https://raw.githubusercontent.com/ThyMystifiedSky/NarratorForge/main/templates/narratorforge.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/ThyMystifiedSky/NarratorForge/main/apps/desktop/src-tauri/icons/128x128@2x.png</Icon>
+  <WebUI>http://[IP]:[PORT:7878]</WebUI>
+  <Overview>An audiobook voice studio. Build training datasets from your own audiobooks, train a narrator's voice for VoxCPM2 once their consent is recorded, and produce whole audiobooks with every passage checked by transcription, a review page for anything flagged, and chaptered M4B, MP3 or FLAC export.
+
+This container is the server: the library, the jobs, the database and the web UI. It does no voice work itself. Speech, transcription and training run on a GPU node: another computer with an NVIDIA graphics card running NarratorForge, such as a gaming PC, which connects to this server. Add the node under Hardware, GPU nodes, in the web UI.
+
+On first start, if no API token is set, one is made and printed in the container log; sign in to the web UI with it. Mount your audiobooks and ebooks at /library.</Overview>
+  <Category>MediaApp:Books MediaApp:Other</Category>
+  <ExtraSearchTerms>audiobook narrator tts text-to-speech voice cloning voxcpm whisper m4b</ExtraSearchTerms>
+  <Requires>A computer with an NVIDIA graphics card running NarratorForge as a GPU node (the desktop app's Lend this GPU, or narratorforge node). This container has no GPU workers or models of its own.</Requires>
+  <Changes>Initial release: the server, with GPU nodes for voice work.</Changes>
+  <Date>2026-12-09</Date>
+  <Beta>true</Beta>
+  <MinVer>6.12.0</MinVer>
+  <License>GPLv3</License>
+  <Config Name="Web UI" Target="7878" Default="7878" Mode="tcp" Description="Port for the web UI, the API and GPU nodes." Type="Port" Display="always" Required="true" Mask="false">7878</Config>
+  <Config Name="App data" Target="/data" Default="/mnt/user/appdata/narratorforge" Mode="rw" Description="Database, generated audio, datasets, trained voices and exports." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/narratorforge</Config>
+  <Config Name="Audiobooks and ebooks" Target="/library" Default="/mnt/user/media/audiobooks" Mode="ro" Description="The folder the web UI imports from. Read-only is enough." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media/audiobooks</Config>
+  <Config Name="API token" Target="NARRATORFORGE_API_TOKEN" Default="" Description="Sign-in token, at least 24 characters. Leave empty to have one made on first start and printed in the log." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="PUID" Target="PUID" Default="99" Description="User that owns the files." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Description="Group that owns the files." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="Log level" Target="NARRATORFORGE_LOG" Default="info,sqlx=warn,tower_http=warn" Description="A tracing filter; debug shows the most." Type="Variable" Display="advanced" Required="false" Mask="false">info,sqlx=warn,tower_http=warn</Config>
+</Container>

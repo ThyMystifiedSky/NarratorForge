@@ -31,20 +31,23 @@ a new book will never have been heard in training. So:
 Books 1-14 are imported, transcribed and aligned. A narration-only voice trained for 6,000
 steps on books 1-13; see [Books 1-13 against Book 14](benchmarking.md#books-1-13-against-book-14).
 
-1. Listen to the two blind books 1-13 panels in `<data>/benchmarks/listen/` and record which
-   voice wins. Repeat with `--dialogue` passages and with validation passages from books 1-13.
-2. Generate several complete Book 14 chapters with the chosen books 1-13 checkpoint and
-   compare them with the original at chapter length. A whole-book regeneration remains the
-   final test.
-3. If acceptable, build a narration-only books 1-14 dataset and train about one epoch for
-   production.
-4. Run `benchmarks/new_words.py` on the next ebook and listen to its new names first. Build a
-   pronunciation dictionary for the names the voice gets wrong.
+In blind listening, the Book 14 voice (step 750) beat books 1-13 step 4000 on all eight Book 14
+passages. That panel favoured it with a home advantage.
+
+1. Produce Book 15 with the Book 14 voice. Run `benchmarks/new_words.py` on the ebook, then
+   generate and review one complete pilot chapter before the rest. Listen to its new names
+   first; build a pronunciation dictionary for the names the voice gets wrong.
+2. Run a fair test of recency against breadth: compare a Book 13-only voice with the books 1-13
+   voice on Book 14. A books 1-14 production run waits for that test.
+3. Generate several complete chapters and compare them with the original at chapter length.
+   A whole-book regeneration remains the final test.
+4. Repeat the panels with `--dialogue` passages.
 5. Dialogue: compare a mixed dataset with the narration-only export at matched hours, and try
    clean references from the same character in another chapter.
 6. Choose the production engine by ear; add batched generation to Nano-vLLM.
-7. Alignment editor and quality review screens, narrator profiles with recorded consent, then
-   the desktop app and Docker.
+7. Use the quality review, alignment editor and narrator profiles on real books and
+   datasets, then the desktop app and Docker.
+8. Run a hub on the Unraid box with the gaming PC as its GPU node, across the real network.
 
 ## Phase 0: environment, research, repository (§3, §25, §28, §29)
 
@@ -69,7 +72,8 @@ steps on books 1-13; see [Books 1-13 against Book 14](benchmarking.md#books-1-13
 - [x] Versioned, typed protocol over stdio with shared fixtures
 - [x] Progress, heartbeats, cancellation, timeouts, process-tree cleanup, restart
 - [x] Separate uv environments with lockfiles
-- [ ] Authenticated network protocol for remote workers
+- [x] Authenticated network protocol for remote workers (GPU nodes over a WebSocket, with
+      revocable node tokens and files moved by content hash)
 
 ### Provider interfaces (§9)
 - [x] Speech synthesis, reference conditioning, voice design, capability discovery
@@ -81,7 +85,7 @@ steps on books 1-13; see [Books 1-13 against Book 14](benchmarking.md#books-1-13
 ### Jobs
 - [x] Durable states, dependencies, priorities, retries, history, crash recovery
 - [x] Cancellation; no automatic re-run of interrupted jobs
-- [ ] Pause and resume (Partial: only training stops and resumes)
+- [ ] Pause and resume (Partial: audiobook generation pauses after the current passage and resumes in place; training stops and resumes from its last checkpoint; other jobs can only be cancelled)
 
 ### GPU resources (§20)
 - [x] NVML discovery: utilization, memory, temperature, power
@@ -174,9 +178,14 @@ steps on books 1-13; see [Books 1-13 against Book 14](benchmarking.md#books-1-13
 - [ ] Splitting profiles
 - [ ] Titles and relationships
 - [ ] Emotion, scene, narrator or inner-monologue and performance analysis
-- [ ] Pronunciation suggestions and dictionary
-- [ ] Narrator profiles with recorded consent
-- [ ] Character reference recordings and dialogue samples from the audiobooks
+- [ ] Pronunciation suggestions and dictionary (Partial: the book's names are found and
+      listed for respelling, and a word can be checked by ear in every passage and retaken
+      until it sounds right; nothing suggests a respelling)
+- [x] Narrator profiles with recorded consent (notes, consent history, linked recordings,
+      datasets, voices and productions; training refused without consent)
+- [ ] Character reference recordings and dialogue samples from the audiobooks (Partial:
+      the cast can use reviewed clips and search earlier books for matching named quotes;
+      automatic coverage of untagged exchanges remains open)
 - [ ] Accent, pacing and speaking-style profiles
 - [ ] Acoustic embeddings, prosody analysis, voice clustering
 - [ ] Compare reference, embedding, shared-adapter and per-character LoRA approaches
@@ -192,6 +201,7 @@ steps on books 1-13; see [Books 1-13 against Book 14](benchmarking.md#books-1-13
 - [x] Edit and regenerate single passages
 - [x] Voice previews before generating
 - [ ] Choose series, narrator profile, pronunciation dictionary and performance settings
+      (Partial: respellings per book, inherited within a series)
 - [ ] Continuity conditioning between passages
 - [ ] Emotion and performance direction
 - [ ] One whole real book produced
@@ -220,11 +230,18 @@ steps on books 1-13; see [Books 1-13 against Book 14](benchmarking.md#books-1-13
 - [x] Library, series, characters, datasets, training, models, production, jobs, hardware,
       settings, speech lab
 - [ ] Dashboard (Partial: no recent projects or training experiments)
-- [ ] Narrators page
-- [ ] Alignment editor with waveform and movable cuts
-- [ ] Quality review page
+- [x] Narrators page
+- [x] Alignment editor with waveform and movable cuts (drag, nudge, snap to words, least
+      confident first; tested with synthetic audio, not yet used on a real dataset)
+- [x] Quality review page (flagged passages worst first with marked differences, keyboard
+      listening, automatic fix, names and respellings; tested with the test workers, not yet
+      used on a real book)
 - [ ] Production studio ebook import (Partial: import is on the library page)
-- [ ] Pronunciation corrections
+- [x] Pronunciation corrections (per book, inherited within a series)
+- [x] Check a word by ear: every passage that says it heard without hints, readings grouped,
+      clips of just the word played in a row, marks, rounds of new takes, and the narrator's
+      own reading from dataset samples (tested with the test workers; the grouping replayed
+      on saved Book 15 transcripts)
 - [ ] Audio comparison in the training studio
 - [ ] Keyboard navigation and contrast review (Partial: automated axe checks only)
 
@@ -246,12 +263,20 @@ steps on books 1-13; see [Books 1-13 against Book 14](benchmarking.md#books-1-13
 
 ## Phase 7: distribution and scale (§3, §5, §30)
 
-- [ ] Tauri 2 desktop app: native dialogs, notifications, menus, window state, remote server
-- [ ] Windows and Linux desktop builds
-- [ ] Linux compiled and run (Partial: code paths written, never run)
+- [x] Tauri 2 desktop app: native folder dialog, notifications, notification-area menu,
+      window state, remote server (run on Windows; the remote-server path tested only
+      against a local address)
+- [ ] Windows and Linux desktop builds (Partial: Windows builds and runs; no installer; Linux
+      never built)
+- [ ] Linux compiled and run (Partial: Linux CI passed and container server started on
+      Unraid; Linux GPU runtime not verified)
 - [ ] WSL2 workers
-- [ ] Docker Compose
-- [ ] Unraid
-- [ ] Remote and multi-GPU workers
+- [ ] Docker Compose (Partial: image built and published by GitHub Actions; Compose setup
+      not exercised)
+- [ ] Unraid (Partial: Community Applications template, image workflow and guide written;
+      published image started from the template; end-to-end GPU job and submission pending)
+- [x] GPU nodes: a server uses another computer's GPU; the desktop app can lend its GPU
+      (server and node tested on one computer over TCP, including real speech on the RTX 5090)
+- [ ] Multi-GPU workers
 - [ ] Inference throughput and training memory optimization (Partial: training is 1.8 times as
       fast per step; speech generation is unchanged)

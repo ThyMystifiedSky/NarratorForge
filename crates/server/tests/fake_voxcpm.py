@@ -4,6 +4,7 @@ What the fake "said" is written beside the WAV, and the fake transcriber "hears"
 """
 
 import os
+import re
 import struct
 import sys
 import time
@@ -47,8 +48,24 @@ def synthesize(params: dict, context: Context) -> dict:
     stutter = "stutter always" in f"{text} {params.get('voice_description') or ''}" or (
         "stutter once" in text and params["seed"] == 100
     )
+    said_text = f"{text} {text}" if stutter else text
+    # The invented name "Tarvel" comes out as "Tarville" until a person asks for a new take
+    # of the passage, except that a passage opening with it loses its first sound unless
+    # something comes before it.
+    asked = re.search(r"-(\d+)\.take\d+\.wav\.partial$", params["output_path"])
+    if said_text.startswith("Tarvel"):
+        said_text = "Arvel" + said_text[len("Tarvel") :]
+    elif asked is None or asked.group(1) == "0":
+        said_text = said_text.replace("Tarvel", "Tarville")
     with open(params["output_path"] + ".said", "w", encoding="utf-8") as said:
-        said.write(f"{text} {text}" if stutter else text)
+        said.write(said_text)
+    record = kept_record(params["output_path"])
+    os.makedirs(os.path.dirname(record), exist_ok=True)
+    with open(record, "w", encoding="utf-8") as said:
+        said.write(said_text)
+    if params.get("prompt_text"):
+        with open(record + ".reference", "w", encoding="utf-8") as reference:
+            reference.write(params["prompt_text"])
     with wave.open(params["output_path"], "wb") as out:
         out.setnchannels(1)
         out.setsampwidth(2)
@@ -112,16 +129,36 @@ def narrate(path: str) -> dict:
     return reply | {"words": words, "transcribe_seconds": 0.0}
 
 
+def kept_record(path: str) -> str:
+    """Where what a take said is remembered once the take is renamed to its final name,
+    outside the folder of audio files so that it is not counted as one."""
+    name = re.sub(r"\.take\d+\.wav\.partial$", ".wav", os.path.basename(path))
+    return os.path.join(os.path.dirname(os.path.dirname(path)), ".fake-said", name + ".said")
+
+
 def transcribe(params: dict, _context: Context) -> dict:
-    sidecar = params["audio_path"] + ".said"
+    path = params["audio_path"]
+    fresh = os.path.exists(path + ".said")
+    sidecar = path + ".said" if fresh else kept_record(path)
     if not os.path.exists(sidecar):
-        return narrate(params["audio_path"])
+        return narrate(path)
     with open(sidecar, encoding="utf-8") as said:
         text = said.read()
-    os.remove(sidecar)
+    if fresh:
+        os.remove(sidecar)
     if "deaf transcriber" in text:
         raise WorkerFailure("internal", "simulated transcription failure")
-    return {"text": text, "language": "en", "duration_secs": 0.1, "words": [], "transcribe_seconds": 0.0}
+    # "mumbles once" is misheard in every new take and heard right when listened to again.
+    if "mumbles once" in text and fresh:
+        text = text.replace("mumbles once", "fumbles on some")
+    # The invented name is heard as ordinary words unless the recognizer was told it.
+    if "Esmira" not in (params.get("hotwords") or "").split():
+        text = text.replace("Esmira", "his Mira")
+    words = [
+        {"text": w, "start_secs": i * 0.3, "end_secs": i * 0.3 + 0.25, "confidence": 0.9}
+        for i, w in enumerate(text.split())
+    ]
+    return {"text": text, "language": "en", "duration_secs": 0.1, "words": words, "transcribe_seconds": 0.0}
 
 
 Worker(

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
 import { Badge, Card, Empty, ErrorNote, Loading, Meter, PageHeader, type Tone } from "@/components/ui/layout";
 import { api, type Dataset, type JobStatus, type TrainingConfig, type TrainingSummary } from "@/lib/api";
-import { formatDuration, formatTime } from "@/lib/utils";
+import { formatDuration, formatTime, sameName } from "@/lib/utils";
 
 /** Measured on an RTX 5090: about 0.92 s per step of 16 clips at a batch of 4. */
 const SECONDS_PER_CLIP = 0.06;
@@ -46,6 +46,10 @@ function NewRun({ datasets, defaults }: { datasets: Dataset[]; defaults: Trainin
     Object.fromEntries(Object.entries(defaults).map(([k, v]) => [k, String(v)])),
   );
   const dataset = usable.find((d) => d.id === datasetId) ?? usable[0];
+  const narrators = useQuery({ queryKey: ["narrators"], queryFn: api.narrators });
+  const owner = narrators.data?.find((n) => !!dataset?.narrator && sameName(n.name, dataset.narrator));
+  // Training adapts a model to a voice, which the server refuses without the narrator's consent.
+  const unconsented = !!narrators.data && !!dataset && !owner?.consent;
   const config = Object.fromEntries(
     Object.entries(values).map(([k, v]) => [k, Number(v)]),
   ) as unknown as TrainingConfig;
@@ -95,6 +99,15 @@ function NewRun({ datasets, defaults }: { datasets: Dataset[]; defaults: Trainin
           This dataset&apos;s text came from the transcript, so invented names may be misspelled.
         </p>
       )}
+      {unconsented && dataset?.narrator && (
+        <p className="text-sm text-warning">
+          {dataset.narrator} has no consent to voice adaptation on record.{" "}
+          <Link className="underline" to={`/narrators?name=${encodeURIComponent(dataset.narrator)}`}>
+            Record it on the Narrators page
+          </Link>{" "}
+          before training this voice.
+        </p>
+      )}
       <Field label="Name">
         {(a11y) => <Input {...a11y} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />}
       </Field>
@@ -119,7 +132,7 @@ function NewRun({ datasets, defaults }: { datasets: Dataset[]; defaults: Trainin
         </p>
       </details>
       <ErrorNote error={start.error} />
-      <Button type="submit" disabled={!name.trim() || start.isPending}>
+      <Button type="submit" disabled={!name.trim() || start.isPending || unconsented}>
         <Play /> Start training
       </Button>
     </form>

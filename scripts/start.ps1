@@ -1,5 +1,6 @@
 # Builds anything that changed, starts NarratorForge and opens it in the browser.
-param([switch]$NoBrowser)
+# -NoServe prepares everything but starts nothing; the desktop app uses it.
+param([switch]$NoBrowser, [switch]$NoServe)
 # npm and cargo write ordinary warnings and progress to stderr, which "Stop" would treat
 # as failure when output is redirected. Each step checks its exit code instead.
 $ErrorActionPreference = "Continue"
@@ -14,6 +15,7 @@ function Assert-Success($what) {
 try {
     $health = Invoke-RestMethod -Uri "$url/api/health" -TimeoutSec 2
     if ($health.status -eq "ok") {
+        if ($NoServe) { return }
         Write-Host "NarratorForge is already running. Opening it."
         Write-Host "To use a newer version, close its window first."
         if (-not $NoBrowser) { Start-Process $url }
@@ -63,6 +65,8 @@ try {
 } finally {
     Pop-Location
 }
+
+if ($NoServe) { return }
 
 Write-Host "Building NarratorForge (the first time takes a few minutes)..."
 Push-Location $root

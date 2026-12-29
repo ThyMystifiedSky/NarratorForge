@@ -1,17 +1,26 @@
 //! The application core plus its HTTP API. The CLI and any desktop shell embed this crate;
 //! nothing here depends on a UI framework.
 
+pub mod alignment;
 mod analysis;
 mod api;
 mod app;
+mod cast_revision;
 mod datasets;
 mod error;
 mod handlers;
 mod library;
 mod listening;
+mod narrator_says;
+pub mod narrators;
+pub mod nodes;
 mod production;
+mod quality;
+mod reference_search;
+pub mod review;
 mod security;
 mod training;
+pub mod word_check;
 
 use std::sync::Arc;
 

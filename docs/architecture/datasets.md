@@ -33,6 +33,11 @@ of 2,606 words, including a whole passage, and the name still varied.
      sides, in order), then exact matching between them. Unread front matter and spoken
      credits stay unmatched.
    - Split the book into sentences without changing a character, and time each one.
+   - Match equivalent whole numbers and ordinals while keeping the timestamps of every
+     spoken word in the number. For example, "Chapter Two" matches "Chapter 2".
+   - Match familiar abbreviated stat labels before a number, such as "Agi: 8" and
+     "Agility, eight". Unfamiliar abbreviations and differences in numbers can be reviewed
+     against the clip and corrected to the text actually spoken.
    - A first or last word that did not match is still taken into its sentence when what was
      heard in its place is within 2 s and similar in letters (invented names are often
      misspelled). It stays recorded as a difference and still counts against the match share.
@@ -40,7 +45,13 @@ of 2,606 words, including a whole passage, and the name still varied.
      "sand bar") are not differences, except at the very end of a sentence.
    - Join short sentences into samples of 3 to 15 s, never across audio chapters.
    - Move each cut into a measured pause (FFmpeg `silencedetect`, below -40 dB for 80 ms).
-3. **Review** in the Datasets page: listen, include or exclude, correct the text.
+3. **Review** in the Datasets page: listen, include or exclude, correct the text. The
+   **Alignment editor** shows a sample's waveform with two seconds either side and the
+   transcript's words under it, least confident samples first. It shows the transcript
+   inside the current cut alongside differences recorded when the dataset was built.
+   The cut can be dragged,
+   resized, nudged by 50 ms or snapped to the words it overlaps. Saving a cut recomputes
+   the heard text from the words wholly inside it and marks the dataset for export again.
 4. **Export** (`dataset_export`): the dataset's folder, with `audio/*.flac` (mono, source
    sample rate, no filtering or level changes), `train.jsonl`, `validation.jsonl`
    (`audio`, `text`, `duration`; paths relative to the folder) and `dataset.json` with the
@@ -141,6 +152,8 @@ several clips at once: 166 s against 875 s, byte-identical output.
 - No duplicate detection between samples, no speaker or character labels, no emotion labels.
 - Sample lengths are measured before cuts move, so a clip can be somewhat under 3 s.
 - A recognizer homophone ("rowed" heard as "rode") counts as a difference.
-- No incremental update of a dataset, no Parquet, no waveform editor for moving cuts.
+- No incremental update of a dataset, no Parquet.
+- Moving a cut by hand does not recompute the sample's confidence or recorded differences,
+  and cannot move a sample across a chapter boundary or split one sample in two.
 - The official trainer has used an export from one book and an export from 13 books (188 h).
 - Ebook alignment has been tried on 15 books by two narrators.

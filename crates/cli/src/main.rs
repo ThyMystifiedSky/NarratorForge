@@ -53,6 +53,16 @@ enum Command {
         #[arg(long)]
         open: bool,
     },
+    /// Lend this computer's GPU to a NarratorForge server elsewhere. Add the node in the
+    /// server's Settings first and set NARRATORFORGE_NODE_TOKEN to the token it shows.
+    Node {
+        /// The server's address, such as http://tower.local:7878.
+        #[arg(long, env = "NARRATORFORGE_HUB")]
+        hub: String,
+        /// How this computer introduces itself in the server's log.
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// Report GPU, tools, storage, model and worker status. Changes nothing.
     Doctor,
     /// Manage pinned models.
@@ -85,9 +95,12 @@ enum Command {
     /// Find who speaks each quote in an ebook, using the language model from Settings.
     Analyze {
         book: uuid::Uuid,
-        /// Read every chapter again; corrections are kept.
+        /// Read the selected chapters again; corrections are kept.
         #[arg(long)]
         restart: bool,
+        /// Chapter position, starting at zero. Repeat to select multiple chapters.
+        #[arg(long = "chapter")]
+        chapters: Vec<i64>,
         /// Choose the model first; saved to Settings.
         #[arg(long)]
         model: Option<String>,
@@ -234,6 +247,7 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Command::Serve { bind, open } => serve(AppConfig::load(overrides(bind))?, open).await,
+        Command::Node { hub, name } => node(AppConfig::load(overrides(None))?, hub, name).await,
         Command::Doctor => doctor(AppConfig::load(overrides(None))?).await,
         Command::Models(command) => models(AppConfig::load(overrides(None))?, command).await,
         Command::Import(command) => import(AppConfig::load(overrides(None))?, command).await,
@@ -300,6 +314,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Analyze {
             book,
             restart,
+            chapters,
             model,
         } => {
             let config = AppConfig::load(overrides(None))?;
@@ -309,7 +324,12 @@ async fn main() -> anyhow::Result<()> {
                     settings.llm_model = model;
                     app.db.save_runtime_settings(&settings).await?;
                 }
-                app.submit_analysis(book, restart).await
+                if chapters.is_empty() {
+                    app.submit_analysis(book, restart).await
+                } else {
+                    app.submit_analysis_for_chapters(book, restart, Some(chapters))
+                        .await
+                }
             })
             .await
         }
@@ -366,14 +386,39 @@ async fn serve(config: AppConfig, open: bool) -> anyhow::Result<()> {
         open_browser(&format!("http://127.0.0.1:{port}"));
     }
     nf_server::serve(app, listener, async {
-        if let Err(error) = tokio::signal::ctrl_c().await {
-            tracing::error!(%error, "cannot listen for Ctrl+C");
-            std::future::pending::<()>().await;
-        }
+        stop_requested().await;
         tracing::info!("shutting down");
     })
     .await?;
     Ok(())
+}
+
+/// Ctrl+C, or SIGTERM where there is one: `docker stop` sends it, and should stop the server
+/// as cleanly as Ctrl+C does.
+async fn stop_requested() {
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "cannot listen for SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => {
+            if let Err(error) = result {
+                tracing::error!(%error, "cannot listen for Ctrl+C");
+                std::future::pending::<()>().await;
+            }
+        }
+        () = terminate => {}
+    }
 }
 
 /// Follows a job to completion, printing changes. Ctrl+C cancels the job.
@@ -537,6 +582,51 @@ async fn library(config: AppConfig, command: LibraryCommand) -> anyhow::Result<(
 }
 
 /// Submits one job, follows it, and prints its result.
+async fn node(config: AppConfig, hub: String, name: Option<String>) -> anyhow::Result<()> {
+    // Environment only: command lines are visible to other processes.
+    let token = std::env::var("NARRATORFORGE_NODE_TOKEN").context(
+        "set NARRATORFORGE_NODE_TOKEN to the token the server showed when this node was added",
+    )?;
+    let name = name
+        .or_else(|| std::env::var("COMPUTERNAME").ok())
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .unwrap_or_else(|| "GPU node".into());
+    let options = nf_node::NodeOptions {
+        hub,
+        token,
+        name,
+        workers_dir: config.workers_dir.clone(),
+        models_dir: config.models_dir.clone(),
+        hf_hub_dir: nf_models::default_hf_hub_dir(),
+        work_dir: config.data_dir.join("node"),
+        command: None,
+        model_dir: None,
+        ignore_gpu: false,
+    };
+    let stop = tokio_util::sync::CancellationToken::new();
+    let stopping = stop.clone();
+    tokio::spawn(async move {
+        stop_requested().await;
+        stopping.cancel();
+    });
+    let (sender, mut status) = tokio::sync::watch::channel(nf_node::NodeStatus::Connecting);
+    tokio::spawn(async move {
+        while status.changed().await.is_ok() {
+            let now = status.borrow_and_update().clone();
+            match now {
+                nf_node::NodeStatus::Connected { name } => {
+                    eprintln!("Lending this GPU to the server as {name}. Ctrl+C stops.");
+                }
+                nf_node::NodeStatus::Retrying { error } => {
+                    eprintln!("Not connected ({error}); trying again.");
+                }
+                _ => {}
+            }
+        }
+    });
+    nf_node::run(options, stop, sender).await
+}
+
 async fn run_job<F, Fut>(config: AppConfig, submit: F) -> anyhow::Result<()>
 where
     F: FnOnce(Arc<App>) -> Fut,

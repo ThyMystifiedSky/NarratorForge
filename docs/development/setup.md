@@ -27,6 +27,12 @@ Install Visual Studio Build Tools with the C++ workload (for the MSVC linker), t
 
 ### Library folders
 
+In `apps/web`, run `npm run typecheck` to use the TypeScript 7 compiler. The build
+uses the same command. The compiler has the npm alias `typescript-compiler` so
+`typescript-eslint` can still load the TypeScript 6 API it requires. The ESLint 10
+peer override applies only to `eslint-plugin-jsx-a11y` 6.10.2. Remove it when
+the plugin declares ESLint 10 support.
+
 To import through the web UI, list your folders in `config.toml` in the data directory
 (`narratorforge doctor` shows it); see `configs/config.example.toml`. Restart afterwards.
 
@@ -56,7 +62,9 @@ It creates `workers\nanovllm\.venv`, compiles `flash-attn` from its source for y
 
 ## Linux (not yet verified)
 
-Needs a C toolchain, `pkg-config` and OpenSSL development headers.
+Needs a C toolchain, `pkg-config` and OpenSSL development headers. The desktop crate also
+needs WebKitGTK and friends (`libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev
+librsvg2-dev` on Debian and Ubuntu); `cargo build -p nf-cli` builds the server without them.
 
 ```sh
 ./scripts/setup.sh             # add --skip-gpu without an NVIDIA GPU

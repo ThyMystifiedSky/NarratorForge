@@ -77,6 +77,106 @@ pub fn find_quotes(text: &str) -> Vec<Quote> {
     out
 }
 
+fn named_tag(clause: &str) -> Option<&str> {
+    const VERBS: &[&str] = &[
+        "said",
+        "asked",
+        "answered",
+        "replied",
+        "whispered",
+        "muttered",
+        "shouted",
+        "added",
+        "continued",
+        "murmured",
+        "growled",
+        "called",
+        "snapped",
+        "hissed",
+        "exclaimed",
+        "sighed",
+        "roared",
+        "demanded",
+        "yelled",
+        "responded",
+    ];
+    let words: Vec<_> = clause.split_whitespace().collect();
+    let verb = words.iter().position(|word| VERBS.contains(word))?;
+    let is_name = |word: &str| {
+        word.starts_with(char::is_uppercase)
+            && word
+                .chars()
+                .all(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '’'))
+    };
+    let (parts, remaining) = if verb == 0 {
+        let count = words[1..].iter().take_while(|word| is_name(word)).count();
+        (&words[1..1 + count], &words[1 + count..])
+    } else {
+        (&words[..verb], &words[verb + 1..])
+    };
+    if !(1..=3).contains(&parts.len()) || !parts.iter().all(|word| is_name(word)) {
+        return None;
+    }
+    if let Some(word) = remaining.first()
+        && !(word.ends_with("ly")
+            || ["to", "with", "as", "at", "through", "in", "after", "from"].contains(word))
+    {
+        return None;
+    }
+    let name = clause.get(clause.find(parts[0])?..)?;
+    let mut end = 0;
+    for word in parts {
+        end += name[end..].find(word)? + word.len();
+    }
+    let name = &name[..end];
+    const NON_NAMES: &[&str] = &[
+        "he",
+        "she",
+        "it",
+        "they",
+        "i",
+        "we",
+        "you",
+        "the man",
+        "the woman",
+        "someone",
+        "nobody",
+        "everyone",
+        "somebody",
+        "anyone",
+        "everybody",
+        "voice",
+        "a voice",
+    ];
+    (!NON_NAMES
+        .iter()
+        .any(|pronoun| name.eq_ignore_ascii_case(pronoun)))
+    .then_some(name)
+}
+
+/// A directly named speaker in a dialogue tag beside a closed quote. A conflicting tag
+/// or a tag crossing a paragraph boundary leaves the speaker unknown.
+pub fn tagged_speaker<'a>(text: &'a str, quote: &Quote) -> Option<&'a str> {
+    let quoted = text.get(quote.span.clone())?;
+    if !quoted.ends_with(['"', '\u{201d}', '\u{2019}']) {
+        return None;
+    }
+    let tail = text.get(quote.span.end..)?.trim_start_matches([' ', '\t']);
+    let after = tail
+        .split(['.', ',', ';', ':', '!', '?', '\n'])
+        .next()
+        .and_then(named_tag);
+    let head = text.get(..quote.span.start)?.trim_end_matches([' ', '\t']);
+    let before = head
+        .strip_suffix([',', ':'])
+        .and_then(|text| text.rsplit(['.', '!', '?', '\n', '“', '”', '"']).next())
+        .and_then(named_tag);
+    match (before, after) {
+        (Some(a), Some(b)) if !a.eq_ignore_ascii_case(b) => None,
+        (a, b) => a.or(b),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,5 +227,21 @@ mod tests {
     fn text_without_speech_or_with_empty_marks_has_no_quotes() {
         assert!(found("It rained. The boys\u{2019} boots were wet.").is_empty());
         assert!(found("A mark \"\" alone.").is_empty());
+    }
+
+    #[test]
+    fn explicit_tags_keep_attribution_in_its_paragraph() {
+        let text = "“One,” Mara said. “Two?” asked Tom. “Three.”\n\nMara said, “Four.”";
+        let tagged: Vec<_> = find_quotes(text)
+            .iter()
+            .map(|q| tagged_speaker(text, q))
+            .collect();
+        assert_eq!(tagged, [Some("Mara"), Some("Tom"), None, Some("Mara")]);
+        let text = "“Wait,” Captain Reed whispered quietly. Mara said, “Go,” said Tom.";
+        let tagged: Vec<_> = find_quotes(text)
+            .iter()
+            .map(|q| tagged_speaker(text, q))
+            .collect();
+        assert_eq!(tagged, [Some("Captain Reed"), None]);
     }
 }
