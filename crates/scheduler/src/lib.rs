@@ -747,7 +747,13 @@ mod tests {
             .unwrap();
         wait_for(&h.db, first.id, JobStatus::Running).await;
         let pausing = h.scheduler.pause(first.id).await.unwrap();
-        assert_eq!(pausing.message.as_deref(), Some(PAUSING_MESSAGE));
+        // pause() reads the job after signalling the worker. The worker may
+        // already have finished its current step and persisted the pause.
+        match pausing.status {
+            JobStatus::Running => assert_eq!(pausing.message.as_deref(), Some(PAUSING_MESSAGE)),
+            JobStatus::Interrupted => assert_eq!(pausing.message.as_deref(), Some("Paused")),
+            other => panic!("unexpected job state after pause: {other:?}"),
+        }
 
         let paused = wait_for(&h.db, first.id, JobStatus::Interrupted).await;
         assert_eq!(paused.result, Some(paused_result()));
