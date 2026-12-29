@@ -10,7 +10,8 @@ chaptered audiobook. Run it in a browser, in a Windows desktop window, or on a s
 Unraid that can use your gaming PC's GPU.
 
 [Getting started](docs/user/getting-started.md) · [Unraid and Docker](docs/user/unraid.md) ·
-[Source setup](docs/development/setup.md) · [Report an issue](https://github.com/ThyMystifiedSky/NarratorForge/issues)
+[Source setup](docs/development/setup.md) · [Discord](https://discord.gg/BsUgBu65YG) ·
+[Report an issue](https://github.com/ThyMystifiedSky/NarratorForge/issues)
 
 ## What you can do
 
@@ -96,6 +97,12 @@ review. The export succeeded, and a full listening pass is still pending.
 
 See the [known limitations](docs/development/limitations.md) and [roadmap](docs/development/roadmap.md)
 for the remaining platform, remote GPU, and listening tests.
+
+## Community
+
+[Join Discord](https://discord.gg/BsUgBu65YG) to ask about setup, compare narration
+settings, or share your audiobook workflow. For bug reports and feature requests,
+use [GitHub Issues](https://github.com/ThyMystifiedSky/NarratorForge/issues/new/choose).
 
 ## Development
 
