@@ -220,11 +220,11 @@ impl App {
     /// Every word being checked in a production, with how it stands.
     pub async fn word_checks(&self, id: Uuid) -> Result<Vec<WordCheckSummary>, AppError> {
         let production = self.require_production(id).await?;
-        let settings = production_settings(&production)?;
+        let readings = production_settings(&production)?.readings(&self.db).await?;
         let segments = self.db.segments(id, None, 0, u32::MAX).await?;
         let mut summaries = Vec::new();
         for check in self.db.word_checks(id).await? {
-            let spoken = respell(&check.word, &settings.pronunciations);
+            let spoken = respell(&check.word, &readings);
             let detail = self
                 .word_detail(id, &check.word, check.accepted, &segments, &spoken)
                 .await?;
@@ -242,9 +242,9 @@ impl App {
     pub async fn word_check(&self, id: Uuid, word: &str) -> Result<WordCheckDetail, AppError> {
         let check = self.require_word_check(id, word).await?;
         let production = self.require_production(id).await?;
-        let settings = production_settings(&production)?;
+        let readings = production_settings(&production)?.readings(&self.db).await?;
         let segments = self.db.segments(id, None, 0, u32::MAX).await?;
-        let spoken = respell(&check.word, &settings.pronunciations);
+        let spoken = respell(&check.word, &readings);
         self.word_detail(id, &check.word, check.accepted, &segments, &spoken)
             .await
     }
@@ -273,12 +273,12 @@ impl App {
                 ));
             }
             self.speech_provider(production.settings["provider"].as_str())?;
-            let settings = production_settings(&production)?;
+            let readings = production_settings(&production)?.readings(&self.db).await?;
             let segments = self.db.segments(id, None, 0, u32::MAX).await?;
             if !segments.iter().any(|s| mentions(&s.text, &word)) {
                 return Err(AppError::Invalid(format!("no passage says \"{word}\"")));
             }
-            let spoken = respell(&word, &settings.pronunciations);
+            let spoken = respell(&word, &readings);
             self.db
                 .save_word_check(id, &word, &first_accepted(&word, &spoken), false)
                 .await?;
@@ -382,6 +382,7 @@ mod tests {
             error: None,
             takes_asked: takes,
             review_note: None,
+            quality_issue: None,
             original_text: None,
         }
     }

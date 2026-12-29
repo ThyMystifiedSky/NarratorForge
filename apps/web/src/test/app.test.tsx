@@ -726,6 +726,7 @@ describe("characters", () => {
   };
   const mock = () =>
     mockApi((url, init) => {
+      if (url === "/api/series/s1/acronyms") return Response.json(JSON.parse(String(init?.body)));
       if (init?.method && init.method !== "GET") return Response.json({});
       return url in data ? Response.json(data[url]) : undefined;
     });
@@ -751,6 +752,19 @@ describe("characters", () => {
     renderAt("/characters");
     fireEvent.change(await screen.findByLabelText("Merge Pell into"), { target: { value: "c1" } });
     await waitFor(() => expect(sent(fetchMock.mock.calls, "/api/characters/c2/merge")).toEqual({ into: "c1" }));
+  });
+
+  it("saves a spoken acronym on the selected series", async () => {
+    const fetchMock = mock();
+    renderAt("/series");
+    fireEvent.click(await screen.findByText(/Acronyms \(0\)/));
+    fireEvent.click(screen.getByText("Add acronym"));
+    fireEvent.change(screen.getByLabelText("Acronym"), { target: { value: "PP" } });
+    fireEvent.change(screen.getByLabelText("Read aloud as"), { target: { value: "Path Points" } });
+    fireEvent.click(screen.getByText("Save acronyms"));
+    await waitFor(() => expect(sent(fetchMock.mock.calls, "/api/series/s1/acronyms")).toEqual({
+      acronyms: [{ written: "PP", spoken: "Path Points" }],
+    }));
   });
 
   it("puts a book in a series", async () => {

@@ -22,6 +22,7 @@ pub(crate) struct CastRevision {
     source: Uuid,
     folder: PathBuf,
     settings: ProductionSettings,
+    readings: Vec<nf_core::narration::Pronunciation>,
     segments: Vec<Segment>,
 }
 
@@ -74,7 +75,10 @@ impl App {
             verify: None,
             character_voices: Some(true),
         };
+        let mut linked = settings.clone();
+        linked.book_id = Some(book);
         let revision = CastRevision {
+            readings: linked.readings(&self.db).await?,
             source,
             folder: self.production_folder(source),
             settings,
@@ -150,7 +154,7 @@ impl CastRevision {
             }
             if stat_label(&segment.text).is_some()
                 || nf_core::narration::contains_link(&segment.text)
-                || crate::review::outdated_reading(original, &self.settings.pronunciations)
+                || crate::review::outdated_reading(original, &self.readings)
             {
                 continue;
             }
@@ -173,6 +177,7 @@ impl CastRevision {
             segment.error.clone_from(&original.error);
             segment.takes_asked = original.takes_asked;
             segment.review_note.clone_from(&original.review_note);
+            segment.quality_issue.clone_from(&original.quality_issue);
         }
         if kept_edits
             != self

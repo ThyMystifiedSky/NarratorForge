@@ -53,7 +53,7 @@ Base path `/api`. JSON in and out. Errors: `{"error": {"code", "message"}}`.
 | `GET /productions/{id}/segments?status=&offset=&limit=` | Passages |
 | `PATCH /productions/{id}/segments/{segment}` `{text?}`, `GET .../audio` | Redo a passage, generate it straight away and export the book again afterwards; its audio. The book's wording is kept in `original_text` while the text differs. |
 | `POST /productions/{id}/segments/{segment}/keep` | Accept a flagged passage as it sounds (`review_note: "kept"`) |
-| `GET /productions/{id}/review` | Flagged passages worst first, spoken text marked against what was heard (`parts`), the number of older passes eligible for regeneration (`outdated_readings`), the book's names with an example passage, and the respellings |
+| `GET /productions/{id}/review` | Flagged passages worst first, spoken text marked against what was heard (`parts`), optional per-passage `quality_issue` with a message and nullable earlier `sample_id`, the number of older passes eligible for regeneration (`outdated_readings`), the book's names with an example passage, and the respellings |
 | `POST /productions/{id}/fix` | Recheck flagged passages with the book's names, retry failures, then export again (202). Optional `?include_outdated=true` also regenerates older passes whose transcripts conflict with the current reading rules. |
 | `PUT /productions/{id}/pronunciations` `{pronunciations: [{written, spoken}]}` | Replace the book's respellings and regenerate every passage whose wording they change; returns `{redone}` |
 | `GET /productions/{id}/word-checks`, `POST` `{word, retake_rounds?}` | Words being checked by ear, with passages, unheard and wrong counts; start listening for a word in every passage that says it, with `retake_rounds` (0-30) of new takes for those that sound wrong (202, a render job; exported again afterwards when rounds > 0) |
@@ -121,6 +121,7 @@ a profile with consent in force.
 |---|---|
 | `GET /llm` | The configured language model server, whether it answers, and its models |
 | `GET, POST /series`, `DELETE /series/{id}` | Series |
+| `PUT /series/{id}/acronyms` | Replace the series readings with `{"acronyms":[{"written":"PP","spoken":"Path Points"}]}`. An empty list clears them. `GET /series` includes the saved rules. |
 | `PUT /library/books/{id}/series` | `{series_id, number}` |
 | `GET, POST /series/{id}/characters` | The cast |
 | `PATCH, DELETE /characters/{id}` | `{name, aliases, description, voice_description}` |

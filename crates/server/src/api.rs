@@ -195,6 +195,7 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/series", get(list_series).post(create_series))
         .route("/series/{id}", delete(delete_series))
+        .route("/series/{id}/acronyms", put(set_series_acronyms))
         .route(
             "/series/{id}/characters",
             get(list_characters).post(add_character),
@@ -1443,6 +1444,24 @@ async fn create_series(
         StatusCode::CREATED,
         Json(app.create_series(&request.name).await?),
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SeriesAcronyms {
+    acronyms: Vec<nf_core::narration::Pronunciation>,
+}
+
+async fn set_series_acronyms(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(input): Body<SeriesAcronyms>,
+) -> ApiResult<Value> {
+    let rules = app
+        .set_series_acronyms(id, input.acronyms)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(json!({"acronyms":rules})))
 }
 
 async fn delete_series(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
