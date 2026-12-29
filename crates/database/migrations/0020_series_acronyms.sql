@@ -1,0 +1,1 @@
+ALTER TABLE series ADD COLUMN acronyms TEXT NOT NULL DEFAULT '[]';

@@ -6,6 +6,7 @@ import { FolderPicker } from "@/components/library/folder-picker";
 import { Button } from "@/components/ui/button";
 import { Badge, Empty, ErrorNote, Loading } from "@/components/ui/layout";
 import { api, type BrowseEntry } from "@/lib/api";
+import { canPickNatively, pickFolder } from "@/lib/desktop";
 import { formatBytes } from "@/lib/utils";
 
 const icons = { directory: Folder, audio: FileAudio, book: BookOpen };
@@ -34,6 +35,14 @@ export function Importer() {
     },
     onSuccess: () => setChosen([]),
     onSettled: () => client.invalidateQueries({ queryKey: ["jobs"] }),
+  });
+  // In the desktop app the system's own folder dialog replaces the folder walker.
+  const addNative = useMutation({
+    mutationFn: async () => {
+      const folder = await pickFolder();
+      if (folder) await api.addRoot(folder);
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: ["library"] }),
   });
   const remove = useMutation({
     mutationFn: api.removeRoot,
@@ -95,9 +104,17 @@ export function Importer() {
             (picking ? (
               <FolderPicker onDone={() => setPicking(false)} />
             ) : (
-              <Button variant="outline" size="sm" onClick={() => setPicking(true)}>
-                <FolderPlus /> Add folder
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={addNative.isPending}
+                  onClick={() => (canPickNatively() ? addNative.mutate() : setPicking(true))}
+                >
+                  <FolderPlus /> Add folder
+                </Button>
+                <ErrorNote error={addNative.error} />
+              </div>
             ))}
         </>
       ) : (

@@ -5,12 +5,13 @@ import { NavLink, Route, Routes, useLocation } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
-import { Badge, Card, ErrorNote, PageHeader } from "@/components/ui/layout";
+import { Card, ErrorNote, PageHeader } from "@/components/ui/layout";
 import { api, ApiError } from "@/lib/api";
 import { useLiveEvents } from "@/lib/live";
 import { applyTheme, useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import { navigation, type NavItem } from "@/navigation";
+import { navigation } from "@/navigation";
+import AlignmentPage from "@/pages/alignment";
 import CharactersPage from "@/pages/characters";
 import DashboardPage from "@/pages/dashboard";
 import DatasetsPage from "@/pages/datasets";
@@ -18,7 +19,9 @@ import HardwarePage from "@/pages/hardware";
 import JobsPage from "@/pages/jobs";
 import LibraryPage from "@/pages/library";
 import ModelsPage from "@/pages/models";
+import NarratorsPage from "@/pages/narrators";
 import ProductionPage from "@/pages/production";
+import QualityPage from "@/pages/quality";
 import SeriesPage from "@/pages/series";
 import SettingsPage from "@/pages/settings";
 import SpeechPage from "@/pages/speech";
@@ -28,10 +31,13 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/": DashboardPage,
   "/library": LibraryPage,
   "/series": SeriesPage,
+  "/narrators": NarratorsPage,
   "/characters": CharactersPage,
   "/datasets": DatasetsPage,
   "/training": TrainingPage,
   "/production": ProductionPage,
+  "/quality": QualityPage,
+  "/alignment": AlignmentPage,
   "/models": ModelsPage,
   "/speech": SpeechPage,
   "/jobs": JobsPage,
@@ -39,30 +45,15 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/settings": SettingsPage,
 };
 
-function Planned({ item }: { item: NavItem }) {
-  return (
-    <>
-      <PageHeader
-        title={item.label}
-        description={item.planned?.summary ?? ""}
-        actions={<Badge tone="warning">Not built yet</Badge>}
-      />
-      <Card>
-        <p className="text-sm text-muted-foreground">
-          This is planned for phase {item.planned?.phase} of the roadmap. There is nothing to use
-          here yet.
-        </p>
-      </Card>
-    </>
-  );
-}
-
 function Sidebar({ onNavigate }: { onNavigate: () => void }) {
   return (
     <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 pb-4">
       <ul className="space-y-0.5">
-        {navigation.map((item) => (
+        {navigation.map((item, index) => (
           <li key={item.path}>
+            {item.section && item.section !== navigation[index - 1]?.section && (
+              <p className="px-3 pt-4 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{item.section}</p>
+            )}
             <NavLink
               to={item.path}
               end={item.path === "/"}
@@ -71,13 +62,11 @@ function Sidebar({ onNavigate }: { onNavigate: () => void }) {
                 cn(
                   "flex items-center gap-3 rounded-lg px-3 py-2 text-sm",
                   isActive ? "bg-primary/15 font-medium text-primary" : "hover:bg-muted",
-                  item.planned && !isActive && "text-muted-foreground",
                 )
               }
             >
               <item.icon className="size-4 shrink-0" aria-hidden />
               <span className="flex-1">{item.label}</span>
-              {item.planned && <span className="text-[10px] uppercase">soon</span>}
             </NavLink>
           </li>
         ))}
@@ -167,10 +156,9 @@ function Shell() {
       </div>
       <main id="content" className="mx-auto max-w-7xl px-4 pt-2 pb-10 lg:px-8">
         <Routes>
-          {navigation.map((item) => {
-            const Page = pages[item.path];
-            return <Route key={item.path} path={item.path} element={Page ? <Page /> : <Planned item={item} />} />;
-          })}
+          {Object.entries(pages).map(([path, Page]) => (
+            <Route key={path} path={path} element={<Page />} />
+          ))}
           <Route path="*" element={<PageHeader title="Page not found" description="Check the address." />} />
         </Routes>
       </main>

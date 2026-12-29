@@ -11,6 +11,7 @@ uv run --locked pytest -q
 uv run --locked ruff check . ../voxcpm ../nanovllm ../transcription ../../benchmarks ../../crates ../../scripts
 uv run --locked ruff format --check . ../voxcpm ../nanovllm ../transcription ../../benchmarks ../../crates ../../scripts
 uv run --locked mypy nf_worker
+uv run --locked python ../../scripts/check_unraid.py
 if [ -d "$root/workers/voxcpm/.venv" ]; then
     (cd "$root/workers/voxcpm" && uv run --locked pytest -q)
 fi

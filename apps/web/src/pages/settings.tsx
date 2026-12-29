@@ -22,11 +22,12 @@ const schema = z.object({
   llm_url: z.string().trim().regex(/^https?:\/\//, "Start with http:// or https://."),
   llm_model: z.string().trim(),
   llm_allow_remote: z.boolean(),
+  gpu_target: z.string().trim().min(1),
 });
 
 type NumberSetting = Exclude<
   keyof RuntimeSettings,
-  "verify_speech" | "llm_url" | "llm_model" | "llm_allow_remote"
+  "verify_speech" | "llm_url" | "llm_model" | "llm_allow_remote" | "gpu_target"
 >;
 
 const fields: { name: NumberSetting; label: string; hint: string; step: string }[] = [
@@ -101,6 +102,36 @@ function LanguageModelFields({ form }: { form: UseFormReturn<RuntimeSettings> })
   );
 }
 
+function GpuTargetField({ form }: { form: UseFormReturn<RuntimeSettings> }) {
+  const nodes = useQuery({ queryKey: ["nodes"], queryFn: api.nodes });
+  const current = form.watch("gpu_target");
+  const names = nodes.data?.nodes.map((n) => n.name) ?? [];
+  const special = ["auto", "local"];
+  const listed = special.includes(current) || names.includes(current) ? names : [...names, current];
+  return (
+    <Field
+      label="Where GPU work runs"
+      hint={
+        nodes.data?.using
+          ? `Speech, transcription and training run on ${nodes.data.using}. GPU nodes are on the Hardware page.`
+          : "On this computer now. Add GPU nodes on the Hardware page."
+      }
+    >
+      {(a11y) => (
+        <Select {...a11y} {...form.register("gpu_target")}>
+          <option value="auto">A connected GPU node, otherwise this computer</option>
+          <option value="local">Always this computer</option>
+          {listed.map((name) => (
+            <option key={name} value={name}>
+              Only {name}
+            </option>
+          ))}
+        </Select>
+      )}
+    </Field>
+  );
+}
+
 function SettingsForm({ settings }: { settings: RuntimeSettings }) {
   const client = useQueryClient();
   const form = useForm<RuntimeSettings>({ resolver: zodResolver(schema), defaultValues: settings });
@@ -109,6 +140,8 @@ function SettingsForm({ settings }: { settings: RuntimeSettings }) {
     onSuccess: (saved) => {
       client.setQueryData(["settings"], saved);
       void client.invalidateQueries({ queryKey: ["llm"] });
+      void client.invalidateQueries({ queryKey: ["nodes"] });
+      void client.invalidateQueries({ queryKey: ["providers"] });
       form.reset(saved);
     },
   });
@@ -124,6 +157,7 @@ function SettingsForm({ settings }: { settings: RuntimeSettings }) {
           </span>
         </span>
       </label>
+      <GpuTargetField form={form} />
       {fields.map((field) => (
         <Field
           key={field.name}

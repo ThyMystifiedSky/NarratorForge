@@ -78,6 +78,11 @@ class Engine:
             "word_timestamps": True,
             "vad_filter": long_recording,
         }
+        # Names the text uses, so that an invented name is spelled the book's way rather
+        # than heard as ordinary words ("Stormwarden", not "storm warden").
+        hotwords = params.get("hotwords")
+        if isinstance(hotwords, str) and hotwords.strip():
+            options["hotwords"] = hotwords.strip()
         if long_recording:
             from faster_whisper import BatchedInferencePipeline
 

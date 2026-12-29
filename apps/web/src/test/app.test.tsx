@@ -69,6 +69,7 @@ const responses: Record<string, unknown> = {
     },
   },
   "/api/models": { models: [model] },
+  "/api/nodes": { nodes: [], using: null, version: "0.1.0" },
   "/api/jobs?limit=100": { jobs: [] },
   "/api/library/roots": { roots: ["D:\\Audio"], removable: [], can_edit: true, config_file: "config.toml" },
   "/api/library/recordings": { recordings: [] },
@@ -121,18 +122,39 @@ async function violations(container: Element) {
 }
 
 describe("application", () => {
-  it("shows real data and labels unbuilt features", async () => {
+  it("shows real data", async () => {
     mockApi();
     const { container } = renderAt("/");
     expect(await screen.findByText("Not installed")).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Quality review\s*soon/ })).toBeTruthy();
     expect(await violations(container)).toEqual([]);
   });
 
-  it("marks a planned page as not built", async () => {
+  it("says what to do next and where each audiobook stands", async () => {
+    const production = {
+      production: { id: "p-1", title: "The Long Road", narrator: "N", settings: { provider: "x", voice: null }, created_at: 0 },
+      voices: [],
+      voice_preview_text: "",
+      counts: { total: 10, pending: 0, needs_review: 3, failed: 0, duration_secs: 60, pending_chars: 0 },
+      render_job: null,
+      export_job: null,
+      files: [],
+      folder: "",
+    };
+    mockApi((url) => (url === "/api/productions" ? Response.json({ productions: [production] }) : undefined));
+    const { container } = renderAt("/");
+    expect(await screen.findByText("Getting started")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Download the speech model" }).getAttribute("href")).toBe("/models");
+    const open = await screen.findByRole("link", { name: "Open The Long Road: 3 passages to review" });
+    expect(open.getAttribute("href")).toBe("/quality?production=p-1");
+    expect(screen.getByText("Make an audiobook", { selector: "p" })).toBeTruthy();
+    expect(await violations(container)).toEqual([]);
+  });
+
+  it("has a page for every navigation entry", async () => {
     mockApi();
-    renderAt("/quality");
-    expect(await screen.findByText("Not built yet")).toBeTruthy();
+    renderAt("/narrators");
+    expect(await screen.findByRole("heading", { level: 1, name: "Narrators" })).toBeTruthy();
+    expect(screen.queryByText(/soon/i)).toBeNull();
   });
 
   it("validates and submits a generation request", async () => {
@@ -314,7 +336,7 @@ describe("datasets", () => {
       return undefined;
     });
     const { container } = renderAt("/datasets");
-    expect(await screen.findByText("text and audio differ")).toBeTruthy();
+    expect(await screen.findByText("low text match")).toBeTruthy();
     expect(screen.getByText(/book “old”, heard “ancient”/)).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox", { name: "Include" }));
     await waitFor(() => {
@@ -342,7 +364,12 @@ describe("production", () => {
       return init?.method === "POST" ? Response.json({ id: "p1" }, { status: 201 }) : undefined;
     });
     const { container } = renderAt("/production");
-    fireEvent.click(await screen.findByRole("checkbox", { name: /Copyright/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Clear selection" }));
+    expect((screen.getByRole("button", { name: "Generate audiobook" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Select all sections" }));
+    expect((screen.getByRole("checkbox", { name: /Copyright/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /One/ }));
     expect(screen.getByText(/exports a chaptered M4B/)).toBeTruthy();
     expect(await violations(container)).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Generate audiobook" }));
@@ -498,6 +525,25 @@ describe("training", () => {
     validation_secs: 0,
   };
 
+  it("will not start training a voice without its narrator's consent", async () => {
+    mockApi((url) => {
+      if (url === "/api/datasets") return Response.json({ datasets: [dataset] });
+      if (url === "/api/narrators") {
+        return Response.json({
+          narrators: [
+            { name: "a. reader", profile: null, consent: null, recordings: 1, recorded_secs: 1, datasets: 1, voices: 0, productions: 0 },
+          ],
+        });
+      }
+      return undefined;
+    });
+    renderAt("/training");
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "First" } });
+    const link = await screen.findByRole("link", { name: /Record it on the Narrators page/ });
+    expect(link.getAttribute("href")).toBe("/narrators?name=A.%20Reader");
+    expect((screen.getByRole("button", { name: "Start training" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("asks before taking the GPU, then starts with the shown settings", async () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
@@ -619,6 +665,7 @@ describe("word check", () => {
       llm_url: "http://127.0.0.1:11434/v1",
       llm_model: "qwen",
       llm_allow_remote: false,
+      gpu_target: "auto",
     };
     const fetchMock = mockApi((url) =>
       url === "/api/settings" ? Response.json(settings) : undefined,
@@ -679,6 +726,7 @@ describe("characters", () => {
   };
   const mock = () =>
     mockApi((url, init) => {
+      if (url === "/api/series/s1/acronyms") return Response.json(JSON.parse(String(init?.body)));
       if (init?.method && init.method !== "GET") return Response.json({});
       return url in data ? Response.json(data[url]) : undefined;
     });
@@ -704,6 +752,19 @@ describe("characters", () => {
     renderAt("/characters");
     fireEvent.change(await screen.findByLabelText("Merge Pell into"), { target: { value: "c1" } });
     await waitFor(() => expect(sent(fetchMock.mock.calls, "/api/characters/c2/merge")).toEqual({ into: "c1" }));
+  });
+
+  it("saves a spoken acronym on the selected series", async () => {
+    const fetchMock = mock();
+    renderAt("/series");
+    fireEvent.click(await screen.findByText(/Acronyms \(0\)/));
+    fireEvent.click(screen.getByText("Add acronym"));
+    fireEvent.change(screen.getByLabelText("Acronym"), { target: { value: "PP" } });
+    fireEvent.change(screen.getByLabelText("Read aloud as"), { target: { value: "Path Points" } });
+    fireEvent.click(screen.getByText("Save acronyms"));
+    await waitFor(() => expect(sent(fetchMock.mock.calls, "/api/series/s1/acronyms")).toEqual({
+      acronyms: [{ written: "PP", spoken: "Path Points" }],
+    }));
   });
 
   it("puts a book in a series", async () => {

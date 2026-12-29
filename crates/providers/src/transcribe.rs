@@ -2,10 +2,11 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use nf_workers::Update;
+use nf_workers::{Launcher, Placement, Update, WorkerSpec, roles::TRANSCRIPTION};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -31,11 +32,13 @@ pub struct Transcription {
 }
 
 /// English only for now.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct TranscribeOptions {
     /// Drop long silences before recognition. Off when checking generated speech, where
     /// everything that was said must be seen.
     pub skip_silence: bool,
+    /// Names the speech should contain, as hint words for the recognizer.
+    pub hotwords: Option<String>,
 }
 
 #[async_trait]
@@ -68,6 +71,7 @@ pub struct WhisperWorker {
     project_dir: PathBuf,
     command: Option<(PathBuf, Vec<OsString>)>,
     slot: WorkerSlot,
+    launcher: Arc<dyn Launcher>,
 }
 
 impl WhisperWorker {
@@ -76,6 +80,7 @@ impl WhisperWorker {
             project_dir: workers_dir.join("transcription"),
             command: None,
             slot: WorkerSlot::new(),
+            launcher: nf_workers::local(),
         }
     }
 
@@ -84,11 +89,25 @@ impl WhisperWorker {
         self.command = Some((program, args));
         self
     }
-}
 
-#[async_trait]
-impl Transcriber for WhisperWorker {
-    fn availability(&self) -> Result<(), String> {
+    /// Decides where the worker starts: here, or on a GPU node.
+    pub fn with_launcher(mut self, launcher: Arc<dyn Launcher>) -> Self {
+        self.launcher = launcher;
+        self
+    }
+
+    /// How the worker starts on this computer.
+    pub fn spec(&self) -> WorkerSpec {
+        python_worker(
+            TRANSCRIPTION,
+            &self.project_dir,
+            "nf_transcription",
+            self.command.as_ref(),
+        )
+    }
+
+    /// Whether it can run on this computer; `Err` explains what is missing.
+    pub fn local_availability(&self) -> Result<(), String> {
         if self.command.is_some() || venv_python(&self.project_dir).is_file() {
             Ok(())
         } else {
@@ -96,6 +115,16 @@ impl Transcriber for WhisperWorker {
                 "The transcription environment is not installed. Run `uv sync` in {}",
                 self.project_dir.display()
             ))
+        }
+    }
+}
+
+#[async_trait]
+impl Transcriber for WhisperWorker {
+    fn availability(&self) -> Result<(), String> {
+        match self.launcher.placement(TRANSCRIPTION) {
+            Placement::Here => self.local_availability(),
+            Placement::Node { name, ready } => ready.map_err(|why| format!("On {name}: {why}")),
         }
     }
 
@@ -118,12 +147,7 @@ impl Transcriber for WhisperWorker {
         on_update: &mut (dyn FnMut(Update) + Send),
     ) -> Result<Transcription, ProviderError> {
         self.availability().map_err(ProviderError::Unavailable)?;
-        let spec = python_worker(
-            "transcription",
-            &self.project_dir,
-            "nf_transcription",
-            self.command.as_ref(),
-        );
+        let spec = self.spec();
         let call = Call {
             load_params: json!({ "model_dir": model_dir }),
             method: "transcribe",
@@ -131,6 +155,7 @@ impl Transcriber for WhisperWorker {
                 "audio_path": audio,
                 "language": "en",
                 "skip_silence": options.skip_silence,
+                "hotwords": options.hotwords,
             }),
             job_id,
             cancel,
@@ -139,7 +164,7 @@ impl Transcriber for WhisperWorker {
         // The load report is informational only.
         Ok(self
             .slot
-            .call::<Value, Transcription>(&spec, call)
+            .call::<Value, Transcription>(&spec, &*self.launcher, call)
             .await?
             .response)
     }

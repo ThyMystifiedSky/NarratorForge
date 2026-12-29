@@ -6,6 +6,7 @@ import { Link } from "react-router";
 import { JobList } from "@/components/job-list";
 import { BulkActions } from "@/components/library/bulk-actions";
 import { Importer } from "@/components/library/importer";
+import { Paged } from "@/components/library/paged";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import { Badge, Card, Empty, ErrorNote, Loading, PageHeader } from "@/components/ui/layout";
@@ -47,6 +48,44 @@ function NarratorForm({ recording }: { recording: Recording }) {
       </Button>
       <ErrorNote error={save.error} />
     </form>
+  );
+}
+
+/**
+ * Choosing a recording's ebook. Every ebook in every row is hundreds of thousands of elements,
+ * enough to hang a browser, so the choices exist only while this list is in use.
+ */
+function EbookSelect({
+  recording,
+  books,
+  onChange,
+}: {
+  recording: Recording;
+  books: LibraryBook[];
+  onChange: (bookId: string | null) => void;
+}) {
+  const [active, setActive] = useState(false);
+  // The linked ebook is always there, so the closed list shows its title.
+  const choices = active ? books : books.filter((book) => book.id === recording.book_id);
+
+  return (
+    <Select
+      className="w-48"
+      aria-label={`Ebook for ${recording.title}`}
+      value={recording.book_id ?? ""}
+      // Both happen before the browser opens the list.
+      onFocus={() => setActive(true)}
+      onPointerDown={() => setActive(true)}
+      onBlur={() => setActive(false)}
+      onChange={(e) => onChange(e.target.value || null)}
+    >
+      <option value="">No ebook linked</option>
+      {choices.map((book) => (
+        <option key={book.id} value={book.id}>
+          {book.title}
+        </option>
+      ))}
+    </Select>
   );
 }
 
@@ -104,19 +143,7 @@ function RecordingRow({
             {!recording.narrator && " · narrator not set"}
           </p>
         </div>
-        <Select
-          className="w-48"
-          aria-label={`Ebook for ${recording.title}`}
-          value={recording.book_id ?? ""}
-          onChange={(e) => link.mutate(e.target.value || null)}
-        >
-          <option value="">No ebook linked</option>
-          {books.map((book) => (
-            <option key={book.id} value={book.id}>
-              {book.title}
-            </option>
-          ))}
-        </Select>
+        <EbookSelect recording={recording} books={books} onChange={(bookId) => link.mutate(bookId)} />
         <Button
           variant="ghost"
           size="icon"
@@ -223,47 +250,59 @@ export default function LibraryPage() {
               jobs={jobs.data ?? []}
               datasets={datasets.data ?? []}
             />
-            <ul className="divide-y divide-border">
-              {recordings.data?.map((recording) => (
-                <RecordingRow
-                  key={recording.id}
-                  recording={recording}
-                  books={books.data ?? []}
-                  jobs={jobs.data ?? []}
-                  datasets={datasets.data ?? []}
-                />
-              ))}
-            </ul>
+            <Paged
+              items={recordings.data ?? []}
+              noun="audiobooks"
+              text={(r) => [r.title, r.author, r.narrator].filter(Boolean).join(" ")}
+            >
+              {(page) => (
+                <ul className="divide-y divide-border">
+                  {page.map((recording) => (
+                    <RecordingRow
+                      key={recording.id}
+                      recording={recording}
+                      books={books.data ?? []}
+                      jobs={jobs.data ?? []}
+                      datasets={datasets.data ?? []}
+                    />
+                  ))}
+                </ul>
+              )}
+            </Paged>
           </Card>
           <Card title="Ebooks">
             <ErrorNote error={books.error ?? removeBook.error} />
             {books.data?.length === 0 && <Empty>No ebooks yet.</Empty>}
-            <ul className="divide-y divide-border">
-              {books.data?.map((book) => (
-                <li key={book.id} className="flex items-center gap-3 py-2">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{book.title}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {book.authors.join(", ")}
-                      {book.authors.length > 0 && " · "}
-                      {book.chapter_count} sections · {book.words.toLocaleString()} words
-                    </p>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Remove ${book.title} from the library`}
-                    onClick={() => {
-                      if (window.confirm(`Remove "${book.title}" from the library? Your original file stays.`)) {
-                        removeBook.mutate(book.id);
-                      }
-                    }}
-                  >
-                    <Trash2 />
-                  </Button>
-                </li>
-              ))}
-            </ul>
+            <Paged items={books.data ?? []} noun="ebooks" text={(b) => [b.title, ...b.authors].join(" ")}>
+              {(page) => (
+                <ul className="divide-y divide-border">
+                  {page.map((book) => (
+                    <li key={book.id} className="flex items-center gap-3 py-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium">{book.title}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {book.authors.join(", ")}
+                          {book.authors.length > 0 && " · "}
+                          {book.chapter_count} sections · {book.words.toLocaleString()} words
+                        </p>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Remove ${book.title} from the library`}
+                        onClick={() => {
+                          if (window.confirm(`Remove "${book.title}" from the library? Your original file stays.`)) {
+                            removeBook.mutate(book.id);
+                          }
+                        }}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Paged>
           </Card>
         </div>
       </div>

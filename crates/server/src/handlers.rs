@@ -40,6 +40,9 @@ pub struct SynthesisParams {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerificationPlan {
     pub max_regenerations: u32,
+    /// Names the text uses, given to the recognizer so it spells them the book's way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
 }
 
 pub(crate) fn model_error(error: ModelError) -> JobError {
@@ -168,6 +171,7 @@ impl SpeechSynthesis {
             )));
         }
         Ok(Candidate {
+            issue: None,
             partial: partial.to_path_buf(),
             seed: request.seed,
             outcome,
@@ -184,6 +188,7 @@ impl SpeechSynthesis {
         context: &JobContext,
         model_dir: &Path,
         audio: &Path,
+        names: &[String],
     ) -> Result<Transcription, ProviderError> {
         let progress = context.progress_channel();
         let mut on_update = |update: Update| {
@@ -198,7 +203,10 @@ impl SpeechSynthesis {
             .transcribe(
                 audio,
                 model_dir,
-                TranscribeOptions::default(),
+                TranscribeOptions {
+                    hotwords: (!names.is_empty()).then(|| names.join(" ")),
+                    ..TranscribeOptions::default()
+                },
                 context.job.id,
                 &context.cancel,
                 &mut on_update,
@@ -217,6 +225,7 @@ impl SpeechSynthesis {
         model_dir: &Path,
         target: &Path,
         partials: &mut Vec<PathBuf>,
+        checks: Option<&crate::quality::ClipChecks>,
     ) -> Result<(Candidate, Verification), JobError> {
         let provider = self
             .provider(&params.provider)
@@ -238,7 +247,7 @@ impl SpeechSynthesis {
             let report = throttled(&sender, "verifying");
             let found = self
                 .models
-                .ensure_verified(self.transcription_model, &context.cancel, report)
+                .worker_dir(self.transcription_model, &context.cancel, report)
                 .await;
             sender.finish().await;
             match found {
@@ -262,7 +271,7 @@ impl SpeechSynthesis {
             request.seed = request.seed.wrapping_add(attempt);
             let partial = target.with_extension(format!("take{attempt}.wav.partial"));
             partials.push(partial.clone());
-            let candidate = match self
+            let mut candidate = match self
                 .generate(context, provider, &request, model_dir, &partial)
                 .await
             {
@@ -274,11 +283,17 @@ impl SpeechSynthesis {
             let Some(checker_dir) = &checker else {
                 return Ok((candidate, Verification::not_checked(unchecked)));
             };
+            let names = params.verification.as_ref().map_or(&[][..], |p| &p.names);
             let heard = match self
-                .transcribe(context, checker_dir, &candidate.partial)
+                .transcribe(context, checker_dir, &candidate.partial, names)
                 .await
             {
-                Ok(transcription) => transcription.text,
+                Ok(transcription) => {
+                    candidate.issue = checks.and_then(|c| {
+                        c.check_audio(&params.request.text, &transcription, &candidate.partial)
+                    });
+                    transcription.text
+                }
                 Err(error) if error.is_cancelled() => return Err(JobError::Cancelled),
                 Err(error) if best.is_none() => {
                     let reason = format!("transcription failed: {error}");
@@ -286,10 +301,22 @@ impl SpeechSynthesis {
                 }
                 Err(_) => break,
             };
-            let comparison = compare(&params.request.text, &heard);
-            let closer = takes
-                .get(kept)
-                .is_none_or(|current| comparison.errors() < current.comparison.errors());
+            let mut comparison = compare(&params.request.text, &heard);
+            comparison.passed &= candidate.issue.is_none();
+            let closer = takes.get(kept).is_none_or(|current| {
+                // A silent transcript can tie a recognizable but imperfect word.
+                let score = |errors: usize, has_issue: bool| errors + usize::from(has_issue) * 2;
+                (
+                    score(comparison.errors(), candidate.issue.is_some()),
+                    comparison.heard_words == 0,
+                ) < (
+                    score(
+                        current.comparison.errors(),
+                        best.as_ref().is_some_and(|take| take.issue.is_some()),
+                    ),
+                    current.comparison.heard_words == 0,
+                )
+            });
             takes.push(Take {
                 seed: candidate.seed,
                 heard,
@@ -317,10 +344,34 @@ impl SpeechSynthesis {
         };
         Ok((best, verification))
     }
+
+    /// The full transcription of existing audio, words timed. `None` when nothing can hear it.
+    pub(crate) async fn hear(
+        &self,
+        context: &JobContext,
+        audio: &Path,
+        names: &[String],
+    ) -> Result<Option<Transcription>, JobError> {
+        let checker = match self
+            .models
+            .worker_dir(self.transcription_model, &context.cancel, |_, _| {})
+            .await
+        {
+            Ok(dir) => dir,
+            Err(ModelError::Cancelled) => return Err(JobError::Cancelled),
+            Err(_) => return Ok(None),
+        };
+        match self.transcribe(context, &checker, audio, names).await {
+            Ok(transcription) => Ok(Some(transcription)),
+            Err(error) if error.is_cancelled() => Err(JobError::Cancelled),
+            Err(_) => Ok(None),
+        }
+    }
 }
 
 /// A take on disk that has not been published yet.
 pub(crate) struct Candidate {
+    pub(crate) issue: Option<nf_core::verify::QualityIssue>,
     pub(crate) partial: PathBuf,
     seed: u32,
     outcome: SynthesisOutcome,
@@ -390,7 +441,7 @@ impl JobHandler for SpeechSynthesis {
         let report = throttled(&sender, "verifying");
         let model_dir = self
             .models
-            .ensure_verified(self.model, &context.cancel, report)
+            .worker_dir(self.model, &context.cancel, report)
             .await;
         sender.finish().await;
         let model_dir = model_dir.map_err(model_error)?;
@@ -403,7 +454,7 @@ impl JobHandler for SpeechSynthesis {
         let mut partials = Vec::new();
         let chosen = async {
             let (best, verification) = self
-                .best_take(&context, &params, &model_dir, &target, &mut partials)
+                .best_take(&context, &params, &model_dir, &target, &mut partials, None)
                 .await?;
             tokio::fs::rename(&best.partial, &target)
                 .await

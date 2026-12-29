@@ -29,6 +29,7 @@ use crate::app::{App, SpeechInput};
 use crate::datasets::BuildParams;
 use crate::error::ApiError;
 use crate::library::{self, ImportParams};
+use crate::nodes;
 use crate::production;
 use crate::security::{Guard, check_origin, create_session, require_auth};
 
@@ -63,6 +64,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/jobs/{id}", get(get_job))
         .route("/jobs/{id}/cancel", post(cancel_job))
         .route("/jobs/{id}/retry", post(retry_job))
+        .route("/jobs/{id}/pause", post(pause_job))
         .route("/models", get(list_models))
         .route("/models/{id}/download", post(download_model))
         .route("/models/{id}/verify", post(verify_model))
@@ -103,12 +105,36 @@ pub fn router(app: Arc<App>) -> Router {
             get(get_production).merge(delete(delete_production)),
         )
         .route("/productions/{id}/render", post(render_production))
+        .route("/productions/{id}/cast-revision", post(revise_cast))
+        .route("/productions/{id}/pause", post(pause_production))
         .route("/productions/{id}/voices", post(design_voices))
         .route("/productions/{id}/voices/{key}/redo", post(redo_voice))
         .route("/productions/{id}/voices/{key}/audio", get(voice_audio))
         .route("/productions/{id}/export", post(export_production))
         .route("/productions/{id}/segments", get(list_segments))
         .route("/productions/{id}/segments/{segment}", patch(redo_segment))
+        .route(
+            "/productions/{id}/segments/{segment}/keep",
+            post(keep_segment),
+        )
+        .route("/productions/{id}/review", get(production_review))
+        .route("/productions/{id}/fix", post(fix_flagged))
+        .route("/productions/{id}/pronunciations", put(set_pronunciations))
+        .route(
+            "/productions/{id}/word-checks",
+            get(list_word_checks).post(start_word_check),
+        )
+        .route(
+            "/productions/{id}/word-checks/{word}",
+            get(get_word_check)
+                .put(set_word_accepted)
+                .delete(delete_word_check),
+        )
+        .route(
+            "/productions/{id}/word-checks/{word}/passages/{segment}",
+            put(set_word_verdict),
+        )
+        .route("/productions/{id}/narrator-says", get(narrator_says))
         .route(
             "/productions/{id}/segments/{segment}/audio",
             get(segment_audio),
@@ -141,6 +167,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/datasets/{id}/export", post(export_dataset))
         .route("/samples/{id}", patch(review_sample))
         .route("/samples/{id}/audio", get(sample_audio))
+        .route("/samples/{id}/alignment", get(sample_alignment))
         .route("/library/books", get(list_books))
         .route(
             "/library/books/{id}",
@@ -151,26 +178,68 @@ pub fn router(app: Arc<App>) -> Router {
             get(get_book_chapter),
         )
         .route("/llm", get(llm_status))
+        .route(
+            "/narrators",
+            get(crate::narrators::list).post(crate::narrators::create),
+        )
+        .route(
+            "/narrators/{id}",
+            get(crate::narrators::get)
+                .patch(crate::narrators::update)
+                .delete(crate::narrators::delete),
+        )
+        .route("/narrators/{id}/consent", post(crate::narrators::consent))
+        .route(
+            "/narrators/{id}/consent/withdraw",
+            post(crate::narrators::withdraw),
+        )
         .route("/series", get(list_series).post(create_series))
         .route("/series/{id}", delete(delete_series))
+        .route("/series/{id}/acronyms", put(set_series_acronyms))
         .route(
             "/series/{id}/characters",
             get(list_characters).post(add_character),
+        )
+        .route(
+            "/series/{id}/character-references",
+            post(find_character_references),
         )
         .route(
             "/characters/{id}",
             patch(change_character).merge(delete(delete_character)),
         )
         .route("/characters/{id}/merge", post(merge_character))
+        .route(
+            "/characters/{id}/reference",
+            put(set_character_reference).delete(clear_character_reference),
+        )
         .route("/library/books/{id}/series", put(set_book_series))
         .route("/library/books/{id}/analyze", post(analyze_book))
         .route("/library/books/{id}/quotes", get(list_quotes))
         .route("/quotes/{id}", patch(correct_quote))
+        .route("/nodes", get(nodes::list).post(nodes::create))
+        .route("/nodes/{id}", delete(nodes::delete))
         .route_layer(from_fn_with_state(guard.clone(), require_auth))
+        .with_state(app.clone());
+
+    // GPU nodes authenticate with their own tokens, and their uploads may be large.
+    let node = Router::new()
+        .route("/connect", get(nodes::connect))
+        .route("/files/{sha256}", get(nodes::fetch_file))
+        .route(
+            "/sessions/{session}/outputs/{param}",
+            put(nodes::upload_output),
+        )
+        .route(
+            "/sessions/{session}/outputs/{param}/{*relative}",
+            put(nodes::upload_output_in),
+        )
+        .layer(DefaultBodyLimit::disable())
         .with_state(app.clone());
 
     let api = Router::new()
         .route("/health", get(health))
+        .nest("/node", node)
         .route("/session", post(create_session).with_state(guard.clone()))
         .merge(protected)
         .fallback(|| async { ApiError::not_found() });
@@ -214,14 +283,12 @@ async fn dashboard(State(app): Shared) -> ApiResult<Value> {
 
 async fn system(State(app): Shared) -> ApiResult<Value> {
     let data_dir = app.config.data_dir.clone();
-    // Runs external tools, so it must not block the async workers.
-    let (host, tools) = tokio::task::spawn_blocking(move || {
-        (
-            nf_hardware::host_info(&data_dir),
-            nf_hardware::tool_report(),
-        )
-    })
-    .await
+    // Cache tool versions while the hardware page continues to poll live host usage.
+    let (host, tools) = tokio::try_join!(
+        tokio::task::spawn_blocking(move || nf_hardware::host_info(&data_dir)),
+        app.tool_versions
+            .get_or_try_init(|| tokio::task::spawn_blocking(nf_hardware::tool_report)),
+    )
     .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?;
     Ok(Json(json!({
         "host": host,
@@ -265,6 +332,10 @@ async fn cancel_job(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<nf_co
 
 async fn retry_job(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<nf_core::Job> {
     Ok(Json(app.scheduler.retry(id).await?))
+}
+
+async fn pause_job(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<nf_core::Job> {
+    Ok(Json(app.scheduler.pause(id).await?))
 }
 
 fn model_statuses(app: &App) -> Vec<nf_models::ModelStatus> {
@@ -370,6 +441,7 @@ async fn put_settings(
         ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", message)
     })?;
     app.db.save_runtime_settings(&settings).await?;
+    app.nodes.set_target(&settings.gpu_target);
     Ok(Json(settings))
 }
 
@@ -698,6 +770,9 @@ async fn production_summary(
                 "name": d.voice.name,
                 "description": d.voice.description,
                 "take": d.voice.take,
+                "recorded": d.voice.reference.is_some(),
+                "transcript": d.voice.reference.as_ref().and_then(|r| r.transcript.as_deref())
+                    .unwrap_or(crate::production::VOICE_SAMPLE),
                 "ready": d.clip(&clips).is_file(),
             })
         })
@@ -732,6 +807,27 @@ async fn create_production(
     ))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastRevisionRequest {
+    book_id: Uuid,
+    title: Option<String>,
+}
+
+async fn revise_cast(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(request): Body<CastRevisionRequest>,
+) -> Result<(StatusCode, Json<nf_database::Production>), ApiError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            app.revise_production_cast(id, request.book_id, request.title)
+                .await?,
+        ),
+    ))
+}
+
 async fn get_production(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
     let production = app
         .db
@@ -753,6 +849,13 @@ async fn render_production(
     Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
     Ok((StatusCode::ACCEPTED, Json(app.render_production(id).await?)))
+}
+
+async fn pause_production(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    Ok((StatusCode::ACCEPTED, Json(app.pause_production(id).await?)))
 }
 
 async fn design_voices(
@@ -843,6 +946,147 @@ async fn redo_segment(
 ) -> ApiResult<nf_database::Segment> {
     let updated = app.redo_segment(id, segment, change.text).await?;
     Ok(Json(updated.ok_or_else(ApiError::not_found)?))
+}
+
+async fn keep_segment(
+    State(app): Shared,
+    Path((id, segment)): Path<(Uuid, Uuid)>,
+) -> ApiResult<nf_database::Segment> {
+    let kept = app.keep_segment(id, segment).await?;
+    Ok(Json(kept.ok_or_else(ApiError::not_found)?))
+}
+
+async fn production_review(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> ApiResult<crate::review::Review> {
+    Ok(Json(app.review(id).await?))
+}
+
+#[derive(Deserialize)]
+struct WordQuery {
+    word: String,
+}
+
+async fn narrator_says(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Query(query): Query<WordQuery>,
+) -> ApiResult<Vec<crate::narrator_says::NarratorReading>> {
+    Ok(Json(app.narrator_says(id, &query.word).await?))
+}
+
+async fn list_word_checks(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Vec<crate::word_check::WordCheckSummary>> {
+    Ok(Json(app.word_checks(id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WordCheckStart {
+    word: String,
+    #[serde(default)]
+    retake_rounds: u32,
+}
+
+async fn start_word_check(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(start): Body<WordCheckStart>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    let job = app
+        .start_word_check(id, &start.word, start.retake_rounds)
+        .await?;
+    Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+async fn get_word_check(
+    State(app): Shared,
+    Path((id, word)): Path<(Uuid, String)>,
+) -> ApiResult<crate::word_check::WordCheckDetail> {
+    Ok(Json(app.word_check(id, &word).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AcceptedReadings {
+    accepted: Vec<String>,
+}
+
+async fn set_word_accepted(
+    State(app): Shared,
+    Path((id, word)): Path<(Uuid, String)>,
+    Body(body): Body<AcceptedReadings>,
+) -> ApiResult<crate::word_check::WordCheckDetail> {
+    Ok(Json(app.set_word_accepted(id, &word, body.accepted).await?))
+}
+
+async fn delete_word_check(
+    State(app): Shared,
+    Path((id, word)): Path<(Uuid, String)>,
+) -> Result<StatusCode, ApiError> {
+    if app.delete_word_check(id, &word).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WordVerdict {
+    takes_asked: i64,
+    verdict: Option<String>,
+}
+
+async fn set_word_verdict(
+    State(app): Shared,
+    Path((id, word, segment)): Path<(Uuid, String, Uuid)>,
+    Body(body): Body<WordVerdict>,
+) -> Result<StatusCode, ApiError> {
+    app.set_word_verdict(
+        id,
+        &word,
+        segment,
+        body.takes_asked,
+        body.verdict.as_deref(),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct FixOptions {
+    #[serde(default)]
+    include_outdated: bool,
+}
+
+async fn fix_flagged(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Query(options): Query<FixOptions>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(app.fix_flagged(id, options.include_outdated).await?),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pronunciations {
+    pronunciations: Vec<nf_core::narration::Pronunciation>,
+}
+
+async fn set_pronunciations(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(input): Body<Pronunciations>,
+) -> ApiResult<Value> {
+    let redone = app.set_pronunciations(id, input.pronunciations).await?;
+    Ok(Json(json!({ "redone": redone })))
 }
 
 async fn serve_file(path: std::path::PathBuf, request: Request) -> Result<Response, ApiError> {
@@ -1035,6 +1279,8 @@ async fn delete_dataset(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<V
 #[derive(Deserialize)]
 struct SampleQuery {
     filter: Option<String>,
+    /// `confidence` lists the least confidently aligned samples first.
+    order: Option<String>,
     offset: Option<u32>,
     limit: Option<u32>,
 }
@@ -1054,7 +1300,13 @@ async fn list_samples(
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let samples = app
         .db
-        .samples(id, filter, query.offset.unwrap_or(0), limit)
+        .samples(
+            id,
+            filter,
+            query.order.as_deref() == Some("confidence"),
+            query.offset.unwrap_or(0),
+            limit,
+        )
         .await?;
     Ok(Json(json!({ "samples": samples })))
 }
@@ -1072,6 +1324,9 @@ struct Review {
     included: Option<bool>,
     /// Replacement text; an empty string removes an earlier correction.
     corrected: Option<String>,
+    /// A new cut, in seconds within the recording file; both or neither.
+    start_secs: Option<f64>,
+    end_secs: Option<f64>,
 }
 
 async fn review_sample(
@@ -1090,6 +1345,19 @@ async fn review_sample(
             "the corrected text is too long",
         ));
     }
+    match (review.start_secs, review.end_secs) {
+        (Some(start), Some(end)) => {
+            app.recut_sample(id, start, end).await?;
+        }
+        (None, None) => {}
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_request",
+                "give both the start and the end of the cut",
+            ));
+        }
+    }
     let corrected = review.corrected.as_deref().map(str::trim);
     if !app.db.review_sample(id, review.included, corrected).await? {
         return Err(ApiError::not_found());
@@ -1099,10 +1367,28 @@ async fn review_sample(
     ))
 }
 
-/// The sample's audio, cut from its source on demand for listening.
+#[derive(Deserialize)]
+struct Window {
+    /// Seconds of recording either side of the cut.
+    pad: Option<f64>,
+}
+
+async fn sample_alignment(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Query(window): Query<Window>,
+) -> ApiResult<crate::alignment::Alignment> {
+    Ok(Json(
+        app.sample_alignment(id, window.pad.unwrap_or(2.0)).await?,
+    ))
+}
+
+/// The sample's audio, cut from its source on demand for listening. With `pad`, the
+/// recording either side of the cut is included, as the alignment editor shows it.
 async fn sample_audio(
     State(app): Shared,
     Path(id): Path<Uuid>,
+    Query(window): Query<Window>,
     request: Request,
 ) -> Result<Response, ApiError> {
     let sample = app.db.sample(id).await?.ok_or_else(ApiError::not_found)?;
@@ -1112,6 +1398,7 @@ async fn sample_audio(
         .find(|f| f.position == sample.file_position)
         .ok_or_else(ApiError::not_found)?;
     let gone = |_| ApiError::not_found();
+    let pad = window.pad.filter(|p| p.is_finite()).unwrap_or(0.0);
     let tools = nf_audio::Ffmpeg::locate().map_err(gone)?;
     let temp = app.config.temp_dir();
     tokio::fs::create_dir_all(&temp)
@@ -1121,8 +1408,8 @@ async fn sample_audio(
     tools
         .extract_clip(
             FsPath::new(&file.path),
-            sample.start_secs,
-            sample.end_secs,
+            crate::alignment::window_start(sample.start_secs, pad),
+            sample.end_secs + pad.clamp(0.0, crate::alignment::MAX_PAD_SECS),
             &clip,
             &app.stop_token(),
         )
@@ -1159,6 +1446,24 @@ async fn create_series(
     ))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SeriesAcronyms {
+    acronyms: Vec<nf_core::narration::Pronunciation>,
+}
+
+async fn set_series_acronyms(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(input): Body<SeriesAcronyms>,
+) -> ApiResult<Value> {
+    let rules = app
+        .set_series_acronyms(id, input.acronyms)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(json!({"acronyms":rules})))
+}
+
 async fn delete_series(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
     if !app.delete_series(id).await? {
         return Err(ApiError::not_found());
@@ -1169,6 +1474,14 @@ async fn delete_series(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Va
 async fn list_characters(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {
     app.db.series(id).await?.ok_or_else(ApiError::not_found)?;
     Ok(Json(json!({ "characters": app.db.characters(id).await? })))
+}
+
+async fn find_character_references(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(request): Body<crate::reference_search::ReferenceSearch>,
+) -> ApiResult<crate::reference_search::ReferenceSearchResult> {
+    Ok(Json(app.find_character_references(id, request).await?))
 }
 
 async fn add_character(
@@ -1189,6 +1502,37 @@ async fn change_character(
 ) -> ApiResult<nf_database::Character> {
     let changed = app.change_character(id, change).await?;
     Ok(Json(changed.ok_or_else(ApiError::not_found)?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CharacterReferenceRequest {
+    sample_id: Uuid,
+    #[serde(default)]
+    consent: bool,
+}
+
+async fn set_character_reference(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(request): Body<CharacterReferenceRequest>,
+) -> ApiResult<nf_database::Character> {
+    let character = app
+        .set_character_reference(id, Some(request.sample_id), request.consent)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(character))
+}
+
+async fn clear_character_reference(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> ApiResult<nf_database::Character> {
+    let character = app
+        .set_character_reference(id, None, false)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(character))
 }
 
 #[derive(Deserialize)]
@@ -1236,9 +1580,10 @@ async fn set_book_series(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AnalyzeRequest {
-    /// Read every chapter again.
+    /// Read the selected chapters again.
     #[serde(default)]
     restart: bool,
+    chapters: Option<Vec<i64>>,
 }
 
 async fn analyze_book(
@@ -1248,7 +1593,10 @@ async fn analyze_book(
 ) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
     Ok((
         StatusCode::ACCEPTED,
-        Json(app.submit_analysis(id, request.restart).await?),
+        Json(
+            app.submit_analysis_for_chapters(id, request.restart, request.chapters)
+                .await?,
+        ),
     ))
 }
 

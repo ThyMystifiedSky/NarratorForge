@@ -211,6 +211,7 @@ impl RecordingTranscribe {
             let options = TranscribeOptions {
                 // Skipping silence stops the recognizer inventing words in long pauses.
                 skip_silence: true,
+                ..TranscribeOptions::default()
             };
             let heard = self
                 .transcriber
@@ -291,7 +292,7 @@ impl JobHandler for RecordingTranscribe {
             .await;
         let model_dir = self
             .models
-            .ensure_verified(self.model, &context.cancel, |_, _| {})
+            .worker_dir(self.model, &context.cancel, |_, _| {})
             .await
             .map_err(|e| match e {
                 ModelError::Cancelled => JobError::Cancelled,
@@ -648,7 +649,7 @@ impl DatasetExport {
         loop {
             let batch = self
                 .db
-                .samples(dataset_id, SampleFilter::Included, offset, 200)
+                .samples(dataset_id, SampleFilter::Included, false, offset, 200)
                 .await
                 .map_err(fail)?;
             if batch.is_empty() {

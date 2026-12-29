@@ -44,6 +44,12 @@ pub struct SampleRow {
     pub split: String,
 }
 
+pub struct CharacterReference {
+    pub name: String,
+    pub delivery: &'static str,
+    pub sample: Uuid,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SampleFilter {
@@ -168,6 +174,27 @@ impl Db {
 
     /// Stores a dataset with all its samples, or nothing.
     pub async fn insert_dataset(&self, dataset: &Dataset, samples: &[SampleRow]) -> Result<()> {
+        self.store_dataset(dataset, samples, None).await
+    }
+
+    /// Stores the isolated clips and adds them to the cast in the same transaction.
+    pub async fn insert_character_reference_dataset(
+        &self,
+        dataset: &Dataset,
+        samples: &[SampleRow],
+        series: Uuid,
+        speakers: &[CharacterReference],
+    ) -> Result<()> {
+        self.store_dataset(dataset, samples, Some((series, speakers)))
+            .await
+    }
+
+    async fn store_dataset(
+        &self,
+        dataset: &Dataset,
+        samples: &[SampleRow],
+        cast: Option<(Uuid, &[CharacterReference])>,
+    ) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
             "INSERT INTO datasets (id, name, narrator, text_source, options, sources, created_at) \
@@ -207,8 +234,57 @@ impl Db {
             .execute(&mut *tx)
             .await?;
         }
+        if let Some((series, speakers)) = cast {
+            for CharacterReference {
+                name,
+                delivery,
+                sample,
+            } in speakers
+            {
+                sqlx::query(
+                    "INSERT INTO characters (id, series_id, name, aliases, created_at, reference_sample_id)
+                     VALUES (?, ?, ?, '[]', ?, ?) ON CONFLICT (series_id, name COLLATE NOCASE) DO UPDATE SET
+                     reference_sample_id = COALESCE(characters.reference_sample_id, excluded.reference_sample_id)",
+                )
+                .bind(Uuid::now_v7().to_string())
+                .bind(series.to_string())
+                .bind(name)
+                .bind(dataset.created_at)
+                .bind(sample.to_string())
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(
+                    "INSERT INTO character_reference_variants (character_id, delivery, sample_id) \
+                     SELECT id, ?, ? FROM characters WHERE series_id = ? AND name = ? COLLATE NOCASE \
+                     AND reference_sample_id <> ? ON CONFLICT (character_id, delivery) DO NOTHING",
+                )
+                .bind(delivery)
+                .bind(sample.to_string())
+                .bind(series.to_string())
+                .bind(name)
+                .bind(sample.to_string())
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
         tx.commit().await?;
         Ok(())
+    }
+
+    pub async fn reference_anchors(
+        &self,
+        dataset: Uuid,
+        recording: Uuid,
+    ) -> Result<Vec<SampleRow>> {
+        let rows = sqlx::query(
+            "SELECT * FROM samples WHERE dataset_id = ? AND recording_id = ? AND confidence >= 0.92
+             AND (included = 1 OR rejection IN ('quoted_training', 'too_short')) ORDER BY position",
+        )
+        .bind(dataset.to_string())
+        .bind(recording.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(sample).collect()
     }
 
     pub async fn datasets(&self) -> Result<Vec<Dataset>> {
@@ -227,10 +303,12 @@ impl Db {
         row.as_ref().map(dataset).transpose()
     }
 
+    /// Samples in reading order, or the least confidently aligned first.
     pub async fn samples(
         &self,
         dataset_id: Uuid,
         filter: SampleFilter,
+        weakest_first: bool,
         offset: u32,
         limit: u32,
     ) -> Result<Vec<SampleRow>> {
@@ -244,20 +322,94 @@ impl Db {
             SampleFilter::Validation => Some("validation"),
             _ => None,
         };
-        let rows = sqlx::query(
+        let sql = if weakest_first {
             "SELECT * FROM samples WHERE dataset_id = ? AND (? IS NULL OR included = ?) \
-             AND (? IS NULL OR split = ?) ORDER BY position LIMIT ? OFFSET ?",
+             AND (? IS NULL OR split = ?) ORDER BY confidence, position LIMIT ? OFFSET ?"
+        } else {
+            "SELECT * FROM samples WHERE dataset_id = ? AND (? IS NULL OR included = ?) \
+             AND (? IS NULL OR split = ?) ORDER BY position LIMIT ? OFFSET ?"
+        };
+        let rows = sqlx::query(sql)
+            .bind(dataset_id.to_string())
+            .bind(wanted)
+            .bind(wanted)
+            .bind(split)
+            .bind(split)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter().map(sample).collect()
+    }
+
+    /// Samples whose text or correction contains `word`, ignoring case, most confidently
+    /// aligned first; only from datasets of `narrator` when given. The match is loose: check
+    /// for the whole word afterwards.
+    pub async fn samples_mentioning(
+        &self,
+        word: &str,
+        narrator: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<SampleRow>> {
+        let rows = sqlx::query(
+            "SELECT s.* FROM samples s JOIN datasets d ON d.id = s.dataset_id \
+             WHERE (?1 IS NULL OR d.narrator = ?1 COLLATE NOCASE) \
+             AND (instr(lower(s.text), lower(?2)) > 0 \
+                  OR instr(lower(COALESCE(s.corrected, '')), lower(?2)) > 0) \
+             ORDER BY s.confidence DESC LIMIT ?3",
         )
-        .bind(dataset_id.to_string())
-        .bind(wanted)
-        .bind(wanted)
-        .bind(split)
-        .bind(split)
+        .bind(narrator)
+        .bind(word)
         .bind(limit)
-        .bind(offset)
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(sample).collect()
+    }
+
+    /// Earlier numbered books in this series, recorded by the same narrator.
+    /// Group overlapping dataset snapshots by recording time before voting.
+    pub async fn prior_readings(
+        &self,
+        book: Uuid,
+        narrator: &str,
+    ) -> Result<Vec<(Uuid, String, String)>> {
+        let recordings: Vec<String> = sqlx::query_scalar(
+            "SELECT r.id FROM books b JOIN books earlier ON earlier.series_id=b.series_id
+             JOIN recordings r ON r.book_id=earlier.id
+             WHERE b.id=? AND earlier.series_number < b.series_number
+             AND r.narrator=? COLLATE NOCASE AND trim(r.narrator)<>''
+             AND NOT EXISTS (SELECT 1 FROM recording_files f WHERE f.recording_id=r.id
+                 AND replace(lower(f.path),char(92),'/') LIKE '%/productions/%/exports/%')
+             ORDER BY earlier.series_number DESC, r.id LIMIT 20",
+        )
+        .bind(book.to_string())
+        .bind(narrator)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut samples = Vec::new();
+        for recording in recordings {
+            let rows = sqlx::query(
+                "SELECT s.id, COALESCE(s.corrected,s.text) AS written, s.heard, max(s.confidence)
+                 FROM samples s JOIN datasets d ON s.dataset_id=d.id
+                 WHERE s.recording_id=? AND s.included=1 AND s.confidence>=0.8
+                 AND d.text_source='ebook' AND d.narrator=? COLLATE NOCASE
+                 AND length(s.text) <= 400 AND length(s.heard) BETWEEN 1 AND 500
+                 GROUP BY s.file_position, round(s.start_secs,1)
+                 ORDER BY s.file_position, round(s.start_secs,1) LIMIT 3000",
+            )
+            .bind(recording)
+            .bind(narrator)
+            .fetch_all(&self.pool)
+            .await?;
+            for row in rows {
+                samples.push((
+                    parse_uuid(row.try_get("id")?)?,
+                    row.try_get("written")?,
+                    row.try_get("heard")?,
+                ));
+            }
+        }
+        Ok(samples)
     }
 
     pub async fn sample(&self, id: Uuid) -> Result<Option<SampleRow>> {
@@ -288,6 +440,29 @@ impl Db {
         .execute(&self.pool)
         .await?
         .rows_affected();
+        Ok(changed > 0)
+    }
+
+    /// Moves a sample's cut and records what the transcript heard inside it. The dataset's
+    /// export no longer matches, so it is marked as needing another.
+    pub async fn recut_sample(&self, id: Uuid, start: f64, end: f64, heard: &str) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let changed =
+            sqlx::query("UPDATE samples SET start_secs = ?, end_secs = ?, heard = ? WHERE id = ?")
+                .bind(start)
+                .bind(end)
+                .bind(heard)
+                .bind(id.to_string())
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        sqlx::query(
+            "UPDATE datasets SET exported_at = NULL WHERE id = (SELECT dataset_id FROM samples WHERE id = ?)",
+        )
+        .bind(id.to_string())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         Ok(changed > 0)
     }
 

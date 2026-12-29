@@ -10,10 +10,62 @@ import { api, type LibraryBook, type Series } from "@/lib/api";
 function useRefresh() {
   const client = useQueryClient();
   return () => {
-    for (const key of ["series", "library", "characters", "quotes"]) {
+    for (const key of ["series", "library", "characters", "quotes", "productions"]) {
       void client.invalidateQueries({ queryKey: [key] });
     }
   };
+}
+
+function Acronyms({ series }: { series: Series }) {
+  const refresh = useRefresh();
+  const [rows, setRows] = useState(series.acronyms ?? []);
+  const save = useMutation({
+    mutationFn: () => api.setSeriesAcronyms(series.id, rows),
+    onSuccess: (result) => {
+      setRows(result.acronyms);
+      refresh();
+    },
+  });
+  const dirty = JSON.stringify(rows) !== JSON.stringify(series.acronyms ?? []);
+  const valid = rows.every((r) => r.written.trim() && r.spoken.trim());
+  return (
+    <details className="pb-2 text-sm">
+      <summary className="cursor-pointer text-primary">Acronyms ({series.acronyms?.length ?? 0})</summary>
+      <p className="my-2 text-xs text-muted-foreground">
+        Whole words match in any case. New takes across this series use these readings.
+        Book pronunciations take priority. Saved audio stays unchanged.
+      </p>
+      <form onSubmit={(e) => { e.preventDefault(); if (valid && dirty && !save.isPending) save.mutate(); }}>
+        <fieldset disabled={save.isPending} className="space-y-2">
+          {rows.map((row, i) => (
+            <div className="flex items-end gap-2" key={i}>
+              <div className="w-24">
+                <Field label="Acronym">
+                  {(attrs) => <Input {...attrs} maxLength={60} required placeholder="PP" value={row.written}
+                    onChange={(e) => setRows(rows.map((r, j) => j === i ? { ...r, written: e.target.value } : r))} />}
+                </Field>
+              </div>
+              <div className="min-w-0 flex-1">
+                <Field label="Read aloud as">
+                  {(attrs) => <Input {...attrs} maxLength={60} required placeholder="Path Points" value={row.spoken}
+                    onChange={(e) => setRows(rows.map((r, j) => j === i ? { ...r, spoken: e.target.value } : r))} />}
+                </Field>
+              </div>
+              <Button variant="ghost" size="icon" aria-label={`Remove acronym ${i + 1}`}
+                onClick={() => setRows(rows.filter((_, j) => i !== j))}><Trash2 /></Button>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={rows.length >= 100}
+              onClick={() => setRows([...rows, { written: "", spoken: "" }])}><Plus /> Add acronym</Button>
+            <Button size="sm" type="submit" disabled={!dirty || !valid}>Save acronyms</Button>
+            {save.isSuccess && !dirty && <span role="status">Saved</span>}
+          </div>
+        </fieldset>
+        <ErrorNote error={save.error} />
+      </form>
+    </details>
+  );
 }
 
 function BookRow({ book, series }: { book: LibraryBook; series: Series[] }) {
@@ -83,7 +135,7 @@ export default function SeriesPage() {
     <>
       <PageHeader
         title="Book series"
-        description="Books in one series share their characters."
+        description="Books in one series share characters and spoken acronyms."
       />
       <div className="grid gap-4 xl:grid-cols-2">
         <Card title="Series">
@@ -102,23 +154,26 @@ export default function SeriesPage() {
           {series.data?.length === 0 && <Empty>No series yet.</Empty>}
           <ul className="mt-3 divide-y divide-border">
             {series.data?.map((s) => (
-              <li key={s.id} className="flex items-center gap-2 py-2 text-sm">
-                <span className="flex-1">{s.name}</span>
-                <span className="text-xs text-muted-foreground">
-                  {s.books} books · {s.characters} characters
-                </span>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Delete ${s.name}`}
-                  onClick={() => {
-                    if (window.confirm(`Delete “${s.name}” and its characters? Books are kept.`)) {
-                      remove.mutate(s.id);
-                    }
-                  }}
-                >
-                  <Trash2 />
-                </Button>
+              <li key={s.id}>
+                <div className="flex items-center gap-2 py-2 text-sm">
+                  <span className="flex-1">{s.name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {s.books} books · {s.characters} characters
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Delete ${s.name}`}
+                    onClick={() => {
+                      if (window.confirm(`Delete “${s.name}” and its characters? Books are kept.`)) {
+                        remove.mutate(s.id);
+                      }
+                    }}
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+                <Acronyms series={s} />
               </li>
             ))}
           </ul>

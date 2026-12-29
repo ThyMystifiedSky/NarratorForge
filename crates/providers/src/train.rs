@@ -2,10 +2,11 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use nf_core::training::TrainingConfig;
-use nf_workers::{Update, WorkerProcess};
+use nf_workers::{Launcher, Placement, Update, WorkerSpec, roles::TRAINING};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -37,6 +38,7 @@ pub struct TrainingReport {
 pub struct LoraTrainer {
     project_dir: PathBuf,
     command: Option<(PathBuf, Vec<OsString>)>,
+    launcher: Arc<dyn Launcher>,
 }
 
 impl LoraTrainer {
@@ -44,7 +46,27 @@ impl LoraTrainer {
         Self {
             project_dir: workers_dir.join("voxcpm"),
             command: None,
+            launcher: nf_workers::local(),
         }
+    }
+
+    /// Decides where the trainer starts: here, or on a GPU node.
+    pub fn with_launcher(mut self, launcher: Arc<dyn Launcher>) -> Self {
+        self.launcher = launcher;
+        self
+    }
+
+    /// How the trainer's worker starts on this computer.
+    pub fn spec(&self) -> WorkerSpec {
+        let mut spec = python_worker(
+            TRAINING,
+            &self.project_dir,
+            "nf_voxcpm.train",
+            self.command.as_ref(),
+        );
+        // A long run is expected; heartbeats still catch a hung worker.
+        spec.request_timeout = Duration::from_secs(14 * 24 * 3600);
+        spec
     }
 
     /// Replaces the worker command, for tests that stand in a protocol-compatible double.
@@ -53,12 +75,21 @@ impl LoraTrainer {
         self
     }
 
-    fn script(&self) -> PathBuf {
+    /// The official training script, as fetched and checked by `scripts/fetch_trainer`.
+    pub fn script(&self) -> PathBuf {
         self.project_dir.join("upstream/train_voxcpm_finetune.py")
     }
 
-    /// `Err` explains what is missing.
+    /// `Err` explains what is missing, here or on the GPU node that would train.
     pub fn availability(&self) -> Result<(), String> {
+        match self.launcher.placement(TRAINING) {
+            Placement::Here => self.local_availability(),
+            Placement::Node { name, ready } => ready.map_err(|why| format!("On {name}: {why}")),
+        }
+    }
+
+    /// Whether training can run on this computer.
+    pub fn local_availability(&self) -> Result<(), String> {
         if self.command.is_some() {
             Ok(())
         } else if !venv_python(&self.project_dir).is_file() {
@@ -83,14 +114,7 @@ impl LoraTrainer {
         on_update: &mut (dyn FnMut(Update) + Send),
     ) -> Result<TrainingReport, ProviderError> {
         self.availability().map_err(ProviderError::Unavailable)?;
-        let mut spec = python_worker(
-            "voxcpm-training",
-            &self.project_dir,
-            "nf_voxcpm.train",
-            self.command.as_ref(),
-        );
-        // A long run is expected; heartbeats still catch a hung worker.
-        spec.request_timeout = Duration::from_secs(14 * 24 * 3600);
+        let spec = self.spec();
         let mut params =
             serde_json::to_value(config).map_err(|e| ProviderError::BadResponse(e.to_string()))?;
         for (key, value) in [
@@ -103,7 +127,7 @@ impl LoraTrainer {
         ] {
             params[key] = value;
         }
-        let mut worker = WorkerProcess::spawn(&spec).await?;
+        let mut worker = self.launcher.launch(&spec).await?;
         let response = worker
             .request("train", params, Some(job_id), cancel, on_update)
             .await;

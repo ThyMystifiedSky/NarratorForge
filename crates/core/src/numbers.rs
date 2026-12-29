@@ -2,6 +2,76 @@
 //! Both sides of a comparison go through this, so a word wrongly read as a number still
 //! matches itself.
 
+use std::ops::Range;
+use std::sync::LazyLock;
+
+fn cardinal(n: u64) -> String {
+    if n < 20 {
+        return UNITS[n as usize].into();
+    }
+    if n < 100 {
+        let tens = TENS[(n / 10 - 2) as usize];
+        return if n.is_multiple_of(10) {
+            tens.into()
+        } else {
+            format!("{tens}-{}", UNITS[(n % 10) as usize])
+        };
+    }
+    let (scale, label) = match n {
+        100..=999 => (100, "hundred"),
+        1000..=999_999 => (1000, "thousand"),
+        1_000_000..=999_999_999 => (1_000_000, "million"),
+        _ => (1_000_000_000, "billion"),
+    };
+    let mut words = format!("{} {label}", cardinal(n / scale));
+    let rest = n % scale;
+    if rest != 0 {
+        words.push_str(if rest < 100 { " and " } else { " " });
+        words.push_str(&cardinal(rest));
+    }
+    words
+}
+
+/// Expand counts before synthesis. Leave identifiers, leading zeros, dates,
+/// fractions and dotted versions intact. Decimal digits are read individually.
+pub fn spoken_numbers(text: &str) -> String {
+    static COUNT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\b(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?\b")
+            .expect("valid count pattern")
+    });
+    COUNT
+        .replace_all(text, |caps: &regex::Captures<'_>| {
+            let m = caps.get(0).expect("whole count");
+            let before = &text[..m.start()];
+            let after = &text[m.end()..];
+            let raw = m.as_str();
+            let (integer, fraction) = raw.split_once('.').unwrap_or((raw, ""));
+            let digits = integer.replace(',', "");
+            let separator = ['.', '/', ':', '-'];
+            if digits.len() > 12
+                || (digits.starts_with('0') && digits.len() > 1)
+                || before
+                    .strip_suffix(separator)
+                    .is_some_and(|p| p.ends_with(|c: char| c.is_ascii_digit()))
+                || after
+                    .strip_prefix(separator)
+                    .is_some_and(|p| p.starts_with(|c: char| c.is_ascii_digit()))
+            {
+                return raw.to_owned();
+            }
+            let mut spoken = cardinal(digits.parse().expect("bounded unsigned digits"));
+            if !fraction.is_empty() {
+                spoken.push_str(" point");
+                for digit in fraction.bytes() {
+                    spoken.push(' ');
+                    spoken.push_str(UNITS[(digit - b'0') as usize]);
+                }
+            }
+            spoken
+        })
+        .into_owned()
+}
+
 const UNITS: [&str; 20] = [
     "zero",
     "one",
@@ -156,32 +226,18 @@ impl Number {
     }
 }
 
-/// Removes the commas that group digits, which would otherwise split a number into words.
-pub(crate) fn join_digit_groups(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let digit = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
-    chars
-        .iter()
-        .enumerate()
-        .filter(|&(i, &c)| {
-            let grouping = c == ','
-                && i > 0
-                && digit(i - 1)
-                && digit(i + 1)
-                && digit(i + 2)
-                && digit(i + 3)
-                && !digit(i + 4);
-            !grouping
-        })
-        .map(|(_, &c)| c)
-        .collect()
+/// Ignore a grouping comma without removing bytes from the original passage.
+pub(crate) fn grouping_comma(text: &str, at: usize) -> bool {
+    let digit = |i: usize| text.as_bytes().get(i).is_some_and(u8::is_ascii_digit);
+    at > 0 && digit(at - 1) && digit(at + 1) && digit(at + 2) && digit(at + 3) && !digit(at + 4)
 }
 
-/// Replaces each run of number words in lower-case words with one token of digits.
-pub(crate) fn as_digits(words: Vec<String>) -> Vec<String> {
+/// Normalizes whole numbers, retaining the source token range for each result.
+pub fn number_token_spans(words: &[String]) -> Vec<(String, Range<usize>)> {
     let mut out = Vec::with_capacity(words.len());
     let mut at = 0;
     while at < words.len() {
+        let start = at;
         let word = words[at].as_str();
         let followed_by_large = words
             .get(at + 1)
@@ -198,7 +254,7 @@ pub(crate) fn as_digits(words: Vec<String>) -> Vec<String> {
                     false,
                 ),
                 Err(_) => {
-                    out.push(words[at].clone());
+                    out.push((words[at].clone(), start..start + 1));
                     at += 1;
                     continue;
                 }
@@ -221,7 +277,7 @@ pub(crate) fn as_digits(words: Vec<String>) -> Vec<String> {
                 ordinal,
             )
         } else {
-            out.push(words[at].clone());
+            out.push((words[at].clone(), start..start + 1));
             at += 1;
             continue;
         };
@@ -242,7 +298,7 @@ pub(crate) fn as_digits(words: Vec<String>) -> Vec<String> {
             ordinal = ends;
             at = next + 1;
         }
-        out.push(number.written(ordinal));
+        out.push((number.written(ordinal), start..at));
     }
     out
 }

@@ -6,9 +6,12 @@ mod generations;
 mod jobs;
 mod library;
 mod listening;
+mod narrators;
+mod nodes;
 mod productions;
 mod settings;
 mod training;
+mod word_checks;
 
 use std::path::Path;
 use std::time::Duration;
@@ -17,14 +20,17 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
 pub use characters::{Character, QuoteCounts, QuoteRow, Series};
-pub use datasets::{Dataset, SampleFilter, SampleRow};
+pub use datasets::{CharacterReference, Dataset, SampleFilter, SampleRow};
 pub use generations::{Generation, GenerationStats};
 pub use jobs::{JobTransition, NewJob, TransitionData};
 pub use library::{
     BookChapter, LibraryBook, LibraryStats, Recording, RecordingChapter, RecordingFile,
 };
+pub use narrators::{Consent, Narrator, NewConsent};
+pub use nodes::GpuNode;
 pub use productions::{Production, Segment, SegmentCounts};
 pub use training::{TrainingMetric, TrainingRun};
+pub use word_checks::{WordCheck, WordHearing};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {

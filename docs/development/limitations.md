@@ -1,8 +1,17 @@
 # Known limitations
 
 ## Not built
-Alignment waveform editor, narrator profiles, pronunciation,
-quality review screen, desktop app, Docker, Unraid, remote and multi-GPU workers.
+Multi-GPU work: one GPU job runs at a time, on one GPU. No installer for the desktop app.
+
+## GPU nodes and Docker
+GPU nodes were tested with the server and the node on one Windows computer, linked over
+TCP: speech, its word check, transcription, and training with a cancel and a resume (with
+stand-in workers), plus one sentence of real VoxCPM2 speech and Whisper checking on the
+RTX 5090 through a desktop app lending its GPU. Two separate computers, a Linux node, `wss://`
+through a TLS proxy and a node dropping mid-training have not been tried. The published image
+at `ghcr.io/thymystifiedsky/narratorforge` started on Unraid using the XML template.
+The Compose workflow and an Unraid-to-PC GPU job still need testing. The desktop app's
+chooser window was not clicked through after lending was added to it.
 
 ## Characters
 See [characters: limits](../architecture/characters.md#limits).
@@ -13,8 +22,13 @@ synthetic audio, one real audiobook with and without its ebook, and four chapter
 public-domain audiobook with its ebook. A few exported clips can be cut inside their first or
 last word. Recognizer echoes are removed from datasets but not from the check on
 generated speech, where they could cause a needless retake.
-Transcript-only text is unchecked by anything but the recognizer's own probabilities. A
-recording's narrator is a plain name, not yet a profile.
+Transcript-only text is unchecked by anything but the recognizer's own probabilities.
+
+## Narrators
+A profile gathers recordings, datasets and voices by the narrator's name, ignoring case, so
+a misspelled credit is a different narrator until the recording's credit is corrected.
+Profiles cannot be renamed, because training folders are named after the narrator. Consent
+gates training only; generating with a trained voice is not checked against it.
 
 ## Production
 See [production: not done](../architecture/production.md#not-done).
@@ -23,14 +37,33 @@ See [production: not done](../architecture/production.md#not-done).
 See [training: limits](../architecture/training.md#limits). Two 1,000-step experiments used one book, and one 6,000-step run used books 1-13. On short Book 14 passages, the books 1-13 voice measured close to the single-book voice but was not clearly better. Neither has been judged at chapter length. Consistent character identity across scenes still needs testing.
 
 ## Library
-- Import has been tried with generated files and one real audiobook, **not a whole collection**.
+- Real audiobook imports include a multi-book training collection. Large libraries have not
+  been benchmarked.
 - No full decode check, no cover art, no VTT/SRT, no front-matter detection, only narrator and author
   can be edited after import.
 
 ## Speech
 - **Both engines sometimes repeat or invent words.** The word check catches phrases that were
-  added or lost, but not a single wrong word, mispronunciation, tone or noise. Clips made with
+  added or lost, but can miss a wrong word in a longer passage, mispronunciation, tone
+  or noise. Clips made with
   `--no-verify`, or without the transcription model, are not checked.
+- **Quality review relies on the same recognizer.** Settling a flag by names means Whisper,
+  told the names, heard the right words; it does not prove the name sounds right, so the
+  names list lets you hear each one. Respellings are a guess at how the voice will read them;
+  listen after saving. The speakable-text rules were written for one LitRPG series (stat
+  lists, stretched sound effects) and checked on its flagged passages only.
+- **Checking a word by ear groups by spelling, not by sound.** A recognizer that is not told
+  the name usually spells a bad reading differently. It can still write a wrong vowel
+  with the right spelling, or a clipped but acceptable reading as a shorter word. The
+  groups make listening faster, but a person still decides. On one real book the groups
+  matched a phoneme-based judgement closely; the automatic name check compares aligned transcripts. It can miss a
+  sound change that produces the same spelling or flag a recognition error. It skips
+  known studio export paths but cannot certify the origin of external imports. Use
+  human recordings for the linked reference library. Volume and confidence checks
+  can miss a clear-sounding misreading or flag an intentional whisper.
+  The occurrence times come from the recognizer's word timings and can be off by a fraction
+  of a second; clips are padded by 0.3 s. A paused or resumed run counts its rounds from the
+  start again.
 - **Pacing is not checked.** One passage showed internal pauses of up to 1.8 s (median of the
   checked clips 0.5 s).
 - Whole English numbers match however they are written. Years read in two halves, decimals,
@@ -57,13 +90,14 @@ it did not recur in later loads. The supervisor now records the exit status and 
 enables `faulthandler`, so a recurrence should be diagnosable.
 
 ## Platform
-- Verified on Windows 11 only. Linux code paths (process groups, venv layout) are **not
-  compiled or run**; CI is written but has never executed.
+- GPU workers have been exercised on Windows 11. Linux CI passed and the Linux container
+  started on Unraid. Linux GPU workers still need a real-model run.
 - Setup scripts have not been run on a clean machine.
 - One NVIDIA GPU is assumed for scheduling.
 
 ## Application
-- No pause/resume of jobs.
+- Only audiobook generation can be paused and resumed. Training resumes from its last
+  checkpoint instead; other jobs can only be cancelled and run again.
 - Job and generation lists are not paginated beyond a limit; nothing deletes old audio.
 - Sessions do not expire; no TLS.
 - Model download resume is implemented but only the uninterrupted path ran for real.

@@ -20,6 +20,11 @@ repository's configuration code is not run.
 Omit the checkpoint to measure acoustics without speaker embeddings. The condition summaries
 go into `measures.json`. `passage-measures.json` pairs each take with its original.
 
+For a character reference audition, run `asr_check.py --voice-samples` first, then pass
+`--reference-baseline <current condition>` here. Each passage needs a `name` and every
+reference needs takes with matching passage and seed numbers. The audition writes
+`reference-choices.json` with a conservative recommendation for each character.
+
 None of these says whether the narration sounds good. Listen too.
 """
 
@@ -31,6 +36,7 @@ import json
 import math
 import statistics
 from dataclasses import asdict, dataclass
+from operator import itemgetter
 from pathlib import Path
 
 import librosa
@@ -158,10 +164,91 @@ def summarize(rows: list[dict[str, float | None]]) -> dict[str, float | int | No
     }
 
 
+def rank_references(passages: list[dict], takes: list[dict], baseline: str, word_report: dict) -> dict:
+    """Prefer a repeatable gain over trading a worse line for a better one."""
+    key = itemgetter("passage", "seed")
+    word_errors = {(row["condition"], *key(row)): row for row in word_report["samples"]}
+    groups: dict[str, dict[str, dict[tuple[int, int], dict]]] = {}
+    for take in takes:
+        if not (name := passages[take["passage"] - 1].get("name")):
+            raise ValueError("each reference audition passage needs its character's name")
+        condition = take["condition"]
+        group = groups.setdefault(name, {}).setdefault(condition, {})
+        take_key = key(take)
+        checked = word_errors.get((condition, *take_key))
+        if take_key in group or checked is None or checked["audio"] != take["audio"]:
+            raise ValueError("each audition take needs one matching word check")
+        group[take_key] = take["comparison"]
+
+    choices = {}
+    for name, conditions in groups.items():
+        if baseline not in conditions:
+            raise ValueError(f"{name} has no {baseline!r} reference takes")
+        current = conditions[baseline]
+        evaluations = {}
+        eligible = []
+        for condition, candidate in conditions.items():
+            if condition == baseline:
+                continue
+            if candidate.keys() != current.keys() or len({passage for passage, _ in current}) < 2:
+                evaluations[condition] = {
+                    "kept_current_because": ["need matching takes on at least two lines"]
+                }
+                continue
+
+            pitch_gains = []
+            duration_gains = []
+            reasons = set()
+            for take_key, old in current.items():
+                new = candidate[take_key]
+                if (
+                    word_errors[(condition, *take_key)]["word_errors"]
+                    > word_errors[(baseline, *take_key)]["word_errors"]
+                ):
+                    reasons.add("more word errors on a line")
+                old_pitch, new_pitch = old["semitones"], new["semitones"]
+                if old_pitch is not None:
+                    if new_pitch is None:
+                        reasons.add("pitch comparison missing on a line")
+                    else:
+                        pitch_gains.append(abs(old_pitch) - abs(new_pitch))
+                if old["length"] is None or new["length"] is None:
+                    reasons.add("duration comparison missing on a line")
+                else:
+                    duration_gains.append(abs(old["length"] - 1) - abs(new["length"] - 1))
+
+            # Tolerate measurement noise, but require a noticeable median improvement in
+            # at least one dimension and guard against a worse line in either dimension.
+            pitch = statistics.median(pitch_gains) if pitch_gains else None
+            duration = statistics.median(duration_gains) if duration_gains else None
+            if pitch is None or duration is None:
+                reasons.add("insufficient pitch or duration evidence")
+            else:
+                if min(pitch_gains) < -0.75 or pitch < -0.25:
+                    reasons.add("pitch farther from the recording")
+                if min(duration_gains) < -0.10 or duration < -0.025:
+                    reasons.add("duration farther from the recording")
+                if pitch < 0.5 and duration < 0.10:
+                    reasons.add("no clear improvement across lines")
+            evaluations[condition] = {
+                "median_pitch_gain_semitones": pitch,
+                "median_duration_gain_fraction": duration,
+                "kept_current_because": sorted(reasons),
+            }
+            if not reasons:
+                eligible.append((pitch / 0.5 + duration / 0.10, condition))
+        choices[name] = {
+            "recommended": max(eligible)[1] if eligible else baseline,
+            "alternatives": evaluations,
+        }
+    return choices
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compare generated passages with their original recordings.")
     parser.add_argument("folder", type=Path)
     parser.add_argument("checkpoint", nargs="?", type=Path)
+    parser.add_argument("--reference-baseline", help="rank character references against this condition")
     args = parser.parse_args()
     index = json.loads((args.folder / "samples.json").read_text(encoding="utf-8"))
     speaker = None
@@ -207,6 +294,11 @@ def main() -> None:
         print(f"{name:<22}" + "".join(f"{cell:>16}" for cell in cells))
 
     reports = {"measures.json": summary, "passage-measures.json": {"passages": passages, "samples": takes}}
+    if args.reference_baseline:
+        word_report = json.loads((args.folder / "word-measures.json").read_text(encoding="utf-8"))
+        reports["reference-choices.json"] = rank_references(
+            passages, takes, args.reference_baseline, word_report
+        )
     for name, report in reports.items():
         (args.folder / name).write_text(
             json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"

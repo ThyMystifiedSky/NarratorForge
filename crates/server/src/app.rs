@@ -6,23 +6,25 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nf_audio::Ffmpeg;
-use nf_characters::voiced_pieces;
+use nf_characters::{Delivery, find_quotes, tagged_speaker, voiced_pieces};
 use nf_core::speech::{MAX_TEXT_CHARS, ReferenceAudio, SynthesisRequest, Voice};
 use nf_core::training::TrainingConfig;
-use nf_core::{AppConfig, EventBus, Job, JobKind, RuntimeSettings, now_ms};
-use nf_database::{Db, DbError, LibraryBook, NewJob, Production, Segment, TrainingRun};
+use nf_core::{AppConfig, EventBus, Job, JobKind, JobStatus, RuntimeSettings, now_ms};
+use nf_database::{Character, Db, DbError, LibraryBook, NewJob, Production, Segment, TrainingRun};
 use nf_datasets::chunks;
 use nf_hardware::GpuMonitor;
 use nf_models::{ModelSpec, ModelStore};
 use nf_providers::{LoraTrainer, NATIVE_ID, ProviderDescriptor, SpeechProvider, VoxCpm2Worker};
 use nf_providers::{Transcriber, WhisperWorker};
 use nf_scheduler::{Scheduler, SchedulerError, VramProbe};
+use nf_workers::Launcher;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::analysis::CharacterAnalysis;
+use crate::cast_revision::CastRevision;
 use crate::datasets::{
     BuildParams, DatasetBuild, DatasetExport, ExportParams, RecordingTranscribe, TextSource,
     TranscribeParams, common_narrator, export_dir,
@@ -31,11 +33,16 @@ use crate::handlers::{
     ModelDownload, ModelVerify, SpeechSynthesis, SynthesisParams, VerificationPlan,
 };
 use crate::library::{AudioImport, BookImport, ImportParams, display_path, within};
+use crate::nodes::{NodeLauncher, Nodes};
 use crate::production::{
     CHUNK_CHARS, CastVoice, FORMATS, ProductionExport, ProductionRender, ProductionSettings,
     production_dir,
 };
 use crate::training::{Checkpoint, LoraTraining, TrainingParams, checkpoints, run_dir};
+
+fn has_recorded_reference(character: &Character) -> bool {
+    character.reference_sample_id.is_some() || !character.reference_variants.is_empty()
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -142,11 +149,18 @@ pub struct ProviderStatus {
     pub loaded: bool,
 }
 
-struct Probe(Option<Arc<GpuMonitor>>);
+struct Probe {
+    local: Option<Arc<GpuMonitor>>,
+    nodes: Arc<Nodes>,
+}
 
 impl VramProbe for Probe {
     fn free_vram_mib(&self) -> Option<u64> {
-        Some(self.0.as_ref()?.primary()?.memory_free_mib)
+        // A GPU node's memory counts when work goes there.
+        match self.nodes.node_free_vram_mib() {
+            Some(free) => free,
+            None => Some(self.local.as_ref()?.primary()?.memory_free_mib),
+        }
     }
 }
 
@@ -157,7 +171,9 @@ pub struct App {
     pub db: Db,
     pub events: EventBus,
     pub hardware: Arc<GpuMonitor>,
+    pub(crate) tool_versions: tokio::sync::OnceCell<Vec<nf_hardware::ToolInfo>>,
     pub models: ModelStore,
+    pub(crate) nodes: Arc<Nodes>,
     /// The first entry is the default.
     pub providers: Vec<Arc<dyn SpeechProvider>>,
     pub speech_model: &'static ModelSpec,
@@ -206,13 +222,26 @@ impl App {
         let db = Db::open(&config.database_path()).await?;
         let events = EventBus::default();
         let hardware = Arc::new(GpuMonitor::new());
+        let stop = CancellationToken::new();
+        let nodes = Nodes::new(
+            db.clone(),
+            &db.runtime_settings().await?.gpu_target,
+            stop.clone(),
+        );
         let hub = options
             .hf_hub_dir
             .unwrap_or_else(nf_models::default_hf_hub_dir);
-        let models = ModelStore::new(config.models_dir.clone(), hub);
+        let elsewhere = nodes.clone();
+        let models = ModelStore::new(config.models_dir.clone(), hub)
+            .with_elsewhere(Arc::new(move |_| elsewhere.runs_elsewhere()));
+        let launcher: Arc<dyn Launcher> = Arc::new(NodeLauncher {
+            nodes: nodes.clone(),
+            models: models.clone(),
+        });
         let speech_model = options.speech_model.unwrap_or(&nf_models::VOXCPM2);
-        let mut native = VoxCpm2Worker::native(&config.workers_dir);
-        let mut nanovllm = VoxCpm2Worker::nanovllm(&config.workers_dir);
+        let mut native = VoxCpm2Worker::native(&config.workers_dir).with_launcher(launcher.clone());
+        let mut nanovllm =
+            VoxCpm2Worker::nanovllm(&config.workers_dir).with_launcher(launcher.clone());
         if let Some((program, args)) = options.speech_command {
             native = native.with_command(program.clone(), args.clone());
             nanovllm = nanovllm.with_command(program, args);
@@ -222,19 +251,22 @@ impl App {
         let transcription_model = options
             .transcription_model
             .unwrap_or(&nf_models::WHISPER_LARGE_V3);
-        let mut whisper = WhisperWorker::new(&config.workers_dir);
+        let mut whisper = WhisperWorker::new(&config.workers_dir).with_launcher(launcher.clone());
         if let Some((program, args)) = options.transcription_command {
             whisper = whisper.with_command(program, args);
         }
         let transcriber: Arc<dyn Transcriber> = Arc::new(whisper);
         let specs = vec![speech_model, transcription_model];
-        let mut trainer = LoraTrainer::new(&config.workers_dir);
+        let mut trainer = LoraTrainer::new(&config.workers_dir).with_launcher(launcher);
         if let Some((program, args)) = options.training_command {
             trainer = trainer.with_command(program, args);
         }
         let trainer = Arc::new(trainer);
 
-        let probe = Probe((!options.ignore_gpu).then(|| hardware.clone()));
+        let probe = Probe {
+            local: (!options.ignore_gpu).then(|| hardware.clone()),
+            nodes: nodes.clone(),
+        };
         let synthesis = SpeechSynthesis {
             db: db.clone(),
             models: models.clone(),
@@ -322,6 +354,7 @@ impl App {
         .await?;
 
         let app = Arc::new(Self {
+            tool_versions: tokio::sync::OnceCell::new(),
             config,
             queueing: Default::default(),
             trainer,
@@ -329,12 +362,13 @@ impl App {
             events,
             hardware,
             models,
+            nodes,
             providers,
             speech_model,
             transcriber,
             transcription_model,
             scheduler,
-            stop: CancellationToken::new(),
+            stop,
             _lock: lock,
         });
         tokio::spawn(unload_idle_models(
@@ -345,6 +379,14 @@ impl App {
             app.stop.clone(),
         ));
         Ok(app)
+    }
+
+    /// Starts model workers where the `gpu_target` setting says: here or on a GPU node.
+    pub fn gpu_launcher(&self) -> Arc<dyn Launcher> {
+        Arc::new(NodeLauncher {
+            nodes: self.nodes.clone(),
+            models: self.models.clone(),
+        })
     }
 
     pub fn stop_token(&self) -> CancellationToken {
@@ -387,7 +429,10 @@ impl App {
     /// `Err` explains why generated speech cannot be checked.
     fn transcription_ready(&self) -> Result<(), String> {
         self.transcriber.availability()?;
-        if self.models.locate(self.transcription_model).is_none() {
+        // A GPU node reports its own model in its readiness, checked above.
+        if !self.models.runs_elsewhere(self.transcription_model)
+            && self.models.locate(self.transcription_model).is_none()
+        {
             return Err(format!(
                 "the transcription model is not installed; download {}",
                 self.transcription_model.id
@@ -511,6 +556,7 @@ impl App {
             Ok(()) => Ok((
                 Some(VerificationPlan {
                     max_regenerations: settings.max_regenerations,
+                    names: Vec::new(),
                 }),
                 None,
             )),
@@ -520,7 +566,10 @@ impl App {
     }
 
     /// Never substitutes another engine silently: output differs between them.
-    fn speech_provider(&self, wanted: Option<&str>) -> Result<&Arc<dyn SpeechProvider>, AppError> {
+    pub(crate) fn speech_provider(
+        &self,
+        wanted: Option<&str>,
+    ) -> Result<&Arc<dyn SpeechProvider>, AppError> {
         let wanted = wanted.unwrap_or(NATIVE_ID);
         let provider = self
             .providers
@@ -535,7 +584,7 @@ impl App {
         production_dir(&self.config.productions_dir(), id)
     }
 
-    async fn require_production(&self, id: Uuid) -> Result<Production, AppError> {
+    pub(crate) async fn require_production(&self, id: Uuid) -> Result<Production, AppError> {
         self.db
             .production(id)
             .await?
@@ -544,6 +593,30 @@ impl App {
 
     /// Divides a book into passages. Nothing is generated until `render_production`.
     pub async fn create_production(&self, input: ProductionInput) -> Result<Production, AppError> {
+        self.create_production_with_revision(input, None).await
+    }
+
+    pub(crate) async fn create_production_with_revision(
+        &self,
+        input: ProductionInput,
+        revision: Option<CastRevision>,
+    ) -> Result<Production, AppError> {
+        let id = Uuid::now_v7();
+        let folder = self.production_folder(id);
+        let result = self.prepare_production(id, &folder, input, revision).await;
+        if result.is_err() {
+            let _ = tokio::fs::remove_dir_all(folder).await;
+        }
+        result
+    }
+
+    async fn prepare_production(
+        &self,
+        id: Uuid,
+        folder: &Path,
+        input: ProductionInput,
+        revision: Option<CastRevision>,
+    ) -> Result<Production, AppError> {
         let invalid = |message: &str| AppError::Invalid(message.into());
         if input.audio_only_reference && input.reference_sample_id.is_none() {
             return Err(invalid(
@@ -598,7 +671,7 @@ impl App {
         } else {
             HashMap::new()
         };
-        let mut speaking: Vec<CastVoice> = Vec::new();
+        let mut speaking: Vec<&Character> = Vec::new();
         let mut passages = Vec::new();
         for chapter in self.db.book_chapters(book.id).await? {
             if input
@@ -617,7 +690,7 @@ impl App {
                     .quotes(book.id, Some(chapter.position), false, 0, u32::MAX)
                     .await?
             };
-            let spans: Vec<_> = quotes
+            let mut spans: Vec<_> = quotes
                 .iter()
                 .filter_map(|q| {
                     let member = voiced.get(&q.character_id?)?;
@@ -626,12 +699,30 @@ impl App {
                     Some((span, member))
                 })
                 .collect();
+            if voiced.values().any(has_recorded_reference) {
+                for quote in find_quotes(&text) {
+                    if quotes
+                        .iter()
+                        .any(|saved| saved.start_byte == quote.span.start as i64)
+                    {
+                        continue;
+                    }
+                    if let Some(name) = tagged_speaker(&text, &quote)
+                        && let Some(member) = voiced.values().find(|voice| {
+                            has_recorded_reference(voice) && voice.name.eq_ignore_ascii_case(name)
+                        })
+                    {
+                        spans.push((quote.span, member));
+                    }
+                }
+                spans.sort_by_key(|(span, _)| span.start);
+            }
             let mut found = Vec::new();
             for piece in voiced_pieces(&text, &spans) {
                 if let Some(member) = piece.speaker
                     && !speaking.iter().any(|s| s.name == member.name)
                 {
-                    speaking.push(member.clone());
+                    speaking.push(member);
                 }
                 let speaker = piece.speaker.map(|m| m.name.clone());
                 let mut cut = chunks(&text[piece.span], CHUNK_CHARS);
@@ -674,15 +765,17 @@ impl App {
             ));
         }
 
-        let id = Uuid::now_v7();
-        let folder = self.production_folder(id);
+        let mut cast = Vec::with_capacity(speaking.len());
+        for (index, member) in speaking.into_iter().enumerate() {
+            cast.push(self.snapshot_cast_voice(member, folder, index).await?);
+        }
         let reference = match input.reference_sample_id {
             Some(sample) => Some(
                 self.reference_from_sample(
                     sample,
                     input.consent,
                     input.audio_only_reference,
-                    &folder,
+                    folder,
                 )
                 .await?,
             ),
@@ -692,6 +785,9 @@ impl App {
         let narrator_voice = (voice.is_none() && reference.is_none()).then(|| CastVoice {
             name: "Narrator".into(),
             description: description.clone().unwrap_or_default(),
+            reference_sample_id: None,
+            reference: None,
+            reference_variants: Default::default(),
             take: 0,
         });
         let credit = input
@@ -712,37 +808,32 @@ impl App {
                 reference.is_some() || description.is_some(),
             )
             .await?;
-        let mut production = Production {
-            id,
-            title: input
-                .title
-                .map(|t| clean_name(&t))
-                .filter(|t| !t.is_empty())
-                .unwrap_or(book.title),
-            author: book.authors.first().cloned(),
-            narrator: credit,
-            settings: serde_json::to_value(ProductionSettings {
-                provider: provider.descriptor().id.to_string(),
-                model_revision: self.speech_model.revision.to_string(),
-                voice,
-                voice_description: description,
-                reference,
-                plain_guidance,
-                cfg_value: settings.default_cfg_value,
-                inference_timesteps: settings.default_inference_timesteps,
-                seed: input
-                    .seed
-                    .unwrap_or_else(|| Uuid::now_v7().as_u128() as u32),
-                verification,
-                cast: speaking,
-                narrator_voice,
-            })
-            .map_err(|e| AppError::Invalid(e.to_string()))?,
-            render_job: None,
-            export_job: None,
-            created_at: now_ms(),
+        // Names are said the same way throughout a series.
+        let pronunciations = match book.series_id {
+            Some(series) => self.series_pronunciations(series).await?,
+            None => Vec::new(),
         };
-        let segments: Vec<Segment> = (0_i64..)
+        let mut draft_settings = ProductionSettings {
+            book_id: Some(book.id),
+            revision_of: None,
+            provider: provider.descriptor().id.to_string(),
+            model_revision: self.speech_model.revision.to_string(),
+            voice,
+            voice_description: description,
+            reference,
+            plain_guidance,
+            cfg_value: settings.default_cfg_value,
+            inference_timesteps: settings.default_inference_timesteps,
+            seed: input
+                .seed
+                .unwrap_or_else(|| Uuid::now_v7().as_u128() as u32),
+            verification,
+            cast,
+            narrator_voice,
+            series_id: book.series_id,
+            pronunciations,
+        };
+        let mut segments: Vec<Segment> = (0_i64..)
             .zip(passages)
             .map(
                 |(position, (chapter, chapter_title, text, ends_paragraph, speaker))| Segment {
@@ -760,9 +851,32 @@ impl App {
                     heard: None,
                     error: None,
                     takes_asked: 0,
+                    review_note: None,
+                    quality_issue: None,
+                    original_text: None,
                 },
             )
             .collect();
+        if let Some(revision) = revision {
+            revision
+                .reuse(folder, &mut draft_settings, &mut segments)
+                .await?;
+        }
+        let mut production = Production {
+            id,
+            title: input
+                .title
+                .map(|t| clean_name(&t))
+                .filter(|t| !t.is_empty())
+                .unwrap_or(book.title),
+            author: book.authors.first().cloned(),
+            narrator: credit,
+            settings: serde_json::to_value(draft_settings)
+                .map_err(|e| AppError::Invalid(e.to_string()))?,
+            render_job: None,
+            export_job: None,
+            created_at: now_ms(),
+        };
         self.db
             .insert_production(&mut production, &segments, input.automatic, remember)
             .await?;
@@ -773,24 +887,57 @@ impl App {
     async fn voiced_characters(
         &self,
         book: &LibraryBook,
-    ) -> Result<HashMap<Uuid, CastVoice>, AppError> {
+    ) -> Result<HashMap<Uuid, Character>, AppError> {
         let cast = match book.series_id {
             Some(series) => self.db.characters(series).await?,
             None => Vec::new(),
         };
-        let voiced: HashMap<Uuid, CastVoice> = cast
+        Ok(cast
             .into_iter()
-            .filter(|c| !c.voice_description.is_empty())
-            .map(|c| {
-                let voice = CastVoice {
-                    name: c.name,
-                    description: c.voice_description,
-                    take: 0,
-                };
-                (c.id, voice)
-            })
-            .collect();
-        Ok(voiced)
+            .filter(|c| has_recorded_reference(c) || !c.voice_description.is_empty())
+            .map(|c| (c.id, c))
+            .collect())
+    }
+
+    async fn snapshot_cast_voice(
+        &self,
+        member: &Character,
+        folder: &Path,
+        index: usize,
+    ) -> Result<CastVoice, AppError> {
+        let default_sample = member.reference_sample_id.or_else(|| {
+            Delivery::ALL
+                .iter()
+                .find_map(|delivery| member.reference_variants.get(delivery.key()).copied())
+        });
+        let mut voice = CastVoice {
+            name: member.name.clone(),
+            description: member.voice_description.clone(),
+            reference_sample_id: default_sample,
+            reference: None,
+            reference_variants: Default::default(),
+            take: 0,
+        };
+        if let Some(sample_id) = default_sample {
+            let sample = self
+                .character_reference_sample(sample_id, member.series_id)
+                .await?;
+            let path = folder.join(format!("cast-reference-{index}.flac"));
+            voice.reference = Some(self.extract_reference(sample, path, false).await?);
+        }
+        for delivery in Delivery::ALL {
+            if let Some(&sample_id) = member.reference_variants.get(delivery.key())
+                && Some(sample_id) != default_sample
+            {
+                let sample = self
+                    .character_reference_sample(sample_id, member.series_id)
+                    .await?;
+                let path = folder.join(format!("cast-reference-{index}-{}.flac", delivery.key()));
+                let reference = self.extract_reference(sample, path, false).await?;
+                voice.reference_variants.insert(delivery, reference);
+            }
+        }
+        Ok(voice)
     }
 
     /// A training sample, copied into the production, to condition every passage on.
@@ -812,6 +959,17 @@ impl App {
             .sample(sample_id)
             .await?
             .ok_or_else(|| invalid("no such sample"))?;
+        self.extract_reference(sample, folder.join("reference.flac"), audio_only)
+            .await
+    }
+
+    async fn extract_reference(
+        &self,
+        sample: nf_database::SampleRow,
+        path: PathBuf,
+        audio_only: bool,
+    ) -> Result<ReferenceAudio, AppError> {
+        let invalid = |message: &str| AppError::Invalid(message.into());
         let source = self
             .db
             .recording_files(sample.recording_id)
@@ -820,8 +978,9 @@ impl App {
             .find(|f| f.position == sample.file_position)
             .ok_or_else(|| invalid("the sample's recording is no longer in the library"))?;
         let tools = Ffmpeg::locate().map_err(|e| AppError::Invalid(e.to_string()))?;
-        tokio::fs::create_dir_all(folder).await?;
-        let path = folder.join("reference.flac");
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
         tools
             .extract_clip(
                 Path::new(&source.path),
@@ -839,7 +998,7 @@ impl App {
         })
     }
 
-    async fn unfinished_for(
+    pub(crate) async fn unfinished_for(
         &self,
         kind: JobKind,
         production: Uuid,
@@ -855,20 +1014,36 @@ impl App {
         self.queue_render(id, false).await
     }
 
+    /// Pauses generation after the passage in progress; `render_production` resumes it.
+    pub async fn pause_production(&self, id: Uuid) -> Result<Job, AppError> {
+        self.require_production(id).await?;
+        let job = self
+            .unfinished_for(JobKind::ProductionRender, id)
+            .await?
+            .ok_or_else(|| AppError::Invalid("this audiobook is not being generated".into()))?;
+        if job.status == JobStatus::Queued {
+            return Err(AppError::Invalid(
+                "generation has not started yet; cancel it instead".into(),
+            ));
+        }
+        Ok(self.scheduler.pause(job.id).await?)
+    }
+
     /// Designs the production's voices without generating passages, so they can be heard.
     pub async fn design_production_voices(&self, id: Uuid) -> Result<Job, AppError> {
         self.queue_render(id, true).await
     }
 
-    async fn queue_render(&self, id: Uuid, voices_only: bool) -> Result<Job, AppError> {
+    pub(crate) async fn queue_render(&self, id: Uuid, voices_only: bool) -> Result<Job, AppError> {
         let invalid = |message: &str| AppError::Invalid(message.into());
         let _queueing = self.queueing.lock().await;
         let production = self.require_production(id).await?;
         self.speech_provider(production.settings["provider"].as_str())?;
         if voices_only
-            && production_settings(&production)?
+            && !production_settings(&production)?
                 .designed_voices()
-                .is_empty()
+                .iter()
+                .any(|voice| voice.voice.reference.is_none())
         {
             return Err(invalid("this production has no voices to design"));
         }
@@ -878,6 +1053,17 @@ impl App {
                 return Err(invalid("the voices are still being designed"));
             }
             return Ok(job);
+        }
+        // Resume a paused or interrupted render in place: an automatic export waits on that
+        // job, and its parameters say how the production was started.
+        if !voices_only
+            && let Some(previous) = production.render_job
+            && let Ok(job) = self.db.job(previous).await
+            && job.status == JobStatus::Interrupted
+            && job.params["voices_only"] != true
+        {
+            self.db.retry_failed_segments(id).await?;
+            return Ok(self.scheduler.retry(previous).await?);
         }
         if !voices_only {
             self.db.retry_failed_segments(id).await?;
@@ -914,10 +1100,16 @@ impl App {
             .designed_voices()
             .iter()
             .find(|d| d.key == key)
-            .map(|d| d.clip(&folder))
+            .map(|d| (d.clip(&folder), d.voice.reference.is_some()))
         else {
             return Ok(None);
         };
+        let (old_clip, recorded) = old_clip;
+        if recorded {
+            return Err(AppError::Invalid(
+                "this voice uses a recording chosen in the series cast".into(),
+            ));
+        }
         let Some(speaker) = settings.draw_again(key) else {
             return Ok(None);
         };
@@ -992,6 +1184,11 @@ impl App {
                 .join("segments")
                 .join(audio);
             let _ = tokio::fs::remove_file(path).await;
+        }
+        // The new take is generated and the book exported again without being asked. The
+        // passage is already marked, so a refusal here leaves it for the next render.
+        if let Err(error) = self.queue_update(production).await {
+            tracing::warn!(%error, "could not queue generation after a redo");
         }
         Ok(self.db.segment(segment).await?)
     }
@@ -1213,7 +1410,7 @@ impl App {
     }
 
     /// Refuses to read or remove a dataset's folder while it is being written.
-    async fn not_exporting(&self, dataset_id: Uuid) -> Result<(), AppError> {
+    pub(crate) async fn not_exporting(&self, dataset_id: Uuid) -> Result<(), AppError> {
         match self.unfinished_export(dataset_id).await? {
             Some(_) => Err(AppError::Invalid(
                 "this dataset is being exported; wait for it or cancel it".into(),
@@ -1322,6 +1519,7 @@ impl App {
             .narrator
             .clone()
             .ok_or_else(|| invalid("this dataset has no narrator; build it again"))?;
+        self.require_consent(&narrator).await?;
         let exported = export_dir(&self.config.datasets_dir(), &dataset);
         if dataset.exported_at.is_none() || !exported.join("train.jsonl").is_file() {
             return Err(invalid("export the dataset first"));
@@ -1358,6 +1556,7 @@ impl App {
         if let Some(job) = self.unfinished_training(run_id).await? {
             return Ok(job);
         }
+        self.require_consent(&run.narrator).await?;
         let reached = self
             .training_checkpoints(&run)
             .first()

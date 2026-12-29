@@ -128,6 +128,78 @@ async fn call(router: &Router, method: &str, uri: &str, body: Value) -> (StatusC
 }
 
 #[tokio::test]
+async fn chapter_selection_keeps_other_labels_and_recognizes_a_named_speaker() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Ferry.txt");
+    std::fs::write(
+        &path,
+        "Chapter One\n\n“Wait until dawn,” Mara said.\n\nChapter Two\n\n“Who is there?” said Mara.",
+    )
+    .unwrap();
+    let app = start(dir.path()).await;
+    let router = nf_server::router(app.clone());
+    let import = app
+        .submit_import(
+            JobKind::BookImport,
+            ImportParams {
+                path,
+                copy: false,
+                title: None,
+                narrator: None,
+                allowed_roots: None,
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(finish(&app, import).await.status, JobStatus::Succeeded);
+    let book = app.db.books().await.unwrap().remove(0);
+    let series = app.create_series("Ferry").await.unwrap();
+    app.set_book_series(book.id, Some(series.id), None)
+        .await
+        .unwrap();
+    let mara = app.add_character(series.id, "Mara").await.unwrap();
+    let (url, _) = fake_llm().await;
+    app.db
+        .save_runtime_settings(&RuntimeSettings {
+            llm_url: url,
+            llm_model: "fake".into(),
+            ..RuntimeSettings::default()
+        })
+        .await
+        .unwrap();
+    let route = format!("/api/library/books/{}/analyze", book.id);
+    let (status, _) = call(&router, "POST", &route, json!({"chapters":[100]})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, queued) = call(&router, "POST", &route, json!({"chapters":[0]})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{queued}");
+    let job = finish(&app, serde_json::from_value(queued).unwrap()).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_eq!(app.db.analyzed_chapters(book.id).await.unwrap(), [0]);
+    let quotes = app.db.quotes(book.id, Some(0), false, 0, 10).await.unwrap();
+    // The stand-in instead gives "the old man" because the text says "Mara said".
+    assert_eq!(quotes[0].character_id, Some(mara.id));
+    let whole = app.submit_analysis(book.id, false).await.unwrap();
+    assert_eq!(finish(&app, whole).await.status, JobStatus::Succeeded);
+    let (status, queued) = call(
+        &router,
+        "POST",
+        &route,
+        json!({"chapters":[0],"restart":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(
+        finish(&app, serde_json::from_value(queued).unwrap())
+            .await
+            .status,
+        JobStatus::Succeeded
+    );
+    assert_eq!(app.db.analyzed_chapters(book.id).await.unwrap(), [0, 1]);
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn dialogue_is_attributed_corrected_and_merged() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("The Door.txt");

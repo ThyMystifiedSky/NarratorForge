@@ -10,14 +10,17 @@ The `character_analysis` job reads an ebook chapter by chapter.
 1. Quotes are found in Rust (`crates/characters`): double quotation marks, or single ones in
    books typeset that way. The book text is never altered.
 2. Quotes are sent in groups of at most 25, about 4,000 characters, each marked `[Q3]`, with the
-   known cast. The model returns only a speaker (or null) per marker and notes on speakers.
+   known cast and nearby paragraphs. The model returns only a speaker (or null) per marker and
+   notes on speakers.
 3. Replies are validated: only markers that were asked about count, and an unusable reply is
    asked for once more.
-4. Names are matched to the cast by name, then alias. Pointing words ("she", "one", "the man")
-   are never stored as aliases. Only characters who speak are added.
+4. Names are matched to the cast by name, then alias. An explicit speech tag for a known
+   character takes precedence over the model's attribution. Pointing words ("she", "one",
+   "the man") are never stored as aliases. Only characters who speak are added.
 
-Each finished chapter is saved, so a stopped job continues. "Read all again" repeats every
-chapter. A book outside any series gets a series named after it.
+Each finished chapter is saved, so a stopped job continues. Select a chapter on **Characters**
+to analyze or review it on its own. Reading a selection again keeps the other chapters' progress.
+A book outside any series gets a series named after it.
 
 ## Corrections
 
@@ -26,6 +29,30 @@ chapter. A book outside any series gets a series named after it.
 - Moving a book to another series carries its speakers across by name.
 - Deleting a character or series makes the affected quotes unknown.
 - Merging and deleting are refused while a book of the series is being analyzed.
+
+## Voices from recordings
+
+In the alignment editor, play and review a clip that contains only one character's
+performance. **Use as a character voice reference** saves it to the series cast with your
+confirmation that you have the rights and the narrator's consent. The clip's recording
+must be linked to an ebook in the series. A reviewed clip held out of narration training
+can be used here.
+
+**Find recorded character voices** searches selected ebook-aligned datasets from earlier
+books in the series. It takes reference clips from explicitly named or manually attributed
+dialogue. The clip must match the words of the quote exactly in an existing alignment window
+and have room between neighbouring transcript words. The search keeps existing references,
+then fills missing deliveries with the cleanest matches it finds. The Characters page links
+to the clips in the alignment editor.
+
+New productions copy the available reference clips and transcripts of their speaking cast.
+Each character passage uses that character's closest delivery by punctuation. The available
+matches are statements, questions, exclamations and hesitations, with the default used when
+a matching clip is unavailable. The choice is repeatable and requires no additional model
+call. It estimates delivery from the text. Voice likeness and performance still need a
+listening check. **Voice previews** plays the default clip. A saved speaker decision takes
+precedence, with explicit tags such as “said Mara” used when there is no saved attribution.
+Unattributed speech uses the narrator.
 
 ## Language model
 
@@ -40,7 +67,8 @@ A server on this computer shares the GPU: the job takes the GPU slot and unloads
 NarratorForge's own models first. NarratorForge does not start, stop or unload the language
 model server.
 
-CLI: `narratorforge analyze <book id> [--model <name>] [--restart]`.
+Run `narratorforge analyze <book id> [--model <name>] [--restart]` from the CLI. Repeat
+`--chapter <position>` to analyze specific sections by their zero-based positions.
 
 ## Measured
 
@@ -59,8 +87,11 @@ faster; that has not been measured.
 ## Limits
 
 - [Production](production.md) can design a voice for each described character whose dialogue
-  has been attributed.
-- No relationships, pronunciations, reference samples, acoustic evidence or splitting.
+  has been attributed. A trained narrator checkpoint represents the dataset as a single
+  voice. Recorded character references use short-clip conditioning. Clips found automatically
+  cover speakers with named, matched dialogue. Inferring speakers in untagged exchanges
+  and fine-tuning separate character adapters remain separate work.
+- No relationships, character-specific pronunciations or acoustic clustering.
 - Only quoted speech is labelled; unquoted thoughts are not.
 - The whole book is read, front matter included.
 - A long book means many requests: a 40,000-word book is roughly 25 minutes at the measured

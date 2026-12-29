@@ -326,7 +326,19 @@ smaller and its word differences were comparable. The single-book voice had alre
 semitones of the narrator's median pitch. Passage 6 was an exception: its original measured
 116.5 Hz, but every trained voice generated it at about 85 Hz. Blind listening files for Book 14
 step 750 against books 1-13 step 4000, and step 4000 against step 6000, are in
-`<data>/benchmarks/listen/books1-13-*`. Nobody has judged them by ear yet.
+`<data>/benchmarks/listen/books1-13-*`.
+
+One listener, judging blind against the original, preferred Book 14 step 750 on all eight
+passages. They called passage 2 almost identical to the original, but heard passages 3 and 4
+as rushed compared with the narrator, which matches its 0.961 duration ratio. Between books
+1-13 steps 4000 and 6000, the listener preferred step 6000 on passages 1, 2, 3 and 5. They
+heard step 4000 with near static on passage 1 and step 6000 rasping for air on passage 4,
+which they judged better from step 4000. They rated passages 6 and 7 as ties and gave no
+verdict on passage 8.
+
+These passages come from Book 14 itself, so the single-book voice had a home advantage. This
+panel cannot show whether a voice trained on one book generalizes better to the next book than
+the 13-book voice did.
 
 ## Words a new book introduces
 

@@ -3,11 +3,12 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use nf_core::speech::SynthesisRequest;
-use nf_workers::Update;
+use nf_workers::{Launcher, Placement, Update, WorkerSpec};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -47,6 +48,7 @@ pub struct VoxCpm2Worker {
     project_dir: PathBuf,
     command: Option<(PathBuf, Vec<OsString>)>,
     slot: WorkerSlot,
+    launcher: Arc<dyn Launcher>,
 }
 
 impl VoxCpm2Worker {
@@ -65,6 +67,7 @@ impl VoxCpm2Worker {
             project_dir: workers_dir.join(engine.project()),
             command: None,
             slot: WorkerSlot::new(),
+            launcher: nf_workers::local(),
         }
     }
 
@@ -72,6 +75,48 @@ impl VoxCpm2Worker {
     pub fn with_command(mut self, program: PathBuf, args: Vec<OsString>) -> Self {
         self.command = Some((program, args));
         self
+    }
+
+    /// Decides where the worker starts: here, or on a GPU node.
+    pub fn with_launcher(mut self, launcher: Arc<dyn Launcher>) -> Self {
+        self.launcher = launcher;
+        self
+    }
+
+    /// How this engine's worker starts on this computer.
+    pub fn spec(&self) -> WorkerSpec {
+        python_worker(
+            self.id(),
+            &self.project_dir,
+            self.engine.module(),
+            self.command.as_ref(),
+        )
+    }
+
+    fn id(&self) -> &'static str {
+        match self.engine {
+            Engine::Official => NATIVE_ID,
+            Engine::NanoVllm => NANOVLLM_ID,
+        }
+    }
+
+    /// Whether this engine can run on this computer; `Err` explains what is missing.
+    pub fn local_availability(&self) -> Result<(), String> {
+        if self.command.is_some() {
+            return Ok(());
+        }
+        if !venv_python(&self.project_dir).is_file() {
+            let how = match self.engine {
+                Engine::Official => format!("Run `uv sync` in {}", self.project_dir.display()),
+                Engine::NanoVllm => "Run scripts/build_nanovllm.ps1".into(),
+            };
+            return Err(format!("The Python environment is not installed. {how}"));
+        }
+        let flash_attn = self.project_dir.join(".venv/Lib/site-packages/flash_attn");
+        if self.engine == Engine::NanoVllm && cfg!(windows) && !flash_attn.is_dir() {
+            return Err("flash-attn is not built. Run scripts/build_nanovllm.ps1".into());
+        }
+        Ok(())
     }
 }
 
@@ -103,21 +148,10 @@ impl SpeechProvider for VoxCpm2Worker {
     }
 
     fn availability(&self) -> Result<(), String> {
-        if self.command.is_some() {
-            return Ok(());
+        match self.launcher.placement(self.id()) {
+            Placement::Here => self.local_availability(),
+            Placement::Node { name, ready } => ready.map_err(|why| format!("On {name}: {why}")),
         }
-        if !venv_python(&self.project_dir).is_file() {
-            let how = match self.engine {
-                Engine::Official => format!("Run `uv sync` in {}", self.project_dir.display()),
-                Engine::NanoVllm => "Run scripts/build_nanovllm.ps1".into(),
-            };
-            return Err(format!("The Python environment is not installed. {how}"));
-        }
-        let flash_attn = self.project_dir.join(".venv/Lib/site-packages/flash_attn");
-        if self.engine == Engine::NanoVllm && cfg!(windows) && !flash_attn.is_dir() {
-            return Err("flash-attn is not built. Run scripts/build_nanovllm.ps1".into());
-        }
-        Ok(())
     }
 
     fn is_loaded(&self) -> bool {
@@ -134,12 +168,7 @@ impl SpeechProvider for VoxCpm2Worker {
         on_update: &mut (dyn FnMut(Update) + Send),
     ) -> Result<SynthesisOutcome, ProviderError> {
         self.availability().map_err(ProviderError::Unavailable)?;
-        let spec = python_worker(
-            self.descriptor().id,
-            &self.project_dir,
-            self.engine.module(),
-            self.command.as_ref(),
-        );
+        let spec = self.spec();
         // Nano-vLLM fixes the step count when it starts, so it is part of what is loaded.
         // So is the adapter: changing voices reloads.
         let mut load_params = match self.engine {
@@ -173,7 +202,7 @@ impl SpeechProvider for VoxCpm2Worker {
         };
         let reply = self
             .slot
-            .call::<LoadReport, SynthesisReport>(&spec, call)
+            .call::<LoadReport, SynthesisReport>(&spec, &*self.launcher, call)
             .await?;
         Ok(SynthesisOutcome {
             report: reply.response,
