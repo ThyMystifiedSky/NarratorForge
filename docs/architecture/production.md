@@ -66,16 +66,48 @@ The book keeps its original wording. NarratorForge prepares a separate version f
   "170 thousand" and "&" as "and". Known readout labels such as "Agi: 8" expand to
   "Agility: 8".
 
+Before synthesis, audiobook prompts expand English counts such as 535 to "five hundred
+and thirty-five". Decimal places are spoken as digits. The expansion leaves codes with
+leading zeros, numeric dates and versions alone and falls back for oversized prompts.
+Headings are still read aloud. All-capital headings get sentence casing and a final pause.
+A verified production using a trained narrator without another reference or voice
+description can use a short passed narration clip as the reference for isolated headings.
+If necessary, a prose passage is rendered first. Export order stays the same.
+
 The word check requires numeric values and unknown totals in recognized readouts to
 match in order. A one-word passage must match the transcription after normalization.
 This also applies to standalone sound effects. Quality review treats equivalent whole
 numbers such as "1,000" and "one thousand" as a match when highlighting differences.
 
-The word check compares what is heard with this speakable text, and the recognizer is told
+Heading words and counts in numeric passages are checked even if a small wording
+difference would normally pass. Several consecutive low-confidence words, repeated
+unexpected humming sounds or a sustained drop in volume over timed words trigger the
+usual retries. Quality review explains these flags when the retries run out.
+
+The word check compares what is heard with this speakable text. By default it is told
 the book's names that occur in the passage, so that it spells "Esmira" the book's way
 instead of hearing "his Mira". A name is a word written with a capital in mid-sentence at
 least twice and never in lower case. When a recognizer splits a name into two words
 ("storm warden"), the two are joined again before comparing.
+
+For books linked to a series, verified renders also look for aligned samples from earlier
+recordings by the same narrator. Up to 3,000 samples from each of 20 recordings supply
+up to 40 examples per name. At least three examples are needed, with repeated readings
+accounting for at least half. For those names the recognizer gets no spelling hint.
+An unfamiliar transcript triggers a retry. Small spelling changes and familiar variants
+are allowed. The review flag includes an earlier sample for listening. These comparisons
+never rewrite names from a recognizer transcript.
+
+## Series acronyms
+
+Open **Book series**, expand **Acronyms** under a series and add a written abbreviation
+and its reading. Save the list to apply it to new takes for linked books, including
+productions created earlier. Each job reads the rules when it starts. Book pronunciations
+take priority. Matching ignores case and respects whole words. Expansions are applied
+once to the original words, so the result cannot trigger another substitution.
+
+Saving leaves existing audio alone. **Quality review** can include earlier takes whose
+transcripts omit a multiword reading. Manually kept and edited passages stay excluded.
 
 ## Quality review
 
@@ -85,7 +117,7 @@ The **Quality review** page works through the passages the word check flagged, w
    settles the ones it now hears correctly (`review_note: "names"`). The rest get up to five
    new takes. The audiobook is exported again when it finishes. It can be paused like any
    generation. Select **Also regenerate** to include previously passed clips whose stored
-   transcripts fail current checks for short lines, stats, level abbreviations, links or
+   transcripts fail current checks for short lines, headings, numbers, stats, level abbreviations, links or
    stretched sounds. The count excludes manually kept and edited passes. Older clips without a
    transcription cannot be assessed this way.
 2. What is left plays one passage at a time. The spoken text is shown with missing words
@@ -98,6 +130,19 @@ The **Quality review** page works through the passages the word check flagged, w
    passage to hear each in. Typing how a name should sound and saving regenerates every
    passage that uses it, then exports again. A new production in the same series starts with
    the latest respellings of that series.
+4. **Check a word** judges one name by ear across the whole book (`word_checks`,
+   `word_hearings`). A render job with `word_check: {word, rounds}` transcribes every
+   passage that says the word without hint words. It finds where the voice's form of the
+   word sits in the timed transcript (`nf_core::hearing::locate`), then stores each
+   occurrence's heard spelling and times for that take. Readings are grouped by a key in
+   lower case without punctuation or a possessive ending. A take counts as right when a
+   person marked it right, or when nobody marked it and every reading is in the accepted
+   list. The book's spelling and the respelling start accepted. Each of up to `rounds`
+   rounds regenerates the passages that count as wrong and hears them again. From the
+   second round, a passage that opens with the word gets "…" before its spoken text. The
+   book's text is unchanged. A new take discards the person's mark on the old one.
+   The page also plays the narrator saying the word, taken from dataset samples whose text
+   contains it. The word is located in the chapter transcript's timed words.
 
 Anything that changes audio queues generation and then an export in the format last
 exported, unless generation is paused; a pause is never resumed behind the person's back.

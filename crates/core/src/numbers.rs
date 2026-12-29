@@ -3,6 +3,74 @@
 //! matches itself.
 
 use std::ops::Range;
+use std::sync::LazyLock;
+
+fn cardinal(n: u64) -> String {
+    if n < 20 {
+        return UNITS[n as usize].into();
+    }
+    if n < 100 {
+        let tens = TENS[(n / 10 - 2) as usize];
+        return if n.is_multiple_of(10) {
+            tens.into()
+        } else {
+            format!("{tens}-{}", UNITS[(n % 10) as usize])
+        };
+    }
+    let (scale, label) = match n {
+        100..=999 => (100, "hundred"),
+        1000..=999_999 => (1000, "thousand"),
+        1_000_000..=999_999_999 => (1_000_000, "million"),
+        _ => (1_000_000_000, "billion"),
+    };
+    let mut words = format!("{} {label}", cardinal(n / scale));
+    let rest = n % scale;
+    if rest != 0 {
+        words.push_str(if rest < 100 { " and " } else { " " });
+        words.push_str(&cardinal(rest));
+    }
+    words
+}
+
+/// Expand counts before synthesis. Leave identifiers, leading zeros, dates,
+/// fractions and dotted versions intact. Decimal digits are read individually.
+pub fn spoken_numbers(text: &str) -> String {
+    static COUNT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\b(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?\b")
+            .expect("valid count pattern")
+    });
+    COUNT
+        .replace_all(text, |caps: &regex::Captures<'_>| {
+            let m = caps.get(0).expect("whole count");
+            let before = &text[..m.start()];
+            let after = &text[m.end()..];
+            let raw = m.as_str();
+            let (integer, fraction) = raw.split_once('.').unwrap_or((raw, ""));
+            let digits = integer.replace(',', "");
+            let separator = ['.', '/', ':', '-'];
+            if digits.len() > 12
+                || (digits.starts_with('0') && digits.len() > 1)
+                || before
+                    .strip_suffix(separator)
+                    .is_some_and(|p| p.ends_with(|c: char| c.is_ascii_digit()))
+                || after
+                    .strip_prefix(separator)
+                    .is_some_and(|p| p.starts_with(|c: char| c.is_ascii_digit()))
+            {
+                return raw.to_owned();
+            }
+            let mut spoken = cardinal(digits.parse().expect("bounded unsigned digits"));
+            if !fraction.is_empty() {
+                spoken.push_str(" point");
+                for digit in fraction.bytes() {
+                    spoken.push(' ');
+                    spoken.push_str(UNITS[(digit - b'0') as usize]);
+                }
+            }
+            spoken
+        })
+        .into_owned()
+}
 
 const UNITS: [&str; 20] = [
     "zero",

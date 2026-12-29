@@ -121,6 +121,21 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/productions/{id}/fix", post(fix_flagged))
         .route("/productions/{id}/pronunciations", put(set_pronunciations))
         .route(
+            "/productions/{id}/word-checks",
+            get(list_word_checks).post(start_word_check),
+        )
+        .route(
+            "/productions/{id}/word-checks/{word}",
+            get(get_word_check)
+                .put(set_word_accepted)
+                .delete(delete_word_check),
+        )
+        .route(
+            "/productions/{id}/word-checks/{word}/passages/{segment}",
+            put(set_word_verdict),
+        )
+        .route("/productions/{id}/narrator-says", get(narrator_says))
+        .route(
             "/productions/{id}/segments/{segment}/audio",
             get(segment_audio),
         )
@@ -180,6 +195,7 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/series", get(list_series).post(create_series))
         .route("/series/{id}", delete(delete_series))
+        .route("/series/{id}/acronyms", put(set_series_acronyms))
         .route(
             "/series/{id}/characters",
             get(list_characters).post(add_character),
@@ -948,6 +964,100 @@ async fn production_review(
 }
 
 #[derive(Deserialize)]
+struct WordQuery {
+    word: String,
+}
+
+async fn narrator_says(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Query(query): Query<WordQuery>,
+) -> ApiResult<Vec<crate::narrator_says::NarratorReading>> {
+    Ok(Json(app.narrator_says(id, &query.word).await?))
+}
+
+async fn list_word_checks(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Vec<crate::word_check::WordCheckSummary>> {
+    Ok(Json(app.word_checks(id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WordCheckStart {
+    word: String,
+    #[serde(default)]
+    retake_rounds: u32,
+}
+
+async fn start_word_check(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(start): Body<WordCheckStart>,
+) -> Result<(StatusCode, Json<nf_core::Job>), ApiError> {
+    let job = app
+        .start_word_check(id, &start.word, start.retake_rounds)
+        .await?;
+    Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+async fn get_word_check(
+    State(app): Shared,
+    Path((id, word)): Path<(Uuid, String)>,
+) -> ApiResult<crate::word_check::WordCheckDetail> {
+    Ok(Json(app.word_check(id, &word).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AcceptedReadings {
+    accepted: Vec<String>,
+}
+
+async fn set_word_accepted(
+    State(app): Shared,
+    Path((id, word)): Path<(Uuid, String)>,
+    Body(body): Body<AcceptedReadings>,
+) -> ApiResult<crate::word_check::WordCheckDetail> {
+    Ok(Json(app.set_word_accepted(id, &word, body.accepted).await?))
+}
+
+async fn delete_word_check(
+    State(app): Shared,
+    Path((id, word)): Path<(Uuid, String)>,
+) -> Result<StatusCode, ApiError> {
+    if app.delete_word_check(id, &word).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WordVerdict {
+    takes_asked: i64,
+    verdict: Option<String>,
+}
+
+async fn set_word_verdict(
+    State(app): Shared,
+    Path((id, word, segment)): Path<(Uuid, String, Uuid)>,
+    Body(body): Body<WordVerdict>,
+) -> Result<StatusCode, ApiError> {
+    app.set_word_verdict(
+        id,
+        &word,
+        segment,
+        body.takes_asked,
+        body.verdict.as_deref(),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
 struct FixOptions {
     #[serde(default)]
     include_outdated: bool,
@@ -1334,6 +1444,24 @@ async fn create_series(
         StatusCode::CREATED,
         Json(app.create_series(&request.name).await?),
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SeriesAcronyms {
+    acronyms: Vec<nf_core::narration::Pronunciation>,
+}
+
+async fn set_series_acronyms(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Body(input): Body<SeriesAcronyms>,
+) -> ApiResult<Value> {
+    let rules = app
+        .set_series_acronyms(id, input.acronyms)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(json!({"acronyms":rules})))
 }
 
 async fn delete_series(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Value> {

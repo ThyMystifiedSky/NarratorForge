@@ -11,13 +11,16 @@ mod error;
 mod handlers;
 mod library;
 mod listening;
+mod narrator_says;
 pub mod narrators;
 pub mod nodes;
 mod production;
+mod quality;
 mod reference_search;
 pub mod review;
 mod security;
 mod training;
+pub mod word_check;
 
 use std::sync::Arc;
 

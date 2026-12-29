@@ -76,15 +76,28 @@ fn whole_word_matches(text: &[char], word: &[char]) -> Vec<usize> {
 
 /// Replaces every whole-word occurrence of each `written` form with its `spoken` form.
 pub fn respell(text: &str, pronunciations: &[Pronunciation]) -> String {
-    let mut chars: Vec<char> = text.chars().collect();
+    // Match the original text only. A spoken expansion may contain another
+    // acronym, or even the same one, and must never be expanded again.
+    let chars: Vec<char> = text.chars().collect();
+    let mut replacements = Vec::new();
     for entry in pronunciations {
         let written: Vec<char> = entry.written.chars().collect();
-        let spoken: Vec<char> = entry.spoken.chars().collect();
-        for at in whole_word_matches(&chars, &written).into_iter().rev() {
-            chars.splice(at..at + written.len(), spoken.iter().copied());
+        for at in whole_word_matches(&chars, &written) {
+            replacements.push((at, at + written.len(), &entry.spoken));
         }
     }
-    chars.into_iter().collect()
+    replacements.sort_by_key(|item| item.0);
+    let mut out = String::new();
+    let mut cursor = 0;
+    for (start, end, spoken) in replacements {
+        if start >= cursor {
+            out.extend(&chars[cursor..start]);
+            out.push_str(spoken);
+            cursor = end;
+        }
+    }
+    out.extend(&chars[cursor..]);
+    out
 }
 
 /// Whether `text` contains `written` as a whole word.
@@ -309,6 +322,18 @@ pub fn link_only(text: &str) -> bool {
     !text.is_empty() && without_links(text).is_empty()
 }
 
+static LEVEL: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?i)\bl[.\s-]*v[.\s-]*l(s?)(?:\.?\s*([0-9])|\b)")
+        .expect("level abbreviation")
+});
+pub fn contains_level(text: &str) -> bool {
+    LEVEL.is_match(text)
+        || text
+            .as_bytes()
+            .windows(5)
+            .any(|w| w.eq_ignore_ascii_case(b"level"))
+}
+
 /// The text a voice should be given for `text`.
 pub fn speakable(text: &str, pronunciations: &[Pronunciation]) -> String {
     let text = without_links(text);
@@ -316,6 +341,15 @@ pub fn speakable(text: &str, pronunciations: &[Pronunciation]) -> String {
         Some((label, expanded)) => text.replacen(label, expanded, 1),
         None => text.to_string(),
     };
+    // Join spaced or dotted abbreviations and separate attached ranks
+    // before applying the production's pronunciation rules.
+    let text = LEVEL.replace_all(&text, |caps: &regex::Captures<'_>| {
+        let label = if caps[1].is_empty() { "Lvl" } else { "Lvls" };
+        match caps.get(2) {
+            Some(n) => format!("{label} {}", n.as_str()),
+            None => label.to_owned(),
+        }
+    });
     let text = drop_tags(&respell(&text, pronunciations));
     let text = if text.contains('/') {
         progress_counts(&text)
@@ -363,6 +397,41 @@ pub fn speakable(text: &str, pronunciations: &[Pronunciation]) -> String {
     }
     flush(&mut word, &mut out);
     tidy_spaces(&out)
+}
+
+/// The exact prompt shared by production, automatic retries and quality review.
+/// Keep chapter metadata intact while avoiding all-caps, unpunctuated delivery.
+pub fn narration_prompt(text: &str, pronunciations: &[Pronunciation], heading: bool) -> String {
+    let mut spoken = speakable(text, pronunciations);
+    if heading {
+        if spoken.chars().all(|c| !c.is_lowercase()) {
+            let mut chars = spoken.chars();
+            if let Some(first) = chars.next() {
+                spoken = format!("{first}{}", chars.as_str().to_lowercase());
+            }
+        }
+        if !spoken.is_empty() && !spoken.ends_with(['.', '!', '?']) {
+            spoken.push('.');
+        }
+    }
+    // Parentheses are frequently skipped entirely by the voice.
+    static BONUS: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\(\+([0-9][0-9,]*)\)").expect("valid bonus"));
+    static PERCENT: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\(([0-9]+)%\)").expect("valid progress"));
+    static PLUS: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\+([0-9])").expect("valid positive number"));
+    let spoken = BONUS.replace_all(&spoken, ", plus $1");
+    let spoken = PERCENT.replace_all(&spoken, ". Progress, $1 percent");
+    let spoken = PLUS.replace_all(&spoken, " plus $1");
+    let spoken = tidy_spaces(&spoken.replace(" (Tier I)", ", Tier one"));
+    let expanded = crate::numbers::spoken_numbers(&spoken);
+    // Never truncate a dense table to fit the provider's hard request limit.
+    if expanded.chars().count() > crate::speech::MAX_TEXT_CHARS {
+        spoken
+    } else {
+        expanded
+    }
 }
 
 /// An abbreviated stat label before a numeric value. Ordinary uses of these words
@@ -597,6 +666,19 @@ mod tests {
     }
 
     #[test]
+    fn acronyms_expand_once_at_word_boundaries() {
+        let rules = [say("PP", "Path Points"), say("Path", "Trail")];
+        assert_eq!(
+            narration_prompt("PP, pp! [Pp] happy APP. Path.", &rules, false),
+            "Path Points, Path Points! Path Points happy APP. Trail."
+        );
+        assert_eq!(
+            narration_prompt("100 PP.", &rules[..1], false),
+            "one hundred Path Points."
+        );
+    }
+
+    #[test]
     fn stretched_sound_effects_become_words() {
         assert_eq!(speakable("WHOOOOOOSH!", &[]), "Whoosh!");
         assert_eq!(speakable("WHOOOOOOOSSSSSHHHHH!", &[]), "Whoosh!");
@@ -643,6 +725,42 @@ mod tests {
         assert_eq!(
             speakable("A.B. scored 3.5. Good.", &[]),
             "A.B. scored 3.5. Good."
+        );
+    }
+
+    #[test]
+    fn production_reads_counts_and_headings_as_words() {
+        for (text, expected) in [
+            ("LVL535", "Level five hundred and thirty-five"),
+            (
+                "L.V.L. 42 | L V L 3 | Lvls 10",
+                "Level forty-two, Level three, Levels ten",
+            ),
+            ("Lvl 535", "Level five hundred and thirty-five"),
+            ("Gain +535!", "Gain plus five hundred and thirty-five!"),
+            (
+                "Level: 63 (72%)",
+                "Level: sixty-three. Progress, seventy-two percent",
+            ),
+            ("Path 0/???", "Path zero out of unknown"),
+            (
+                "Mana: 4,098.05",
+                "Mana: four thousand and ninety-eight point zero five",
+            ),
+            (
+                "Code 007, A535, 21st, 1/2, 70/30, 12:45, 1.2.3.",
+                "Code 007, A535, 21st, 1/2, 70/30, 12:45, 1.2.3.",
+            ),
+        ] {
+            assert_eq!(narration_prompt(text, &[], false), expected);
+        }
+        assert_eq!(
+            narration_prompt("CHAPTER FIFTY-THREE", &[], true),
+            "Chapter fifty-three."
+        );
+        assert_eq!(
+            narration_prompt("Chapter 105", &[], true),
+            "Chapter one hundred and five."
         );
     }
 

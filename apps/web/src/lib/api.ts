@@ -189,6 +189,7 @@ export interface Series {
   name: string;
   books: number;
   characters: number;
+  acronyms?: Pronunciation[];
 }
 
 export interface Character {
@@ -415,6 +416,7 @@ export interface ReviewPart {
 }
 
 export interface FlaggedSegment extends Segment {
+  quality_issue?: { message: string; sample_id: string | null } | null;
   /** What the voice was given, when it differs from the text. */
   spoken: string | null;
   parts: ReviewPart[];
@@ -444,6 +446,61 @@ export interface Review {
   pronunciations: Pronunciation[];
   render_job: Job | null;
   export_job: Job | null;
+}
+
+/** Where a checked word is said in a passage, and what a recognizer not told the name heard. */
+export interface WordOccurrence {
+  heard: string;
+  start_secs: number;
+  end_secs: number;
+}
+
+/** A dataset sample in which the narrator says a word, and where in the sample. */
+export interface NarratorReading {
+  sample_id: string;
+  dataset: string;
+  text: string;
+  occurrence: WordOccurrence | null;
+}
+
+export interface WordCheckSummary {
+  word: string;
+  spoken: string | null;
+  passages: number;
+  unheard: number;
+  wrong: number;
+}
+
+export interface WordReading {
+  key: string;
+  heard: string;
+  count: number;
+  accepted: boolean;
+}
+
+export interface CheckedPassage {
+  segment_id: string;
+  production_id: string;
+  position: number;
+  chapter_title: string;
+  text: string;
+  original_text: string | null;
+  status: string;
+  takes_asked: number;
+  occurrences: WordOccurrence[];
+  verdict: "right" | "wrong" | null;
+  right: boolean | null;
+}
+
+export interface WordCheck {
+  word: string;
+  spoken: string | null;
+  accepted: string[];
+  readings: WordReading[];
+  passages: CheckedPassage[];
+  unheard: number;
+  wrong: number;
+  job: Job | null;
 }
 
 export interface Production {
@@ -670,6 +727,8 @@ export const api = {
   withdrawConsent: (id: string) => post<{ withdrawn: number }>(`/narrators/${id}/consent/withdraw`, {}),
   series: () => request<{ series: Series[] }>("/series").then((r) => r.series),
   createSeries: (name: string) => post<Series>("/series", { name }),
+  setSeriesAcronyms: (id: string, acronyms: Pronunciation[]) =>
+    send<{ acronyms: Pronunciation[] }>("PUT", `/series/${id}/acronyms`, { acronyms }),
   deleteSeries: (id: string) => send<{ ok: boolean }>("DELETE", `/series/${id}`),
   setBookSeries: (book: string, series_id: string | null, number: number | null) =>
     send<{ ok: boolean }>("PUT", `/library/books/${book}/series`, { series_id, number }),
@@ -792,6 +851,22 @@ export const api = {
     post<Segment>(`/productions/${production}/segments/${segment}/keep`),
   setPronunciations: (id: string, pronunciations: Pronunciation[]) =>
     send<{ redone: number }>("PUT", `/productions/${id}/pronunciations`, { pronunciations }),
+  wordChecks: (id: string) => request<WordCheckSummary[]>(`/productions/${id}/word-checks`),
+  wordCheck: (id: string, word: string) =>
+    request<WordCheck>(`/productions/${id}/word-checks/${encodeURIComponent(word)}`),
+  startWordCheck: (id: string, word: string, retakeRounds = 0) =>
+    post<Job>(`/productions/${id}/word-checks`, { word, retake_rounds: retakeRounds }),
+  setWordAccepted: (id: string, word: string, accepted: string[]) =>
+    send<WordCheck>("PUT", `/productions/${id}/word-checks/${encodeURIComponent(word)}`, { accepted }),
+  setWordVerdict: (id: string, word: string, segment: string, takesAsked: number, verdict: "right" | "wrong" | null) =>
+    send<null>("PUT", `/productions/${id}/word-checks/${encodeURIComponent(word)}/passages/${segment}`, {
+      takes_asked: takesAsked,
+      verdict,
+    }),
+  narratorSays: (id: string, word: string) =>
+    request<NarratorReading[]>(`/productions/${id}/narrator-says?word=${encodeURIComponent(word)}`),
+  deleteWordCheck: (id: string, word: string) =>
+    send<null>("DELETE", `/productions/${id}/word-checks/${encodeURIComponent(word)}`),
   productionFileUrl: (id: string, format: string, name: string) =>
     `/api/productions/${id}/files/${format}/${encodeURIComponent(name)}`,
   training: () => request<TrainingListing>("/training"),

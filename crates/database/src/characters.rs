@@ -15,6 +15,7 @@ pub struct Series {
     pub created_at: i64,
     pub books: i64,
     pub characters: i64,
+    pub acronyms: Vec<nf_core::narration::Pronunciation>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,6 +65,7 @@ fn series(row: &SqliteRow) -> Result<Series> {
         created_at: row.try_get("created_at")?,
         books: row.try_get("books")?,
         characters: row.try_get("characters")?,
+        acronyms: parse_json(row.try_get("acronyms")?)?,
     })
 }
 
@@ -151,6 +153,19 @@ impl Db {
         .bind(now_ms())
         .execute(&self.pool)
         .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    pub async fn set_series_acronyms(
+        &self,
+        id: Uuid,
+        rules: &[nf_core::narration::Pronunciation],
+    ) -> Result<bool> {
+        let done = sqlx::query("UPDATE series SET acronyms=? WHERE id=?")
+            .bind(serde_json::json!(rules).to_string())
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
         Ok(done.rows_affected() > 0)
     }
 

@@ -852,6 +852,7 @@ impl App {
                     error: None,
                     takes_asked: 0,
                     review_note: None,
+                    quality_issue: None,
                     original_text: None,
                 },
             )

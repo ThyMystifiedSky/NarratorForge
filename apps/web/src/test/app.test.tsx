@@ -129,6 +129,27 @@ describe("application", () => {
     expect(await violations(container)).toEqual([]);
   });
 
+  it("says what to do next and where each audiobook stands", async () => {
+    const production = {
+      production: { id: "p-1", title: "The Long Road", narrator: "N", settings: { provider: "x", voice: null }, created_at: 0 },
+      voices: [],
+      voice_preview_text: "",
+      counts: { total: 10, pending: 0, needs_review: 3, failed: 0, duration_secs: 60, pending_chars: 0 },
+      render_job: null,
+      export_job: null,
+      files: [],
+      folder: "",
+    };
+    mockApi((url) => (url === "/api/productions" ? Response.json({ productions: [production] }) : undefined));
+    const { container } = renderAt("/");
+    expect(await screen.findByText("Getting started")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Download the speech model" }).getAttribute("href")).toBe("/models");
+    const open = await screen.findByRole("link", { name: "Open The Long Road: 3 passages to review" });
+    expect(open.getAttribute("href")).toBe("/quality?production=p-1");
+    expect(screen.getByText("Make an audiobook", { selector: "p" })).toBeTruthy();
+    expect(await violations(container)).toEqual([]);
+  });
+
   it("has a page for every navigation entry", async () => {
     mockApi();
     renderAt("/narrators");
@@ -705,6 +726,7 @@ describe("characters", () => {
   };
   const mock = () =>
     mockApi((url, init) => {
+      if (url === "/api/series/s1/acronyms") return Response.json(JSON.parse(String(init?.body)));
       if (init?.method && init.method !== "GET") return Response.json({});
       return url in data ? Response.json(data[url]) : undefined;
     });
@@ -730,6 +752,19 @@ describe("characters", () => {
     renderAt("/characters");
     fireEvent.change(await screen.findByLabelText("Merge Pell into"), { target: { value: "c1" } });
     await waitFor(() => expect(sent(fetchMock.mock.calls, "/api/characters/c2/merge")).toEqual({ into: "c1" }));
+  });
+
+  it("saves a spoken acronym on the selected series", async () => {
+    const fetchMock = mock();
+    renderAt("/series");
+    fireEvent.click(await screen.findByText(/Acronyms \(0\)/));
+    fireEvent.click(screen.getByText("Add acronym"));
+    fireEvent.change(screen.getByLabelText("Acronym"), { target: { value: "PP" } });
+    fireEvent.change(screen.getByLabelText("Read aloud as"), { target: { value: "Path Points" } });
+    fireEvent.click(screen.getByText("Save acronyms"));
+    await waitFor(() => expect(sent(fetchMock.mock.calls, "/api/series/s1/acronyms")).toEqual({
+      acronyms: [{ written: "PP", spoken: "Path Points" }],
+    }));
   });
 
   it("puts a book in a series", async () => {
