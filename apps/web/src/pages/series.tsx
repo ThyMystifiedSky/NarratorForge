@@ -33,6 +33,7 @@ function Acronyms({ series }: { series: Series }) {
       <summary className="cursor-pointer text-primary">Acronyms ({series.acronyms?.length ?? 0})</summary>
       <p className="my-2 text-xs text-muted-foreground">
         Whole words match in any case. New takes across this series use these readings.
+        Add ??? to give three or more question marks a reading such as “unknown”.
         Book pronunciations take priority. Saved audio stays unchanged.
       </p>
       <form onSubmit={(e) => { e.preventDefault(); if (valid && dirty && !save.isPending) save.mutate(); }}>

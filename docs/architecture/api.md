@@ -121,7 +121,7 @@ a profile with consent in force.
 |---|---|
 | `GET /llm` | The configured language model server, whether it answers, and its models |
 | `GET, POST /series`, `DELETE /series/{id}` | Series |
-| `PUT /series/{id}/acronyms` | Replace the series readings with `{"acronyms":[{"written":"PP","spoken":"Path Points"}]}`. An empty list clears them. `GET /series` includes the saved rules. |
+| `PUT /series/{id}/acronyms` | Replace series readings with `{"acronyms":[{"written":"PP","spoken":"Path Points"},{"written":"???","spoken":"unknown"}]}`. The optional `???` rule reads runs of three or more question marks after numeric counters are expanded. An empty list clears the rules. `GET /series` includes the saved rules. |
 | `PUT /library/books/{id}/series` | `{series_id, number}` |
 | `GET, POST /series/{id}/characters` | The cast |
 | `PATCH, DELETE /characters/{id}` | `{name, aliases, description, voice_description}` |

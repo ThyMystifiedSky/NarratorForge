@@ -189,13 +189,14 @@ impl App {
         if rules.len() != count
             || rules.len() > 100
             || rules.iter().any(|p| {
-                !p.written.bytes().all(|b| b.is_ascii_alphanumeric())
-                    || !p.written.bytes().any(|b| b.is_ascii_alphabetic())
+                (p.written != "???"
+                    && (!p.written.bytes().all(|b| b.is_ascii_alphanumeric())
+                        || !p.written.bytes().any(|b| b.is_ascii_alphabetic())))
                     || p.written.eq_ignore_ascii_case(&p.spoken)
                     || !p.spoken.chars().any(char::is_alphabetic)
             })
         {
-            return Err(AppError::Invalid("Use up to 100 distinct acronyms with letters and optional digits, each with a different spoken form.".into()));
+            return Err(AppError::Invalid("Use up to 100 distinct acronyms with letters and optional digits, or the ??? marker. Each needs a different spoken form.".into()));
         }
         Ok(self
             .db

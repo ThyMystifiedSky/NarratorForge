@@ -173,6 +173,21 @@ afterEach(() => {
 });
 
 describe("quality review", () => {
+  it("shows plain ebook text and keeps the original visible while editing", async () => {
+    const original = "RUMMMBLE!";
+    serve(review({ flagged: [flagged({}), flagged({ id: "seg-2", original_text: original, text: "Rumble!" })] }), []);
+    show();
+    const source = () => screen.getByRole("region", { name: "Ebook text" });
+    await screen.findByText(/1 of 2/);
+    expect(source().querySelector("p")?.textContent).toBe(flagged({}).text);
+    expect(source().querySelector("ins, del, mark")).toBeNull();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(source().querySelector("p")?.textContent).toBe(original);
+    fireEvent.keyDown(window, { key: "e" });
+    fireEvent.change(screen.getByLabelText("Passage text"), { target: { value: "A rumble!" } });
+    expect(source().querySelector("p")?.textContent).toBe(original);
+  });
+
   it("marks what was missing, heard differently and added", () => {
     render(<Marked parts={flagged({}).parts} />);
     expect(screen.getByText("+his").tagName).toBe("INS");

@@ -2062,7 +2062,7 @@ async fn series_acronyms_apply_to_new_takes_and_existing_reviews() {
     let series = server.app.create_series("Paths").await.unwrap();
     let uri = format!("/api/series/{}/acronyms", series.id);
     let rule = json!({"written":"PP","spoken":"Path Points"});
-    let rules = json!({"acronyms":[rule]});
+    let rules = json!({"acronyms":[rule,{"written":"???","spoken":"unknown"}]});
     let (status, _) = call(
         &server,
         "PUT",

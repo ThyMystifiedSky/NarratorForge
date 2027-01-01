@@ -81,6 +81,10 @@ pub fn respell(text: &str, pronunciations: &[Pronunciation]) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut replacements = Vec::new();
     for entry in pronunciations {
+        // This series marker is handled after numeric counters in speakable.
+        if entry.written == "???" {
+            continue;
+        }
         let written: Vec<char> = entry.written.chars().collect();
         for at in whole_word_matches(&chars, &written) {
             replacements.push((at, at + written.len(), &entry.spoken));
@@ -196,11 +200,10 @@ fn drop_tags(text: &str) -> String {
                 .take_while(|c| c.is_alphabetic())
                 .collect();
             let len = inner.chars().count();
-            let mut letters = inner.chars();
-            let tag = (1..=2).contains(&len)
-                && letters.next().is_some_and(char::is_uppercase)
-                && letters.all(char::is_lowercase)
-                && chars.get(at + 1 + len) == Some(&')');
+            let tag = matches!(
+                inner.as_str(),
+                "T" | "M" | "L" | "P" | "A" | "R" | "U" | "Un" | "Ru"
+            ) && chars.get(at + 1 + len) == Some(&')');
             if tag {
                 at += len + 2;
                 continue;
@@ -356,6 +359,17 @@ pub fn speakable(text: &str, pronunciations: &[Pronunciation]) -> String {
     } else {
         text
     };
+    // A series may use runs of question marks as an unreadable stat or name.
+    // Leave ordinary punctuation alone unless the series opted in.
+    static UNKNOWN: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\?{3,}").expect("valid unknown marker"));
+    let text = if text.contains("???")
+        && let Some(rule) = pronunciations.iter().find(|rule| rule.written == "???")
+    {
+        UNKNOWN.replace_all(&text, regex::NoExpand(&format!(" {} ", rule.spoken)))
+    } else {
+        Cow::Borrowed(text.as_str())
+    };
     let mut out = String::with_capacity(text.len());
     let mut word = String::new();
     let flush = |word: &mut String, out: &mut String| {
@@ -399,10 +413,52 @@ pub fn speakable(text: &str, pronunciations: &[Pronunciation]) -> String {
     tidy_spaces(&out)
 }
 
+/// Parentheses can be interpreted as voice directions. Delay each pause until
+/// the next word so an adjacent comma or sentence ending takes precedence.
+fn read_asides(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut pause = false;
+    for c in text.chars() {
+        if matches!(c, '(' | ')' | '（' | '）') {
+            pause = true;
+            continue;
+        }
+        if pause {
+            if c.is_whitespace() {
+                continue;
+            }
+            let before = out.trim_end();
+            if !before.is_empty() && !matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | '”' | '’')
+            {
+                if before.ends_with(char::is_alphanumeric) {
+                    out.push(',');
+                }
+                out.push(' ');
+            }
+            pause = false;
+        }
+        out.push(c);
+    }
+    tidy_spaces(&out)
+}
+
 /// The exact prompt shared by production, automatic retries and quality review.
 /// Keep chapter metadata intact while avoiding all-caps, unpunctuated delivery.
 pub fn narration_prompt(text: &str, pronunciations: &[Pronunciation], heading: bool) -> String {
-    let mut spoken = speakable(text, pronunciations);
+    // EPUB word joiners control line wrapping, not pronunciation.
+    let mut spoken = speakable(&text.replace('\u{2060}', ""), pronunciations);
+    // With very little context a trailing dash invites the voice to finish
+    // the sentence. Give isolated interruptions a definite stopping point.
+    let line = spoken.trim_matches(['“', '”', '"']);
+    if let Some(fragment) = line.strip_suffix('—')
+        && fragment.split_whitespace().count() <= 2
+        && fragment.chars().any(char::is_alphabetic)
+        && fragment
+            .chars()
+            .all(|c| c.is_alphabetic() || matches!(c, ' ' | '\'' | '’'))
+    {
+        spoken = format!("{}.", fragment.trim_end());
+    }
     if heading {
         if spoken.chars().all(|c| !c.is_lowercase()) {
             let mut chars = spoken.chars();
@@ -424,7 +480,10 @@ pub fn narration_prompt(text: &str, pronunciations: &[Pronunciation], heading: b
     let spoken = BONUS.replace_all(&spoken, ", plus $1");
     let spoken = PERCENT.replace_all(&spoken, ". Progress, $1 percent");
     let spoken = PLUS.replace_all(&spoken, " plus $1");
-    let spoken = tidy_spaces(&spoken.replace(" (Tier I)", ", Tier one"));
+    static MULTIPLIER: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\(\+[xX](\d+)\)").expect("valid multiplier"));
+    let spoken = MULTIPLIER.replace_all(&spoken, ", times $1");
+    let spoken = read_asides(&spoken.replace(" (Tier I)", ", Tier one"));
     let expanded = crate::numbers::spoken_numbers(&spoken);
     // Never truncate a dense table to fit the provider's hard request limit.
     if expanded.chars().count() > crate::speech::MAX_TEXT_CHARS {
@@ -726,6 +785,63 @@ mod tests {
             speakable("A.B. scored 3.5. Good.", &[]),
             "A.B. scored 3.5. Good."
         );
+    }
+
+    #[test]
+    fn separates_layout_controls_from_interrupted_speech() {
+        assert_eq!(narration_prompt("“You\u{2060}—”", &[], false), "You.");
+        assert_eq!(narration_prompt("“You are—”", &[], false), "You are.");
+        assert_eq!(
+            narration_prompt("Wait\u{2060}—what?", &[], false),
+            "Wait—what?"
+        );
+        assert_eq!(
+            narration_prompt("“I was going to—”", &[], false),
+            "“I was going to—”"
+        );
+    }
+
+    #[test]
+    fn reads_asides_without_voice_control_syntax() {
+        for (input, expected) in [
+            ("His (and also her) laugh.", "His, and also her, laugh."),
+            ("Seven (and a half) people", "Seven, and a half, people"),
+            (
+                "He left (early), but returned.",
+                "He left, early, but returned.",
+            ),
+            ("He left (Tuesday).", "He left, Tuesday."),
+            ("(Domain) Sea (T): Waves", "Domain, Sea: Waves"),
+            ("Class: Lord (+x5)", "Class: Lord, times five"),
+            ("(It) worked.", "It, worked."),
+            (
+                "A (small (tiny) thing) fell.",
+                "A, small, tiny, thing, fell.",
+            ),
+        ] {
+            assert_eq!(narration_prompt(input, &[], false), expected);
+        }
+    }
+
+    #[test]
+    fn series_unknown_markers_leave_counters_and_questions_intact() {
+        let rules = [Pronunciation {
+            written: "???".into(),
+            spoken: "unknown".into(),
+        }];
+        assert_eq!(
+            narration_prompt("Aether II ??? | Tree ????? | Flame 0/????", &rules, false),
+            "Aether II unknown, Tree unknown, Flame zero out of unknown"
+        );
+        assert_eq!(
+            narration_prompt("Authority: ??? (Please activate)", &rules, false),
+            "Authority: unknown, Please activate"
+        );
+        assert_eq!(
+            narration_prompt("Recalculating—??? What? Why??", &rules, false),
+            "Recalculating— unknown What? Why??"
+        );
+        assert_eq!(narration_prompt("What???", &[], false), "What???");
     }
 
     #[test]

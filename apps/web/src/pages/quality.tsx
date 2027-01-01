@@ -245,6 +245,10 @@ function Passage({
 
   return (
     <div className="space-y-3">
+      <section aria-label="Ebook text" className="space-y-1 rounded-md border border-border bg-background p-3">
+        <h3 className="text-xs font-medium text-muted-foreground">Ebook text</h3>
+        <p className="whitespace-pre-wrap break-words leading-relaxed">{segment.original_text ?? segment.text}</p>
+      </section>
       {editing ? (
         <div className="space-y-2">
           <Textarea
@@ -274,19 +278,15 @@ function Passage({
           </div>
         </div>
       ) : (
-        <>
+        <div className="space-y-1">
+          <h3 className="text-xs font-medium text-muted-foreground">Audio comparison</h3>
           <Marked parts={segment.parts} />
-          {segment.spoken && (
+          {segment.spoken && segment.original_text && (
             <p className="text-xs text-muted-foreground">
-              Book text: <span className="italic">{segment.text}</span>
+              Edited text: <span className="italic">{segment.text}</span>
             </p>
           )}
-          {segment.original_text && (
-            <p className="text-xs text-muted-foreground">
-              Edited. The book says: <span className="italic">{segment.original_text}</span>
-            </p>
-          )}
-        </>
+        </div>
       )}
       {/* eslint-disable-next-line jsx-a11y/media-has-caption -- the text is shown above */}
       <audio ref={audio} controls preload="auto" src={api.segmentAudioUrl(segment)} className="h-9 w-full" aria-label="Flagged passage" />
