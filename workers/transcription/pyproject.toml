@@ -6,7 +6,7 @@ requires-python = ">=3.11,<3.12"
 dependencies = [
     "nf-worker",
     "faster-whisper==1.2.1",
-    "ctranslate2==4.9.1",
+    "ctranslate2==4.9.5",
     # CTranslate2 loads these CUDA 12 libraries at run time; no PyTorch is needed.
     "nvidia-cublas-cu12; sys_platform == 'win32' or sys_platform == 'linux'",
     "nvidia-cudnn-cu12>=9,<10; sys_platform == 'win32' or sys_platform == 'linux'",
